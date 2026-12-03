@@ -4,12 +4,72 @@ from typing import List, Optional
 from datetime import datetime, timezone
 
 from app.models.database import get_db
-from app.models.models import MatchCase, Venture, InvestorMandate, InvestorProfile, User, UserRole, ReviewStage
+from app.models.models import (
+    MatchCase,
+    Venture,
+    InvestorMandate,
+    InvestorProfile,
+    User,
+    UserRole,
+    ReviewStage,
+    MatchOutcome,
+    VerificationStatus,
+)
 from app.schemas.schemas import MatchCaseResponse, MatchRunRequest, RecommendedVentureMatchResponse
-from app.services.matching_service import evaluate_match, rank_ventures_for_investor
+from app.services.matching_service import (
+    FACILITATION_STAGES,
+    is_match_case_stale,
+    rank_ventures_for_investor,
+    reconcile_appointments_on_stage_change,
+    upsert_match_case,
+)
 from app.api.auth import get_current_user
 
 router = APIRouter(prefix="/matches", tags=["matches"])
+
+ALLOWED_REVIEW_STAGE_TRANSITIONS = {
+    ReviewStage.DRAFT: {
+        ReviewStage.AWAITING_REVIEW,
+        ReviewStage.CLOSED,
+    },
+    ReviewStage.AWAITING_REVIEW: {
+        ReviewStage.APPROVED_FOR_FACILITATION,
+        ReviewStage.CLOSED,
+    },
+    ReviewStage.APPROVED_FOR_FACILITATION: {
+        ReviewStage.AWAITING_REVIEW,
+        ReviewStage.CLOSED,
+    },
+    ReviewStage.APPOINTMENT_REQUESTED: {
+        ReviewStage.APPROVED_FOR_FACILITATION,
+        ReviewStage.AWAITING_REVIEW,
+        ReviewStage.CLOSED,
+    },
+    ReviewStage.APPOINTMENT_SCHEDULED: {
+        ReviewStage.AWAITING_REVIEW,
+        ReviewStage.CLOSED,
+    },
+    ReviewStage.CLOSED: set(),
+}
+
+
+def _assert_match_case_access(mc: MatchCase, current_user: User) -> None:
+    if current_user.role == UserRole.REVIEWER:
+        return
+    if (
+        current_user.role == UserRole.INVESTOR
+        and mc.mandate
+        and mc.mandate.investor_id == current_user.id
+        and mc.venture
+        and mc.venture.verification_status != VerificationStatus.DRAFT
+    ):
+        return
+    if current_user.role == UserRole.FOUNDER and mc.venture and mc.venture.founder_id == current_user.id:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Match case not found.",
+    )
 
 
 def format_match_case(mc: MatchCase) -> MatchCaseResponse:
@@ -42,56 +102,48 @@ def run_match_assessment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.role not in (UserRole.INVESTOR, UserRole.REVIEWER):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only investors and platform reviewers can run match assessments.",
+        )
+
     venture = db.query(Venture).filter(Venture.id == payload.venture_id).first()
     if not venture:
         raise HTTPException(status_code=404, detail="Venture not found.")
 
-    if payload.mandate_id:
-        mandate = db.query(InvestorMandate).filter(InvestorMandate.id == payload.mandate_id).first()
-    elif current_user.role == UserRole.INVESTOR:
-        mandate = db.query(InvestorMandate).filter(InvestorMandate.investor_id == current_user.id).first()
+    if current_user.role == UserRole.INVESTOR and venture.verification_status == VerificationStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot run match assessment on an unpublished draft venture.",
+        )
+
+    if current_user.role == UserRole.INVESTOR:
+        if payload.mandate_id:
+            mandate = db.query(InvestorMandate).filter(InvestorMandate.id == payload.mandate_id).first()
+            if not mandate:
+                raise HTTPException(status_code=404, detail="Investor mandate not found.")
+            if mandate.investor_id != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Investors can only run match assessments using their own mandate.",
+                )
+        else:
+            mandate = db.query(InvestorMandate).filter(InvestorMandate.investor_id == current_user.id).first()
     else:
-        mandate = db.query(InvestorMandate).first()
+        if not payload.mandate_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Explicit mandate_id is required when a reviewer runs matching.",
+            )
+        mandate = db.query(InvestorMandate).filter(InvestorMandate.id == payload.mandate_id).first()
 
     if not mandate:
         raise HTTPException(status_code=404, detail="Investor mandate not found.")
 
-    # Evaluate using shared deterministic matching engine + investor profile signals
+    # Evaluate and upsert via shared matching_service helper (single stale/reset definition)
     profile = db.query(InvestorProfile).filter(InvestorProfile.investor_id == mandate.investor_id).first()
-    eval_result = evaluate_match(venture, mandate, profile)
-
-    # Find existing or create new MatchCase
-    mc = (
-        db.query(MatchCase)
-        .filter(MatchCase.venture_id == venture.id, MatchCase.mandate_id == mandate.id)
-        .first()
-    )
-
-    if not mc:
-        mc = MatchCase(
-            venture_id=venture.id,
-            mandate_id=mandate.id,
-            venture_version=venture.version,
-            mandate_version=mandate.version,
-            outcome=eval_result["outcome"],
-            compatibility_reasons=eval_result["compatibility_reasons"],
-            mandatory_mismatches=eval_result["mandatory_mismatches"],
-            trade_offs=eval_result["trade_offs"],
-            missing_information=eval_result["missing_information"],
-            rule_results=eval_result["rule_results"],
-            review_stage=ReviewStage.DRAFT,
-        )
-        db.add(mc)
-    else:
-        mc.venture_version = venture.version
-        mc.mandate_version = mandate.version
-        mc.outcome = eval_result["outcome"]
-        mc.compatibility_reasons = eval_result["compatibility_reasons"]
-        mc.mandatory_mismatches = eval_result["mandatory_mismatches"]
-        mc.trade_offs = eval_result["trade_offs"]
-        mc.missing_information = eval_result["missing_information"]
-        mc.rule_results = eval_result["rule_results"]
-        mc.updated_at = datetime.now(timezone.utc)
+    mc = upsert_match_case(db, venture, mandate, profile)
 
     db.commit()
     db.refresh(mc)
@@ -107,7 +159,11 @@ def list_match_cases(
         cases = (
             db.query(MatchCase)
             .join(InvestorMandate, MatchCase.mandate_id == InvestorMandate.id)
-            .filter(InvestorMandate.investor_id == current_user.id)
+            .join(Venture, MatchCase.venture_id == Venture.id)
+            .filter(
+                InvestorMandate.investor_id == current_user.id,
+                Venture.verification_status != VerificationStatus.DRAFT,
+            )
             .order_by(MatchCase.created_at.desc())
             .all()
         )
@@ -119,8 +175,13 @@ def list_match_cases(
             .order_by(MatchCase.created_at.desc())
             .all()
         )
-    else:
+    elif current_user.role == UserRole.REVIEWER:
         cases = db.query(MatchCase).order_by(MatchCase.created_at.desc()).all()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Unauthorized role.",
+        )
 
     return [format_match_case(c) for c in cases]
 
@@ -139,7 +200,11 @@ def get_recommended_matches(
         return []
 
     profile = db.query(InvestorProfile).filter(InvestorProfile.investor_id == current_user.id).first()
-    ventures = db.query(Venture).all()
+    ventures = (
+        db.query(Venture)
+        .filter(Venture.verification_status != VerificationStatus.DRAFT)
+        .all()
+    )
     ranked = rank_ventures_for_investor(ventures, mandate, profile, limit=limit)
 
     return [
@@ -168,6 +233,7 @@ def get_match_case(
     mc = db.query(MatchCase).filter(MatchCase.id == id).first()
     if not mc:
         raise HTTPException(status_code=404, detail="Match case not found.")
+    _assert_match_case_access(mc, current_user)
     return format_match_case(mc)
 
 
@@ -178,12 +244,58 @@ def update_review_stage(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.role != UserRole.REVIEWER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only platform reviewers can update match case review stages.",
+        )
+
     mc = db.query(MatchCase).filter(MatchCase.id == id).first()
     if not mc:
         raise HTTPException(status_code=404, detail="Match case not found.")
 
+    if stage in (ReviewStage.APPOINTMENT_REQUESTED, ReviewStage.APPOINTMENT_SCHEDULED):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Appointment stages can only be set by appointment endpoints.",
+        )
+
+    if stage != mc.review_stage:
+        allowed_targets = ALLOWED_REVIEW_STAGE_TRANSITIONS.get(mc.review_stage, set())
+        if stage not in allowed_targets:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Invalid review stage transition from {mc.review_stage.value} to {stage.value}.",
+            )
+
+    if stage in FACILITATION_STAGES:
+        if mc.outcome != MatchOutcome.POTENTIALLY_SUITABLE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Match case outcome must be POTENTIALLY_SUITABLE before facilitation approval.",
+            )
+        if is_match_case_stale(mc):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Match case is stale relative to current venture or mandate version. Re-run match assessment before approving.",
+            )
+
+    if stage == mc.review_stage:
+        return format_match_case(mc)
+
+    previous_stage = mc.review_stage
+    now = datetime.now(timezone.utc)
     mc.review_stage = stage
-    mc.updated_at = datetime.now(timezone.utc)
+    mc.updated_at = now
+    reconcile_appointments_on_stage_change(
+        db,
+        mc,
+        previous_stage,
+        stage,
+        decline_note="Invalidated: review stage changed",
+        scheduled_note="Match data changed after confirmation; re-review required",
+        now=now,
+    )
     db.commit()
     db.refresh(mc)
     return format_match_case(mc)

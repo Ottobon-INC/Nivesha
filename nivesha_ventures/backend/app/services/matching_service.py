@@ -18,7 +18,30 @@ Decision Order:
 
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
-from app.models.models import Venture, InvestorMandate, InvestorProfile, MatchCase, MatchOutcome, VerificationStatus, ReviewStage
+from app.models.models import (
+    Venture,
+    InvestorMandate,
+    InvestorProfile,
+    MatchCase,
+    MatchOutcome,
+    VerificationStatus,
+    ReviewStage,
+    AppointmentRequest,
+    AppointmentStatus,
+)
+
+FACILITATION_STAGES = {
+    ReviewStage.APPROVED_FOR_FACILITATION,
+    ReviewStage.APPOINTMENT_REQUESTED,
+    ReviewStage.APPOINTMENT_SCHEDULED,
+}
+
+
+def is_match_case_stale(mc: Optional[MatchCase]) -> bool:
+    """Return True if a MatchCase snapshot diverges from current Venture or Mandate versions."""
+    if mc is None or not mc.venture or not mc.mandate:
+        return True
+    return mc.venture_version != mc.venture.version or mc.mandate_version != mc.mandate.version
 
 
 def evaluate_match(
@@ -369,43 +392,200 @@ def rank_ventures_for_investor(
     return pool[:limit]
 
 
+def reconcile_appointments_on_stage_change(
+    db,
+    mc: MatchCase,
+    previous_stage: ReviewStage,
+    new_stage: ReviewStage,
+    *,
+    decline_note: str,
+    scheduled_note: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> None:
+    """Keep linked AppointmentRequests consistent when a MatchCase leaves facilitation stages."""
+    if previous_stage == new_stage:
+        return
+    ts = now or datetime.now(timezone.utc)
+    if previous_stage in FACILITATION_STAGES:
+        open_appts = (
+            db.query(AppointmentRequest)
+            .filter(
+                AppointmentRequest.match_case_id == mc.id,
+                AppointmentRequest.status == AppointmentStatus.REQUESTED,
+            )
+            .all()
+        )
+        for appt in open_appts:
+            appt.status = AppointmentStatus.DECLINED
+            appt.updated_at = ts
+            appt.notes = f"{appt.notes} | {decline_note}" if appt.notes else decline_note
+
+    if (
+        previous_stage == ReviewStage.APPOINTMENT_SCHEDULED
+        and scheduled_note
+        and new_stage == ReviewStage.AWAITING_REVIEW
+    ):
+        confirmed_appts = (
+            db.query(AppointmentRequest)
+            .filter(
+                AppointmentRequest.match_case_id == mc.id,
+                AppointmentRequest.status == AppointmentStatus.CONFIRMED_SIMULATED,
+            )
+            .all()
+        )
+        for appt in confirmed_appts:
+            appt.updated_at = ts
+            appt.notes = f"{appt.notes} | {scheduled_note}" if appt.notes else scheduled_note
+
+
+def upsert_match_case(
+    db,
+    venture: Venture,
+    mandate: InvestorMandate,
+    profile: Optional[InvestorProfile] = None,
+) -> MatchCase:
+    """Evaluate and upsert a MatchCase within the caller's active transaction (no internal commit)."""
+    eval_result = evaluate_match(venture, mandate, profile)
+    mc = (
+        db.query(MatchCase)
+        .filter(MatchCase.venture_id == venture.id, MatchCase.mandate_id == mandate.id)
+        .first()
+    )
+    now = datetime.now(timezone.utc)
+    if not mc:
+        mc = MatchCase(
+            venture_id=venture.id,
+            mandate_id=mandate.id,
+            venture_version=venture.version,
+            mandate_version=mandate.version,
+            outcome=eval_result["outcome"],
+            compatibility_reasons=eval_result["compatibility_reasons"],
+            mandatory_mismatches=eval_result["mandatory_mismatches"],
+            trade_offs=eval_result["trade_offs"],
+            missing_information=eval_result["missing_information"],
+            rule_results=eval_result["rule_results"],
+            review_stage=ReviewStage.DRAFT,
+        )
+        db.add(mc)
+        db.flush()
+        return mc
+
+    previous_stage = mc.review_stage
+    previous_outcome = mc.outcome
+    version_changed = (
+        mc.venture_version != venture.version or mc.mandate_version != mandate.version
+    )
+    new_outcome = eval_result["outcome"]
+    outcome_changed = previous_outcome != new_outcome
+    not_suitable = new_outcome != MatchOutcome.POTENTIALLY_SUITABLE
+
+    mc.venture_version = venture.version
+    mc.mandate_version = mandate.version
+    mc.outcome = new_outcome
+    mc.compatibility_reasons = eval_result["compatibility_reasons"]
+    mc.mandatory_mismatches = eval_result["mandatory_mismatches"]
+    mc.trade_offs = eval_result["trade_offs"]
+    mc.missing_information = eval_result["missing_information"]
+    mc.rule_results = eval_result["rule_results"]
+    mc.updated_at = now
+
+    if previous_stage in FACILITATION_STAGES and (
+        version_changed or outcome_changed or not_suitable
+    ):
+        mc.review_stage = ReviewStage.AWAITING_REVIEW
+        reconcile_appointments_on_stage_change(
+            db,
+            mc,
+            previous_stage,
+            ReviewStage.AWAITING_REVIEW,
+            decline_note="Invalidated: match data changed",
+            scheduled_note="Match data changed after confirmation; re-review required",
+            now=now,
+        )
+
+    db.flush()
+    return mc
+
+
+def _reset_draft_cases_facilitation(db, draft_cases: List[MatchCase]) -> None:
+    """Leave existing DRAFT-venture MatchCase snapshots untouched, except resetting facilitation stages."""
+    now = datetime.now(timezone.utc)
+    for mc in draft_cases:
+        previous_stage = mc.review_stage
+        if previous_stage not in FACILITATION_STAGES:
+            continue
+        mc.review_stage = ReviewStage.AWAITING_REVIEW
+        mc.updated_at = now
+        reconcile_appointments_on_stage_change(
+            db,
+            mc,
+            previous_stage,
+            ReviewStage.AWAITING_REVIEW,
+            decline_note="Invalidated: match data changed",
+            scheduled_note="Match data changed after confirmation; re-review required",
+            now=now,
+        )
+    if draft_cases:
+        db.flush()
+
+
 def recompute_matches_for_mandate(
     db,
     mandate: InvestorMandate,
     profile: Optional[InvestorProfile] = None,
 ) -> None:
-    """Re-evaluates and upserts MatchCase rows for all ventures against an updated mandate."""
-    ventures = db.query(Venture).all()
+    """Re-evaluate non-DRAFT ventures against an updated mandate in the caller's transaction."""
+    ventures = (
+        db.query(Venture)
+        .filter(Venture.verification_status != VerificationStatus.DRAFT)
+        .all()
+    )
     for venture in ventures:
-        eval_result = evaluate_match(venture, mandate, profile)
-        mc = (
-            db.query(MatchCase)
-            .filter(MatchCase.venture_id == venture.id, MatchCase.mandate_id == mandate.id)
-            .first()
+        upsert_match_case(db, venture, mandate, profile)
+
+    draft_cases = (
+        db.query(MatchCase)
+        .join(Venture, MatchCase.venture_id == Venture.id)
+        .filter(
+            MatchCase.mandate_id == mandate.id,
+            Venture.verification_status == VerificationStatus.DRAFT,
+            MatchCase.review_stage.in_(FACILITATION_STAGES),
         )
-        if not mc:
-            mc = MatchCase(
-                venture_id=venture.id,
-                mandate_id=mandate.id,
-                venture_version=venture.version,
-                mandate_version=mandate.version,
-                outcome=eval_result["outcome"],
-                compatibility_reasons=eval_result["compatibility_reasons"],
-                mandatory_mismatches=eval_result["mandatory_mismatches"],
-                trade_offs=eval_result["trade_offs"],
-                missing_information=eval_result["missing_information"],
-                rule_results=eval_result["rule_results"],
-                review_stage=ReviewStage.DRAFT,
+        .all()
+    )
+    _reset_draft_cases_facilitation(db, draft_cases)
+
+
+def recompute_matches_for_venture(
+    db,
+    venture: Venture,
+) -> None:
+    """Re-evaluate all investor mandates against a non-DRAFT venture in the caller's transaction."""
+    if venture.verification_status == VerificationStatus.DRAFT:
+        draft_cases = (
+            db.query(MatchCase)
+            .filter(
+                MatchCase.venture_id == venture.id,
+                MatchCase.review_stage.in_(FACILITATION_STAGES),
             )
-            db.add(mc)
-        else:
-            mc.venture_version = venture.version
-            mc.mandate_version = mandate.version
-            mc.outcome = eval_result["outcome"]
-            mc.compatibility_reasons = eval_result["compatibility_reasons"]
-            mc.mandatory_mismatches = eval_result["mandatory_mismatches"]
-            mc.trade_offs = eval_result["trade_offs"]
-            mc.missing_information = eval_result["missing_information"]
-            mc.rule_results = eval_result["rule_results"]
-            mc.updated_at = datetime.now(timezone.utc)
-    db.commit()
+            .all()
+        )
+        _reset_draft_cases_facilitation(db, draft_cases)
+        return
+
+    mandates = db.query(InvestorMandate).all()
+    if not mandates:
+        return
+    profiles_by_investor = {
+        p.investor_id: p
+        for p in db.query(InvestorProfile)
+        .filter(InvestorProfile.investor_id.in_([m.investor_id for m in mandates]))
+        .all()
+    }
+    for mandate in mandates:
+        upsert_match_case(
+            db,
+            venture,
+            mandate,
+            profiles_by_investor.get(mandate.investor_id),
+        )

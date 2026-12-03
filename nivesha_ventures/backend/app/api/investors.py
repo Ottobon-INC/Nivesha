@@ -26,8 +26,21 @@ def list_all_mandates(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Allows reviewers or investors to list active investor mandates."""
-    mandates = db.query(InvestorMandate).order_by(InvestorMandate.created_at.desc()).all()
+    """Allows reviewers to list all mandates and investors to inspect only their own mandate."""
+    if current_user.role == UserRole.REVIEWER:
+        mandates = db.query(InvestorMandate).order_by(InvestorMandate.created_at.desc()).all()
+    elif current_user.role == UserRole.INVESTOR:
+        mandates = (
+            db.query(InvestorMandate)
+            .filter(InvestorMandate.investor_id == current_user.id)
+            .order_by(InvestorMandate.created_at.desc())
+            .all()
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Founders are not authorized to access investor mandates.",
+        )
     return [InvestorMandateResponse.model_validate(m) for m in mandates]
 
 
@@ -79,6 +92,7 @@ def update_my_mandate(
 
     mandate = db.query(InvestorMandate).filter(InvestorMandate.investor_id == current_user.id).first()
     update_data = payload.model_dump(exclude_unset=True)
+    update_data.pop("investor_id", None)  # Owner always comes from authenticated token
 
     if not mandate:
         mandate = InvestorMandate(investor_id=current_user.id, **update_data)
@@ -89,10 +103,11 @@ def update_my_mandate(
         mandate.version += 1
         mandate.updated_at = datetime.now(timezone.utc)
 
-    db.commit()
-    db.refresh(mandate)
+    db.flush()
     profile = db.query(InvestorProfile).filter(InvestorProfile.investor_id == current_user.id).first()
     recompute_matches_for_mandate(db, mandate, profile)
+    db.commit()
+    db.refresh(mandate)
     return InvestorMandateResponse.model_validate(mandate)
 
 
@@ -272,10 +287,11 @@ def submit_investor_onboarding(
         "evaluation_priorities": profile.evaluation_priorities,
     }
 
+    db.flush()
+    recompute_matches_for_mandate(db, mandate, profile)
     db.commit()
     db.refresh(profile)
     db.refresh(mandate)
-    recompute_matches_for_mandate(db, mandate, profile)
 
     return {
         "status": "SUCCESS",
