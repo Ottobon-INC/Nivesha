@@ -1,0 +1,57 @@
+import os
+import sys
+from sqlalchemy import create_engine
+from sqlalchemy.orm import declarative_base, sessionmaker
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    env_file = os.path.join(os.path.dirname(__file__), "..", "..", ".env")
+    if os.path.exists(env_file):
+        with open(env_file, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, val = line.split("=", 1)
+                    key = key.strip()
+                    val = val.strip().strip('"').strip("'")
+                    if key not in os.environ:
+                        os.environ[key] = val
+
+DB_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(DB_DIR, "..", "..", "nivesha.db")
+
+_env_mode = os.environ.get("ENVIRONMENT", "development").strip().lower()
+raw_db_url = os.environ.get("DATABASE_URL")
+if raw_db_url:
+    # Ensure standard postgresql prefix for SQLAlchemy
+    if raw_db_url.startswith("postgres://"):
+        raw_db_url = raw_db_url.replace("postgres://", "postgresql://", 1)
+    DATABASE_URL = raw_db_url
+elif _env_mode == "production" and "pytest" not in sys.modules:
+    raise RuntimeError("DATABASE_URL is required when ENVIRONMENT=production; silent SQLite fallback is disabled.")
+else:
+    DATABASE_URL = f"sqlite:///{os.path.abspath(DB_PATH)}"
+
+if DATABASE_URL.startswith("sqlite"):
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={"check_same_thread": False},
+    )
+else:
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_recycle=300,
+    )
+
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

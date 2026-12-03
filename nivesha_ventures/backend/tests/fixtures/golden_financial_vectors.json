@@ -1,0 +1,442 @@
+[
+  {
+    "name": "established_full_fy_exact_returns",
+    "inputs": {
+      "capital_target": 5000000,
+      "operating_track_record": {
+        "annual_financials": [
+          {
+            "period": "FY23-24",
+            "period_type": "FULL_FY",
+            "period_end": "2024-03-31",
+            "revenue_inr": { "status": "PROVIDED", "value": 10000000, "confidentiality": "AUTHORIZED_INVESTOR" }
+          },
+          {
+            "period": "FY24-25",
+            "period_type": "FULL_FY",
+            "period_end": "2025-03-31",
+            "revenue_inr": { "status": "PROVIDED", "value": 12000000, "confidentiality": "AUTHORIZED_INVESTOR" },
+            "direct_costs_inr": { "status": "PROVIDED", "value": 6000000, "confidentiality": "POST_CONSENT" },
+            "fixed_opex_inr": { "status": "PROVIDED", "value": 2400000, "confidentiality": "POST_CONSENT" },
+            "variable_opex_inr": { "status": "PROVIDED", "value": 1200000, "confidentiality": "POST_CONSENT" },
+            "ebitda_inr": { "status": "PROVIDED", "value": 2400000, "confidentiality": "AUTHORIZED_INVESTOR" },
+            "net_profit_inr": { "status": "PROVIDED", "value": 1500000, "confidentiality": "RESTRICTED_REVIEWER" }
+          }
+        ],
+        "current_position": {
+          "as_of_date": "2025-03-31",
+          "current_assets_inr": { "status": "PROVIDED", "value": 4000000, "confidentiality": "POST_CONSENT" },
+          "current_liabilities_inr": { "status": "PROVIDED", "value": 2000000, "confidentiality": "POST_CONSENT" },
+          "total_debt_inr": { "status": "PROVIDED", "value": 3000000, "confidentiality": "POST_CONSENT" },
+          "shareholders_equity_inr": { "status": "PROVIDED", "value": 6000000, "confidentiality": "POST_CONSENT" },
+          "scheduled_debt_repayments": {
+            "status": "PROVIDED",
+            "period": "NEXT_12_MONTHS",
+            "principal_due_inr": 600000,
+            "interest_due_inr": 400000,
+            "cash_available_for_debt_service_inr": 2000000
+          }
+        }
+      },
+      "growth_plan": {
+        "growth_drivers": {
+          "forecast_period_months": 12,
+          "scenarios": { "base": { "projected_incremental_revenue_inr": 3000000 } }
+        }
+      },
+      "arrangement_details": {
+        "capital_and_valuation": {
+          "capital_secured_inr": { "status": "PROVIDED", "value": 1000000, "confidentiality": "PUBLIC_SUMMARY" }
+        },
+        "returns": {
+          "initial_investment_inr": 5000000,
+          "valuation_date": "2026-01-01",
+          "discount_rate_pct": 10,
+          "projected_cash_flows": [
+            { "date": "2027-01-01", "amount_inr": 2750000, "cash_flow_type": "INFLOW" },
+            { "date": "2028-01-01", "amount_inr": 3025000, "cash_flow_type": "INFLOW" }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "revenue_growth_pct": { "status": "COMPUTED", "value": "20.00", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "cagr_pct": { "status": "COMPUTED", "value": "20.00", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "growth_potential_pct": { "status": "COMPUTED", "value": "25.00", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "ebitda_margin_pct": { "status": "COMPUTED", "value": "20.00", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "net_profit_margin_pct": { "status": "COMPUTED", "value": "12.50", "confidentiality": "RESTRICTED_REVIEWER" },
+      "break_even_revenue_inr": { "status": "COMPUTED", "value": "6000000.00", "confidentiality": "POST_CONSENT" },
+      "debt_to_equity_ratio": { "status": "COMPUTED", "value": "0.50", "confidentiality": "POST_CONSENT" },
+      "current_ratio": { "status": "COMPUTED", "value": "2.00", "confidentiality": "POST_CONSENT" },
+      "dscr": { "status": "COMPUTED", "value": "2.00", "confidentiality": "POST_CONSENT" },
+      "roi_pct": { "status": "COMPUTED", "value": "15.50", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "irr_xirr_pct": { "status": "COMPUTED", "value": "10.00", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "payback_period_years": { "status": "COMPUTED", "value": "1.74", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "npv_inr": { "status": "COMPUTED", "value": "0.00", "measurement_period": "2026-01-01" },
+      "remaining_capital_requirement_inr": { "status": "COMPUTED", "value": "4000000.00", "confidentiality": "PUBLIC_SUMMARY" }
+    }
+  },
+  {
+    "name": "contraction_negative_margins_ytd_baseline",
+    "inputs": {
+      "capital_target": 2000000,
+      "operating_track_record": {
+        "annual_financials": [
+          {
+            "period": "FY23-24",
+            "period_type": "FULL_FY",
+            "period_end": "2024-03-31",
+            "revenue_inr": { "status": "PROVIDED", "value": 2000000, "confidentiality": "AUTHORIZED_INVESTOR" }
+          },
+          {
+            "period": "H1-FY25",
+            "period_type": "YTD",
+            "period_end": "2024-09-30",
+            "revenue_inr": { "status": "PROVIDED", "value": 1500000, "confidentiality": "AUTHORIZED_INVESTOR" },
+            "direct_costs_inr": { "status": "PROVIDED", "value": 1000000, "confidentiality": "POST_CONSENT" },
+            "fixed_opex_inr": { "status": "PROVIDED", "value": 600000, "confidentiality": "POST_CONSENT" },
+            "variable_opex_inr": { "status": "PROVIDED", "value": 800000, "confidentiality": "POST_CONSENT" },
+            "ebitda_inr": { "status": "PROVIDED", "value": -250000, "confidentiality": "AUTHORIZED_INVESTOR" },
+            "net_profit_inr": { "status": "PROVIDED", "value": -400000, "confidentiality": "POST_CONSENT" }
+          }
+        ],
+        "current_position": {}
+      },
+      "growth_plan": {
+        "growth_drivers": {
+          "forecast_period_months": 12,
+          "baseline_annual_revenue_inr": 2000000,
+          "scenarios": { "base": { "projected_incremental_revenue_inr": -200000 } }
+        }
+      },
+      "arrangement_details": {
+        "capital_and_valuation": { "capital_secured_inr": { "status": "PROVIDED", "value": 0 } },
+        "returns": {
+          "discount_rate_pct": 10,
+          "projected_cash_flows": [
+            { "date": "2026-01-01", "amount_inr": -1000000 },
+            { "date": "2027-01-01", "amount_inr": 800000 }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "revenue_growth_pct": { "status": "COMPUTED", "value": "-25.00" },
+      "cagr_pct": { "status": "INSUFFICIENT_INPUTS", "value": null },
+      "growth_potential_pct": { "status": "COMPUTED", "value": "-10.00" },
+      "ebitda_margin_pct": { "status": "COMPUTED", "value": "-16.67" },
+      "net_profit_margin_pct": { "status": "COMPUTED", "value": "-26.67" },
+      "break_even_revenue_inr": { "status": "INVALID_INPUTS", "value": null },
+      "roi_pct": { "status": "COMPUTED", "value": "-20.00" },
+      "irr_xirr_pct": { "status": "COMPUTED", "value": "-20.00" },
+      "payback_period_years": { "status": "INVALID_INPUTS", "value": null },
+      "npv_inr": { "status": "COMPUTED", "value": "-272727.27", "measurement_period": "2026-01-01" },
+      "remaining_capital_requirement_inr": { "status": "COMPUTED", "value": "2000000.00" }
+    }
+  },
+  {
+    "name": "invalid_denominators_not_applicable_and_rounding_ties",
+    "inputs": {
+      "capital_target": 1000000,
+      "operating_track_record": {
+        "annual_financials": [
+          {
+            "period": "FY24-25",
+            "period_type": "FULL_FY",
+            "period_end": "2025-03-31",
+            "revenue_inr": { "status": "PROVIDED", "value": 1000000 },
+            "ebitda_inr": { "status": "PROVIDED", "value": -12350 },
+            "net_profit_inr": { "status": "PROVIDED", "value": 12350 }
+          }
+        ],
+        "current_position": {
+          "current_assets_inr": { "status": "PROVIDED", "value": 247 },
+          "current_liabilities_inr": { "status": "PROVIDED", "value": 200 },
+          "total_debt_inr": { "status": "PROVIDED", "value": 500000 },
+          "shareholders_equity_inr": { "status": "PROVIDED", "value": 0 },
+          "scheduled_debt_repayments": { "status": "NOT_APPLICABLE" }
+        }
+      },
+      "arrangement_details": {
+        "capital_and_valuation": { "capital_secured_inr": { "status": "PROVIDED", "value": 1500000 } }
+      }
+    },
+    "expected": {
+      "revenue_growth_pct": { "status": "INSUFFICIENT_INPUTS", "value": null },
+      "cagr_pct": { "status": "INSUFFICIENT_INPUTS", "value": null },
+      "ebitda_margin_pct": { "status": "COMPUTED", "value": "-1.24" },
+      "net_profit_margin_pct": { "status": "COMPUTED", "value": "1.24" },
+      "current_ratio": { "status": "COMPUTED", "value": "1.24" },
+      "debt_to_equity_ratio": { "status": "INVALID_INPUTS", "value": null },
+      "dscr": { "status": "NOT_APPLICABLE", "value": null },
+      "irr_xirr_pct": { "status": "INSUFFICIENT_INPUTS", "value": null },
+      "remaining_capital_requirement_inr": { "status": "INVALID_INPUTS", "value": null }
+    }
+  },
+  {
+    "name": "zero_revenue_pre_revenue_expenses",
+    "inputs": {
+      "capital_target": 2500000,
+      "operating_track_record": {
+        "annual_financials": [
+          {
+            "period": "FY24-25",
+            "period_type": "FULL_FY",
+            "period_end": "2025-03-31",
+            "revenue_inr": { "status": "PROVIDED", "value": 0 },
+            "direct_costs_inr": { "status": "PROVIDED", "value": 0 },
+            "fixed_opex_inr": { "status": "PROVIDED", "value": 500000 },
+            "variable_opex_inr": { "status": "PROVIDED", "value": 0 },
+            "ebitda_inr": { "status": "PROVIDED", "value": -500000 },
+            "net_profit_inr": { "status": "PROVIDED", "value": -600000 }
+          }
+        ],
+        "current_position": {
+          "current_assets_inr": { "status": "PROVIDED", "value": 900000 },
+          "current_liabilities_inr": { "status": "PROVIDED", "value": 300000 }
+        }
+      },
+      "growth_plan": {
+        "growth_drivers": {
+          "scenarios": { "base": { "projected_incremental_revenue_inr": 1000000 } }
+        }
+      },
+      "arrangement_details": {
+        "capital_and_valuation": { "capital_secured_inr": { "status": "PROVIDED", "value": 500000 } }
+      }
+    },
+    "expected": {
+      "growth_potential_pct": { "status": "INVALID_INPUTS", "value": null },
+      "ebitda_margin_pct": { "status": "INVALID_INPUTS", "value": null },
+      "net_profit_margin_pct": { "status": "INVALID_INPUTS", "value": null },
+      "break_even_revenue_inr": { "status": "INVALID_INPUTS", "value": null },
+      "current_ratio": { "status": "COMPUTED", "value": "3.00" },
+      "remaining_capital_requirement_inr": { "status": "COMPUTED", "value": "2000000.00" }
+    }
+  },
+  {
+    "name": "negative_incremental_and_negative_profitability",
+    "inputs": {
+      "capital_target": 4000000,
+      "operating_track_record": {
+        "annual_financials": [
+          {
+            "period": "FY24-25",
+            "period_type": "FULL_FY",
+            "period_end": "2025-03-31",
+            "revenue_inr": { "status": "PROVIDED", "value": 5000000 },
+            "direct_costs_inr": { "status": "PROVIDED", "value": 3000000 },
+            "variable_opex_inr": { "status": "PROVIDED", "value": 2500000 },
+            "fixed_opex_inr": { "status": "PROVIDED", "value": 500000 },
+            "ebitda_inr": { "status": "PROVIDED", "value": -1000000 },
+            "net_profit_inr": { "status": "PROVIDED", "value": -1500000 }
+          }
+        ]
+      },
+      "growth_plan": {
+        "growth_drivers": {
+          "scenarios": { "base": { "projected_incremental_revenue_inr": -1000000 } }
+        }
+      }
+    },
+    "expected": {
+      "growth_potential_pct": { "status": "COMPUTED", "value": "-20.00" },
+      "ebitda_margin_pct": { "status": "COMPUTED", "value": "-20.00" },
+      "net_profit_margin_pct": { "status": "COMPUTED", "value": "-30.00" },
+      "break_even_revenue_inr": { "status": "INVALID_INPUTS", "value": null }
+    }
+  },
+  {
+    "name": "non_convergent_xirr_all_same_sign",
+    "inputs": {
+      "capital_target": 1000000,
+      "arrangement_details": {
+        "returns": {
+          "valuation_date": "2026-01-01",
+          "discount_rate_pct": 12,
+          "projected_cash_flows": [
+            { "date": "2027-01-01", "amount_inr": 1000000 },
+            { "date": "2028-01-01", "amount_inr": 1200000 }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "roi_pct": { "status": "INVALID_INPUTS", "value": null },
+      "irr_xirr_pct": { "status": "INVALID_INPUTS", "value": null },
+      "payback_period_years": { "status": "INVALID_INPUTS", "value": null },
+      "npv_inr": { "status": "COMPUTED", "value": "1849489.80" }
+    }
+  },
+  {
+    "name": "non_convergent_xirr_no_real_root",
+    "inputs": {
+      "capital_target": 1000000,
+      "arrangement_details": {
+        "returns": {
+          "valuation_date": "2026-01-01",
+          "discount_rate_pct": 10,
+          "projected_cash_flows": [
+            { "date": "2026-01-01", "amount_inr": 1000 },
+            { "date": "2027-01-01", "amount_inr": -1900 },
+            { "date": "2028-01-01", "amount_inr": 1000 }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "roi_pct": { "status": "COMPUTED", "value": "5.26" },
+      "irr_xirr_pct": { "status": "INVALID_INPUTS", "value": null },
+      "npv_inr": { "status": "COMPUTED", "value": "99.17" }
+    }
+  },
+  {
+    "name": "multiple_cash_flow_sign_changes_xirr",
+    "inputs": {
+      "capital_target": 1000000,
+      "arrangement_details": {
+        "returns": {
+          "valuation_date": "2026-01-01",
+          "discount_rate_pct": 10,
+          "projected_cash_flows": [
+            { "date": "2026-01-01", "amount_inr": -1000000 },
+            { "date": "2027-01-01", "amount_inr": 3000000 },
+            { "date": "2028-01-01", "amount_inr": -2500000 },
+            { "date": "2029-01-01", "amount_inr": 1000000 }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "roi_pct": { "status": "COMPUTED", "value": "14.29" },
+      "payback_period_years": { "status": "COMPUTED", "value": "0.33" },
+      "npv_inr": { "status": "COMPUTED", "value": "412275.67" }
+    }
+  },
+  {
+    "name": "follow_on_capital_obligations_dated",
+    "inputs": {
+      "capital_target": 1000000,
+      "arrangement_details": {
+        "returns": {
+          "initial_investment_inr": 1000000,
+          "valuation_date": "2026-01-01",
+          "discount_rate_pct": 10,
+          "projected_cash_flows": [
+            { "date": "2027-01-01", "amount_inr": 1100000 },
+            { "date": "2028-01-01", "amount_inr": 2420000 }
+          ],
+          "additional_capital_obligations": {
+            "has_obligations": true,
+            "amount_inr": { "status": "PROVIDED", "value": 1000000, "confidentiality": "POST_CONSENT" },
+            "obligation_date": "2027-01-01"
+          }
+        }
+      }
+    },
+    "expected": {
+      "roi_pct": { "status": "COMPUTED", "value": "76.00", "confidentiality": "POST_CONSENT" },
+      "npv_inr": { "status": "COMPUTED", "value": "1090909.09", "confidentiality": "POST_CONSENT" }
+    }
+  },
+  {
+    "name": "follow_on_capital_obligations_undated",
+    "inputs": {
+      "capital_target": 1000000,
+      "arrangement_details": {
+        "returns": {
+          "initial_investment_inr": 1000000,
+          "valuation_date": "2026-01-01",
+          "discount_rate_pct": 10,
+          "projected_cash_flows": [
+            { "date": "2027-01-01", "amount_inr": 1100000 },
+            { "date": "2028-01-01", "amount_inr": 2420000 }
+          ],
+          "additional_capital_obligations": {
+            "has_obligations": true,
+            "amount_inr": { "status": "PROVIDED", "value": 1000000 }
+          }
+        }
+      }
+    },
+    "expected": {
+      "roi_pct": { "status": "COMPUTED", "value": "76.00", "confidentiality": "AUTHORIZED_INVESTOR" },
+      "npv_inr": { "status": "COMPUTED", "value": "2000000.00", "confidentiality": "AUTHORIZED_INVESTOR" }
+    }
+  },
+  {
+    "name": "inconsistent_reporting_periods_projection_mix",
+    "inputs": {
+      "capital_target": 2000000,
+      "operating_track_record": {
+        "annual_financials": [
+          {
+            "period": "FY23-24",
+            "period_type": "FULL_FY",
+            "period_end": "2024-03-31",
+            "data_classification": "HISTORICAL",
+            "revenue_inr": { "status": "PROVIDED", "value": 1000000 }
+          },
+          {
+            "period": "FY24-25",
+            "period_type": "FULL_FY",
+            "period_end": "2025-03-31",
+            "data_classification": "HISTORICAL",
+            "revenue_inr": { "status": "PROVIDED", "value": 1200000 }
+          },
+          {
+            "period": "FY25-26",
+            "period_type": "FULL_FY",
+            "period_end": "2026-03-31",
+            "data_classification": "PROJECTION",
+            "revenue_inr": { "status": "PROVIDED", "value": 2400000 }
+          }
+        ]
+      }
+    },
+    "expected": {
+      "revenue_growth_pct": { "status": "COMPUTED", "value": "100.00" },
+      "cagr_pct": { "status": "COMPUTED", "value": "20.00" }
+    }
+  },
+  {
+    "name": "confidentiality_max_inheritance_and_invalid_denominators",
+    "inputs": {
+      "capital_target": 1000000,
+      "operating_track_record": {
+        "annual_financials": [
+          {
+            "period": "FY24-25",
+            "period_type": "FULL_FY",
+            "period_end": "2025-03-31",
+            "revenue_inr": { "status": "PROVIDED", "value": 1000000, "confidentiality": "PUBLIC_SUMMARY" },
+            "direct_costs_inr": { "status": "PROVIDED", "value": 400000, "confidentiality": "POST_CONSENT" },
+            "fixed_opex_inr": { "status": "PROVIDED", "value": 300000, "confidentiality": "RESTRICTED_REVIEWER" },
+            "variable_opex_inr": { "status": "PROVIDED", "value": 100000, "confidentiality": "AUTHORIZED_INVESTOR" }
+          }
+        ],
+        "current_position": {
+          "current_assets_inr": { "status": "PROVIDED", "value": 500000 },
+          "current_liabilities_inr": { "status": "PROVIDED", "value": 0 },
+          "total_debt_inr": { "status": "PROVIDED", "value": 500000 },
+          "shareholders_equity_inr": { "status": "PROVIDED", "value": -100000 }
+        }
+      },
+      "arrangement_details": {
+        "returns": {
+          "discount_rate_pct": -100,
+          "projected_cash_flows": [
+            { "date": "2026-01-01", "amount_inr": -1000000 },
+            { "date": "2027-01-01", "amount_inr": 1200000 }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "break_even_revenue_inr": { "status": "COMPUTED", "value": "600000.00", "confidentiality": "RESTRICTED_REVIEWER" },
+      "debt_to_equity_ratio": { "status": "INVALID_INPUTS", "value": null },
+      "current_ratio": { "status": "INVALID_INPUTS", "value": null },
+      "npv_inr": { "status": "INVALID_INPUTS", "value": null }
+    }
+  }
+]

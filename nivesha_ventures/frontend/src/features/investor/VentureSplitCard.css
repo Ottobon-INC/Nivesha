@@ -1,0 +1,315 @@
+/* Apple-Style Split-Pane Venture Card Styles */
+
+.nv-venture-split-card {
+  background-color: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 20px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.22s cubic-bezier(0.25, 0.1, 0.25, 1), box-shadow 0.22s cubic-bezier(0.25, 0.1, 0.25, 1), border-color 0.18s ease;
+  box-sizing: border-box;
+}
+
+.nv-venture-split-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.1);
+  border-color: rgba(0, 102, 204, 0.28);
+}
+
+.nv-venture-split-main {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.nv-venture-hero-pane {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 24px 22px;
+  background-color: #0f172a;
+  color: #ffffff;
+}
+
+.nv-venture-hero-pane::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.42) 0%, rgba(15, 23, 42, 0.84) 55%, rgba(15, 23, 42, 0.98) 100%);
+  z-index: 1;
+}
+
+.nv-venture-hero-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  gap: 16px;
+}
+
+.nv-venture-cockpit {
+  flex: 1;
+  background-color: #ffffff;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+}
+
+.nv-vitals-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 16px;
+  align-items: flex-start;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.nv-vitals-divider {
+  border-left: 1px solid rgba(0, 0, 0, 0.08);
+  padding-left: 16px;
+}
+
+.nv-vitals-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #0066cc;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 3px;
+}
+
+.nv-vitals-value {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 2px;
+}
+
+.nv-vitals-subtext {
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.nv-comparative-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  background-color: #f5f5f7;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+
+.nv-comparative-label-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.nv-drawer-container {
+  padding: 16px 26px;
+  background-color: #fbfbfd;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+@media (min-width: 860px) {
+  .nv-venture-split-main {
+    flex-direction: row;
+    min-height: 290px;
+  }
+  .nv-venture-hero-pane {
+    width: 320px !important;
+    min-width: 300px !important;
+    max-width: 340px !important;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 859px) {
+  .nv-venture-hero-pane {
+    width: 100% !important;
+    min-height: 220px !important;
+  }
+  .nv-venture-cockpit {
+    padding: 16px !important;
+  }
+  .nv-vitals-grid {
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
+  }
+  .nv-vitals-divider {
+    border-left: none !important;
+    padding-left: 0 !important;
+    border-top: 1px solid rgba(0, 0, 0, 0.06);
+    padding-top: 8px;
+  }
+  .nv-comparative-strip {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+}
+
+/* ==========================================================================
+   FEATURED FILM VENTURE CARD (Apple-Style Editorial Spotlight in Discovery)
+   ========================================================================== */
+
+.nv-film-spotlight-wrap {
+  margin-bottom: 24px;
+}
+
+.nv-film-featured-card {
+  background-color: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+  transition: transform 0.22s cubic-bezier(0.25, 0.1, 0.25, 1), box-shadow 0.22s cubic-bezier(0.25, 0.1, 0.25, 1), border-color 0.18s ease;
+}
+
+.nv-film-featured-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.1);
+  border-color: rgba(0, 102, 204, 0.28);
+}
+
+.nv-film-featured-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 900px) {
+  .nv-film-featured-grid {
+    grid-template-columns: 380px minmax(0, 1fr);
+  }
+}
+
+.nv-film-photo-col {
+  position: relative;
+  min-height: 300px;
+  background-color: #0f172a;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px;
+}
+
+.nv-film-photo-col img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  z-index: 0;
+}
+
+.nv-film-photo-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(15, 23, 42, 0.35) 0%,
+    rgba(15, 23, 42, 0.55) 55%,
+    rgba(15, 23, 42, 0.94) 100%
+  );
+  z-index: 1;
+}
+
+.nv-film-photo-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nv-film-photo-caption {
+  position: relative;
+  z-index: 2;
+  color: rgba(248, 250, 252, 0.92);
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nv-film-editorial-col {
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  background-color: #ffffff;
+  min-width: 0;
+}
+
+.nv-film-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.nv-film-metric-cell + .nv-film-metric-cell {
+  border-left: 1px solid rgba(15, 23, 42, 0.08);
+  padding-left: 14px;
+}
+
+.nv-film-metric-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #0066cc;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: block;
+  margin-bottom: 3px;
+}
+
+.nv-film-metric-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.15;
+  display: block;
+}
+
+.nv-film-metric-sub {
+  font-size: 11.5px;
+  color: #475569;
+  display: block;
+  margin-top: 2px;
+}
+
+@media (max-width: 640px) {
+  .nv-film-photo-col {
+    min-height: 220px;
+    padding: 16px;
+  }
+  .nv-film-editorial-col {
+    padding: 16px;
+  }
+  .nv-film-metrics-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .nv-film-metric-cell + .nv-film-metric-cell {
+    border-left: none;
+    border-top: 1px solid rgba(15, 23, 42, 0.06);
+    padding-left: 0;
+    padding-top: 10px;
+  }
+}
