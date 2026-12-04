@@ -79,10 +79,10 @@ export const InvestorDashboard: React.FC<InvestorDashboardProps> = ({
         <div>
           <div className="eyebrow">CURATED DIRECTORY</div>
           <h1 style={{ fontSize: '36px', color: 'var(--bg-dark)', marginTop: '4px', marginBottom: '8px' }}>
-            Verified Indian Ventures
+            Listed Indian Ventures
           </h1>
           <p style={{ fontSize: '15px', color: 'var(--text-muted)', maxWidth: '640px' }}>
-            Browse investment-ready companies with audited traction, customer references, and MCA legal verification.
+            Browse submitted investment opportunities along with their live Nivesha verification status and open diligence items.
             Request a connection to unlock private 1-on-1 dialogue with the founders.
           </p>
         </div>

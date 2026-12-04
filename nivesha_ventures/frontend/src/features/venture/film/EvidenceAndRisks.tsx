@@ -3,6 +3,7 @@ import { FilmVentureViewModel } from './filmVentureModel';
 import {
   CALCULATED_METRIC_CATALOG,
   formatCalculatedMetricDisplay,
+  getFounderClaimBadge,
 } from '../../../shared/ventureDisplayHelpers';
 
 interface EvidenceAndRisksProps {
@@ -88,21 +89,27 @@ export const EvidenceAndRisks: React.FC<EvidenceAndRisksProps> = ({ model }) => 
               <div className="nv-film-acc-body">
                 {founderClaims.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {founderClaims.map((claim) => (
-                      <div key={claim.id} style={{ padding: '8px 10px', borderRadius: '8px', background: '#ffffff', border: '1px solid rgba(15, 23, 42, 0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                        <div>
-                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>{claim.label}</div>
-                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                            {claim.redacted
-                              ? 'Disclosed only after mutual consent and reviewer approval.'
-                              : claim.note || claim.source || 'Founder documentary submission'}
+                    {founderClaims.map((claim) => {
+                      const claimBadge = getFounderClaimBadge(claim);
+                      return (
+                        <div key={claim.id} style={{ padding: '8px 10px', borderRadius: '8px', background: '#ffffff', border: '1px solid rgba(15, 23, 42, 0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                          <div>
+                            <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>{claim.label}</div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {claim.redacted
+                                ? 'Disclosed only after mutual consent and reviewer approval.'
+                                : claim.note || claim.source || 'Founder documentary submission'}
+                            </div>
                           </div>
+                          <span
+                            className={`nv-status-pill ${claimBadge.tone}`}
+                            style={{ backgroundColor: claimBadge.bg, color: claimBadge.color, border: `1px solid ${claimBadge.border}` }}
+                          >
+                            {claimBadge.pillText}
+                          </span>
                         </div>
-                        <span className={`nv-status-pill ${claim.submissionStatus === 'SUBMITTED' ? 'neutral' : claim.submissionStatus === 'REDACTED_PRE_CONSENT' ? 'partial' : 'risk'}`}>
-                          {claim.submissionStatus}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <div style={{ fontSize: '12.5px', color: 'var(--text-subtle)' }}>No founder-submitted evidence claims recorded.</div>

@@ -38,6 +38,26 @@ export function App() {
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [notification, setNotification] = useState<string | null>(null);
   const [onboardingPayload, setOnboardingPayload] = useState<OnboardingCompletionPayload | null>(null);
+  const seenMsgIdsRef = useRef<Set<string>>(new Set());
+
+  const resetSession = useCallback((nextUser: User | null = null) => {
+    if (!nextUser) {
+      Api.logout();
+    } else {
+      localStorage.removeItem('nv_mandate');
+    }
+    clearFounderSessionState();
+    setVentures([]);
+    setSelectedVentureDetail(null);
+    setSelectedVentureId(null);
+    setPreviousTab('INVESTOR_DISCOVERY');
+    setDetailModalOpen(false);
+    setActiveChatConnectionId(null);
+    setUnreadCount(0);
+    setOnboardingPayload(null);
+    seenMsgIdsRef.current.clear();
+    setCurrentUser(nextUser);
+  }, []);
 
   const showToast = (msg: string) => {
     setNotification(msg);
@@ -54,8 +74,7 @@ export function App() {
         })
         .catch(() => {
           // Token expired or invalid
-          Api.logout();
-          setCurrentUser(null);
+          resetSession(null);
         });
     }
   }, []);
@@ -100,7 +119,6 @@ export function App() {
   }, [loadData]);
 
   // Global background internet notification sync
-  const seenMsgIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!currentUser || !Api.getToken()) return;
 
@@ -186,11 +204,11 @@ export function App() {
 
   const handleLoginSuccess = (user: User) => {
     if (!currentUser || currentUser.id !== user.id) {
-      clearFounderSessionState();
+      resetSession(user);
+    } else {
+      setCurrentUser(user);
     }
-    setCurrentUser(user);
     showToast(`Welcome, ${user.full_name} (${user.role})!`);
-    loadData();
     if (user.role === 'INVESTOR') {
       setActiveTab('INVESTOR_DISCOVERY');
     } else if (user.role === 'FOUNDER') {
@@ -202,12 +220,8 @@ export function App() {
 
   const handleUserChanged = (user: User | null) => {
     if (!user || !currentUser || currentUser.id !== user.id) {
-      clearFounderSessionState();
-    }
-    if (!user) {
-      setSelectedVentureDetail(null);
-      setSelectedVentureId(null);
-      setActiveChatConnectionId(null);
+      resetSession(user);
+      return;
     }
     setCurrentUser(user);
     loadData();
