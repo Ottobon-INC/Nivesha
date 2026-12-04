@@ -2,6 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { VentureDetail, User, UserRole, MatchCase, InvestorMandate } from '../../shared/types';
 import { formatINR } from '../../shared/formatters';
 import { Api } from '../../shared/api';
+import {
+  CALCULATED_METRIC_CATALOG,
+  extractFounderSubmittedClaims,
+  formatCalculatedMetricDisplay,
+  formatMoneyINRDisplay,
+  normalizeReviewerFindingStatus,
+  resolveStorySectionText,
+} from '../../shared/ventureDisplayHelpers';
 import './VenturePDPView.css';
 import './film/FilmVenturePDP.css';
 import { buildFilmVentureModel } from './film/filmVentureModel';
@@ -153,25 +161,32 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
 
   const activeImage = gallery[selectedImgIndex] || gallery[0];
   const story = (venture.venture_story || {}) as Record<string, any>;
-  const arrDetails = venture.arrangement_details || {};
-  const findings = venture.due_diligence_findings || {};
-  const trackRecord = venture.operating_track_record || {};
-  const growthPlan = venture.growth_plan || {};
+  const arrDetails = (venture.arrangement_details || {}) as Record<string, any>;
+  const findings = (venture.due_diligence_findings || {}) as Record<string, any>;
+  const trackRecord = (venture.operating_track_record || {}) as Record<string, any>;
+  const growthPlan = (venture.growth_plan || {}) as Record<string, any>;
+  const founderClaims = extractFounderSubmittedClaims(venture);
+  const calcMetricsMap = venture.calculated_metrics?.metrics || null;
+  const entityMeta = venture.custom_answers?.entity_metadata || {};
+  const gre = story.governance_risk_exit || {};
+  const annualFinancials = Array.isArray(trackRecord.annual_financials) ? trackRecord.annual_financials : [];
+  const latestFinancial = annualFinancials[annualFinancials.length - 1] || null;
+  const currentPosition = trackRecord.current_position || {};
 
   const customSections: Array<{ num?: string; title: string; content: string; source?: string }> =
     (story.custom_sections as any[]) || ((arrDetails as any)?.custom_sections as any[]) || [];
 
   const tenSections = [
-    { num: '01', title: 'Business Summary', content: story.venture_overview || venture.business_context, source: 'FOUNDER' },
-    { num: '02', title: 'Current Operations', content: story.current_position || 'Active business with verified records.', source: 'RECORDS' },
-    { num: '03', title: 'Market Demand', content: story.opportunity || venture.tag_line, source: 'MARKET' },
-    { num: '04', title: 'Money Needed', content: story.capital_requirement || `Total capital sought: ${formatINR(venture.capital_target)}.`, source: 'PLAN' },
-    { num: '05', title: 'Where Money Goes', content: story.use_of_capital || arrDetails.itemized_budget || 'Allocated across documented business items.', source: 'SPEND' },
-    { num: '06', title: 'How Investors Earn', content: story.investment_proposal || `Structure: ${venture.proposed_arrangement || 'Direct deal'}.`, source: 'TERMS' },
-    { num: '07', title: 'Team Experience', content: story.execution_capability || 'Experienced promoter and execution team.', source: 'TEAM' },
-    { num: '08', title: 'Key Risks', content: story.risks_and_dependencies || 'Subject to execution timelines and demand conditions.', source: 'RISKS' },
-    { num: '09', title: 'Investor Updates & Rights', content: story.investor_participation || 'Periodic financial reports and agreed payout oversight.', source: 'RIGHTS' },
-    { num: '10', title: 'Checked Documents', content: story.evidence_and_next_steps || 'Initial paperwork checked by Nivesha reviewers.', source: 'CHECKS' },
+    { num: '01', title: 'Business Summary', content: resolveStorySectionText(story, 'venture_overview', venture.business_context), source: 'FOUNDER' },
+    { num: '02', title: 'Current Operations', content: resolveStorySectionText(story, 'current_position', 'Active business with recorded operating details.'), source: 'RECORDS' },
+    { num: '03', title: 'Market Demand', content: resolveStorySectionText(story, 'opportunity', venture.tag_line), source: 'MARKET' },
+    { num: '04', title: 'Money Needed', content: resolveStorySectionText(story, 'capital_requirement', `Total capital sought: ${formatINR(venture.capital_target)}.`), source: 'PLAN' },
+    { num: '05', title: 'Where Money Goes', content: resolveStorySectionText(story, 'use_of_capital', arrDetails.itemized_budget || 'Allocated across documented business items.'), source: 'SPEND' },
+    { num: '06', title: 'How Investors Earn', content: resolveStorySectionText(story, 'investment_proposal', `Structure: ${venture.proposed_arrangement || 'Direct deal'}.`), source: 'TERMS' },
+    { num: '07', title: 'Team Experience', content: resolveStorySectionText(story, 'execution_capability', 'Experienced promoter and execution team.'), source: 'TEAM' },
+    { num: '08', title: 'Key Risks', content: resolveStorySectionText(story, 'risks_and_dependencies', 'Subject to execution timelines and demand conditions.'), source: 'RISKS' },
+    { num: '09', title: 'Investor Updates & Rights', content: resolveStorySectionText(story, 'investor_participation', 'Periodic financial reports and agreed payout oversight.'), source: 'RIGHTS' },
+    { num: '10', title: 'Checked Documents', content: resolveStorySectionText(story, 'evidence_and_next_steps', 'Documentation submitted for Nivesha reviewer checks.'), source: 'CHECKS' },
     ...customSections.map((cs, i) => ({
       num: cs.num || String(11 + i).padStart(2, '0'),
       title: cs.title,
@@ -514,6 +529,36 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
 
           {activeTab === 'DOSSIER' && (
             <div>
+              {(entityMeta.legal_entity_type || entityMeta.incorporation_year || entityMeta.cin_llpin || entityMeta.gstin || entityMeta.cin_llpin_redacted || entityMeta.gstin_redacted) && (
+                <div className="nv-pdp-section-card" style={{ marginBottom: '14px' }}>
+                  <div className="nv-pdp-section-header">
+                    <span className="nv-pdp-section-number">Entity Profile</span>
+                    <span className="nv-pdp-section-source">PII GATED</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px', fontSize: '13px' }}>
+                    <div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-subtle)', fontWeight: 600 }}>Legal Entity</div>
+                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{entityMeta.legal_entity_type || 'Not specified'}</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-subtle)', fontWeight: 600 }}>Incorporation Year</div>
+                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{entityMeta.incorporation_year || 'Not specified'}</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-subtle)', fontWeight: 600 }}>CIN / LLPIN</div>
+                      <div style={{ fontWeight: 600, color: entityMeta.cin_llpin ? 'var(--text-main)' : 'var(--text-muted)' }}>
+                        {entityMeta.cin_llpin || (entityMeta.cin_llpin_redacted ? 'Disclosed Post-Consent' : 'Not provided')}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-subtle)', fontWeight: 600 }}>GSTIN</div>
+                      <div style={{ fontWeight: 600, color: entityMeta.gstin ? 'var(--text-main)' : 'var(--text-muted)' }}>
+                        {entityMeta.gstin || (entityMeta.gstin_redacted ? 'Disclosed Post-Consent' : 'Not provided')}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               {tenSections.map((sec) => (
                 <div key={sec.num} className="nv-pdp-section-card">
                   <div className="nv-pdp-section-header">
@@ -521,7 +566,7 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
                     <span className="nv-pdp-section-source">{sec.source}</span>
                   </div>
                   <h4 className="nv-pdp-section-title">{sec.title}</h4>
-                  <p className="nv-pdp-section-content">{sec.content}</p>
+                  <p className="nv-pdp-section-content" style={{ whiteSpace: 'pre-line' }}>{sec.content}</p>
                 </div>
               ))}
             </div>
@@ -530,9 +575,9 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
           {activeTab === 'DILIGENCE' && (
             <div>
               <div className="nv-pdp-section-card">
-                <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', color: 'var(--text-main)' }}>Background &amp; Document Checks</h3>
+                <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', color: 'var(--text-main)' }}>Platform Reviewer Due Diligence Findings</h3>
                 <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--text-muted)' }}>
-                  Each area compares founder claims against tax filings, leases, or site inspection notes.
+                  Reviewer-controlled audit status (VERIFIED, PARTIALLY_VERIFIED, or OPEN_QUESTION), strictly separate from founder-submitted claims.
                 </p>
               </div>
 
@@ -545,32 +590,187 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
                   { key: 'business_continuity', label: '5. Lease & Key Staff Stability' },
                   { key: 'investor_compatibility', label: '6. Reporting & Updates' },
                 ].map((pillar) => {
-                  const finding = findings[pillar.key] || {
-                    status: 'VERIFIED',
-                    finding: 'Operational records checked during platform review.',
-                  };
-                  const isVerified = finding.status === 'VERIFIED';
+                  const finding = findings[pillar.key];
+                  const norm = normalizeReviewerFindingStatus(finding?.status);
 
                   return (
                     <div key={pillar.key} className="nv-pdp-section-card" style={{ marginBottom: 0 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '8px' }}>
                         <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-main)' }}>{pillar.label}</span>
-                        <span className={`nv-status-pill ${isVerified ? 'verified' : 'partial'}`}>
-                          {isVerified ? 'Checked' : 'Partly Checked'}
+                        <span className={`nv-status-pill ${norm.tone}`}>
+                          {norm.label}
                         </span>
                       </div>
                       <p style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
-                        {finding.finding || finding.details}
+                        {finding?.finding || finding?.details || 'Pending platform reviewer assessment.'}
                       </p>
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="nv-pdp-section-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
+                  <div>
+                    <h3 style={{ margin: '0 0 2px 0', fontSize: '15.5px', color: 'var(--text-main)' }}>
+                      Founder-Submitted Evidence Claims ({founderClaims.length})
+                    </h3>
+                    <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-muted)' }}>
+                      Declared by founder (SUBMITTED / PENDING_EVIDENCE) — not reviewer-verified until checked by Platform Desk.
+                    </p>
+                  </div>
+                  <span className="nv-status-pill neutral">FOUNDER-SUBMITTED</span>
+                </div>
+
+                {founderClaims.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
+                    {founderClaims.map((claim) => (
+                      <div
+                        key={claim.id}
+                        style={{
+                          padding: '10px 12px',
+                          backgroundColor: 'var(--bg-primary)',
+                          borderRadius: '10px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: '12px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-main)' }}>{claim.label}</div>
+                          <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            {claim.redacted
+                              ? 'Disclosed only after mutual consent and reviewer approval.'
+                              : claim.note || claim.source || 'Submitted documentary claim'}
+                          </div>
+                          {!claim.redacted && (claim.reportingPeriod || claim.source) && (
+                            <div style={{ fontSize: '11px', color: 'var(--text-subtle)', marginTop: '3px' }}>
+                              {[claim.source, claim.reportingPeriod].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          className={`nv-status-pill ${
+                            claim.submissionStatus === 'SUBMITTED'
+                              ? 'neutral'
+                              : claim.submissionStatus === 'REDACTED_PRE_CONSENT'
+                              ? 'partial'
+                              : 'risk'
+                          }`}
+                        >
+                          {claim.submissionStatus}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '13px', color: 'var(--text-subtle)', marginTop: '8px' }}>
+                    No founder-submitted evidence claims attached yet.
+                  </div>
+                )}
               </div>
             </div>
           )}
 
           {activeTab === 'FINANCIALS' && (
             <div>
+              <div className="nv-pdp-section-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    <h4 style={{ margin: '0 0 2px 0', fontSize: '15.5px', color: 'var(--text-main)' }}>
+                      Backend-Calculated Financial Metrics (CALC-01 – CALC-14)
+                    </h4>
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                      Authoritative backend calculations with confidentiality gating and explicit input-status reporting.
+                    </div>
+                  </div>
+                  <span className="nv-status-pill neutral">
+                    {venture.calculated_metrics?.schema_version ? `Schema v${venture.calculated_metrics.schema_version}` : 'Backend Authoritative'}
+                  </span>
+                </div>
+
+                {calcMetricsMap ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
+                    {CALCULATED_METRIC_CATALOG.map((item) => {
+                      const metric = calcMetricsMap[item.key];
+                      const disp = formatCalculatedMetricDisplay(metric);
+                      return (
+                        <div key={item.key} style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '12px', padding: '12px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-subtle)' }}>{item.code}</span>
+                            <span className={`nv-status-pill ${disp.tone === 'locked' ? 'partial' : disp.tone}`}>
+                              {disp.statusLabel}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)', marginTop: '4px' }}>{item.label}</div>
+                          <div style={{ fontSize: '15.5px', fontWeight: 700, color: disp.tone === 'verified' ? 'var(--text-main)' : 'var(--text-muted)', marginTop: '4px' }}>
+                            {disp.valueText}
+                          </div>
+                          {disp.note && (
+                            <div style={{ fontSize: '11px', color: 'var(--text-subtle)', marginTop: '4px', lineHeight: 1.35 }}>
+                              {disp.note}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div style={{ padding: '12px', backgroundColor: 'var(--bg-primary)', borderRadius: '10px', fontSize: '13px', color: 'var(--text-muted)' }}>
+                    Backend calculated metrics are not available on this record yet.
+                  </div>
+                )}
+              </div>
+
+              {(latestFinancial || Object.keys(currentPosition).length > 0) && (
+                <div className="nv-pdp-section-card">
+                  <h4 style={{ margin: '0 0 10px 0', fontSize: '15.5px', color: 'var(--text-main)' }}>
+                    Structured P&amp;L &amp; Balance-Sheet Disclosures {latestFinancial?.period ? `(${latestFinancial.period})` : ''}
+                  </h4>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '10px' }}>
+                    {latestFinancial && (
+                      <>
+                        <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '10px', padding: '10px' }}>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Revenue</div>
+                          <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{formatMoneyINRDisplay(latestFinancial.revenue_inr)}</div>
+                        </div>
+                        <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '10px', padding: '10px' }}>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>EBITDA</div>
+                          <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{formatMoneyINRDisplay(latestFinancial.ebitda_inr)}</div>
+                        </div>
+                        <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '10px', padding: '10px' }}>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Net Profit (Post-Consent)</div>
+                          <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{formatMoneyINRDisplay(latestFinancial.net_profit_inr)}</div>
+                        </div>
+                        <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '10px', padding: '10px' }}>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Operating Cash Flow (Post-Consent)</div>
+                          <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{formatMoneyINRDisplay(latestFinancial.operating_cash_flow_inr)}</div>
+                        </div>
+                      </>
+                    )}
+                    {currentPosition.total_debt_inr && (
+                      <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '10px', padding: '10px' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Total Debt (Post-Consent)</div>
+                        <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{formatMoneyINRDisplay(currentPosition.total_debt_inr)}</div>
+                      </div>
+                    )}
+                    {currentPosition.shareholders_equity_inr && (
+                      <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '10px', padding: '10px' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Shareholders&apos; Equity (Post-Consent)</div>
+                        <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{formatMoneyINRDisplay(currentPosition.shareholders_equity_inr)}</div>
+                      </div>
+                    )}
+                    {currentPosition.working_capital_requirement_inr && (
+                      <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '10px', padding: '10px' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Working Capital (Post-Consent)</div>
+                        <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{formatMoneyINRDisplay(currentPosition.working_capital_requirement_inr)}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="nv-pdp-section-card">
                 <h4 style={{ margin: '0 0 12px 0', fontSize: '15.5px', color: 'var(--text-main)' }}>
                   Current Earnings vs. Expansion Goal
@@ -579,19 +779,19 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
                   <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '12px', padding: '14px' }}>
                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 600 }}>Past Annual Sales</div>
                     <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>
-                      {trackRecord.historical_annual_revenue || trackRecord.annual_turnover || 'Verified via GST returns'}
+                      {trackRecord.historical_annual_revenue || trackRecord.annual_turnover || (latestFinancial?.revenue_inr ? formatMoneyINRDisplay(latestFinancial.revenue_inr) : 'Not Available')}
                     </div>
                   </div>
                   <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '12px', padding: '14px' }}>
                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 600 }}>Current Monthly Baseline</div>
                     <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>
-                      {trackRecord.declared_monthly_revenue ? `${formatINR(trackRecord.declared_monthly_revenue)} / month` : trackRecord.historical_monthly_revenue || 'Logged'}
+                      {trackRecord.declared_monthly_revenue ? `${formatINR(trackRecord.declared_monthly_revenue)} / month` : trackRecord.historical_monthly_revenue || 'Not Available'}
                     </div>
                   </div>
                   <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '12px', padding: '14px' }}>
                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 600 }}>Projected Target After Raise</div>
                     <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--accent-green)', marginTop: '4px' }}>
-                      {growthPlan.projected_monthly_revenue ? `${formatINR(growthPlan.projected_monthly_revenue)} / month` : growthPlan.projected_revenue_fy26 || 'Expansion target'}
+                      {growthPlan.projected_monthly_revenue ? `${formatINR(growthPlan.projected_monthly_revenue)} / month` : growthPlan.projected_revenue_fy26 || 'Not Available'}
                     </div>
                   </div>
                 </div>
@@ -606,7 +806,7 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
                 </p>
                 <div style={{ padding: '12px 14px', backgroundColor: 'var(--bg-primary)', borderRadius: '12px', fontSize: '13px', color: 'var(--text-main)' }}>
                   <strong>Where payouts come from:</strong>{' '}
-                  {arrDetails.repayment_source || 'Ongoing business collections routed to scheduled investor repayments.'}
+                  {arrDetails.repayment_source || (Array.isArray(arrDetails.returns?.expected_payment_sources) && arrDetails.returns.expected_payment_sources.length > 0 ? arrDetails.returns.expected_payment_sources.join(', ') : 'Ongoing business collections routed to scheduled investor repayments.')}
                 </div>
               </div>
             </div>
@@ -650,11 +850,44 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
 
           {activeTab === 'RISKS' && (
             <div className="nv-pdp-section-card">
-              <h4 style={{ fontSize: '15.5px', color: 'var(--text-main)', margin: '0 0 10px 0' }}>Key Risks to Weigh</h4>
+              <h4 style={{ fontSize: '15.5px', color: 'var(--text-main)', margin: '0 0 10px 0' }}>Key Risks &amp; Legal Disclosures</h4>
               <div className="nv-risk-compact" style={{ marginBottom: '14px' }}>
                 <strong>Business &amp; Execution Risks:</strong>{' '}
-                {story.risks_and_dependencies || 'Expansion delays, supplier price swings, or slower local footfall can affect payback speed.'}
+                {resolveStorySectionText(story, 'risks_and_dependencies', 'Expansion delays, supplier price swings, or slower local footfall can affect payback speed.')}
               </div>
+
+              {Array.isArray(gre.risk_register) && gre.risk_register.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
+                  {gre.risk_register.map((rk: any, idx: number) => (
+                    <div key={idx} style={{ padding: '10px 12px', backgroundColor: 'var(--bg-primary)', borderRadius: '10px', fontSize: '13px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', fontWeight: 700, color: 'var(--text-main)' }}>
+                        <span>{rk.category || 'Operational Risk'}</span>
+                        <span>Severity: {rk.severity || 'MEDIUM'} · Likelihood: {rk.likelihood || 'MEDIUM'}</span>
+                      </div>
+                      <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>{rk.description}</div>
+                      {rk.mitigation && (
+                        <div style={{ color: 'var(--text-subtle)', marginTop: '3px', fontSize: '12px' }}>Mitigation: {rk.mitigation}</div>
+                      )}
+                      {rk.financial_impact_inr !== undefined && rk.financial_impact_inr !== null && (
+                        <div style={{ color: 'var(--text-subtle)', marginTop: '2px', fontSize: '12px' }}>
+                          Est. Financial Impact: {formatINR(Number(rk.financial_impact_inr))} {rk.assessment_basis ? `(${rk.assessment_basis})` : ''}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {gre.legal_disputes && gre.legal_disputes.pending_litigation !== undefined && (
+                <div style={{ padding: '10px 12px', backgroundColor: 'var(--bg-primary)', borderRadius: '10px', fontSize: '13px', marginBottom: '14px' }}>
+                  <strong>Legal Disputes:</strong>{' '}
+                  {gre.legal_disputes.pending_litigation
+                    ? gre.legal_disputes.details && !gre.legal_disputes.details_redacted
+                      ? gre.legal_disputes.details
+                      : 'Pending/threatened litigation disclosed (particulars restricted Post-Consent).'
+                    : 'Confirmed none pending.'}
+                </div>
+              )}
 
               <div style={{ backgroundColor: 'var(--bg-primary)', borderRadius: '14px', padding: '16px' }}>
                 <div style={{ fontWeight: 700, color: 'var(--text-main)', fontSize: '13.5px', marginBottom: '6px' }}>
@@ -663,6 +896,8 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
                 <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.55 }}>
                   <li>Asset pledge or charge recorded prior to disbursement where collateral applies.</li>
                   <li>Regular sales reporting access shared with participating investors.</li>
+                  {gre.dispute_resolution_mechanism && <li>Dispute resolution: {gre.dispute_resolution_mechanism}</li>}
+                  {gre.proposed_exit_mechanism && <li>Proposed exit: {gre.proposed_exit_mechanism}</li>}
                 </ul>
               </div>
             </div>

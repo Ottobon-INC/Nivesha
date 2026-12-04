@@ -1,0 +1,202 @@
+import { formatINR } from './formatters';
+import type {
+  CalculatedMetricItem,
+  FounderEvidenceClaimItem,
+  MoneyINRField,
+  VentureCard,
+  VentureDetail,
+} from './types';
+
+export interface CalculatedMetricDescriptor {
+  code: string;
+  key: string;
+  label: string;
+}
+
+export const CALCULATED_METRIC_CATALOG: CalculatedMetricDescriptor[] = [
+  { code: 'CALC-01', key: 'revenue_growth_pct', label: 'Revenue Growth' },
+  { code: 'CALC-02', key: 'cagr_pct', label: 'Historical CAGR' },
+  { code: 'CALC-03', key: 'growth_potential_pct', label: 'Projected Growth Potential' },
+  { code: 'CALC-04', key: 'ebitda_margin_pct', label: 'EBITDA Margin' },
+  { code: 'CALC-05', key: 'net_profit_margin_pct', label: 'Net Profit Margin' },
+  { code: 'CALC-06', key: 'break_even_revenue_inr', label: 'Break-Even Revenue' },
+  { code: 'CALC-07', key: 'debt_to_equity_ratio', label: 'Debt-to-Equity Ratio' },
+  { code: 'CALC-08', key: 'current_ratio', label: 'Current Ratio' },
+  { code: 'CALC-09', key: 'dscr', label: 'Debt Service Coverage (DSCR)' },
+  { code: 'CALC-10', key: 'roi_pct', label: 'Projected ROI' },
+  { code: 'CALC-11', key: 'irr_xirr_pct', label: 'Annualized XIRR' },
+  { code: 'CALC-12', key: 'payback_period_years', label: 'Payback Period' },
+  { code: 'CALC-13', key: 'npv_inr', label: 'Net Present Value (NPV)' },
+  { code: 'CALC-14', key: 'remaining_capital_requirement_inr', label: 'Remaining Capital Needed' },
+];
+
+export type MetricDisplayTone = 'verified' | 'partial' | 'risk' | 'locked' | 'neutral';
+
+export interface FormattedMetricDisplay {
+  valueText: string;
+  statusLabel: string;
+  tone: MetricDisplayTone;
+  note: string;
+}
+
+export function formatCalculatedMetricDisplay(
+  metric: CalculatedMetricItem | undefined
+): FormattedMetricDisplay {
+  if (!metric) {
+    return {
+      valueText: 'Not Available',
+      statusLabel: 'Not Computed',
+      tone: 'neutral',
+      note: 'Backend calculation not yet available.',
+    };
+  }
+
+  const note = Array.isArray(metric.assumptions) ? metric.assumptions.join(' · ') : '';
+
+  if (metric.status === 'REDACTED_PRE_CONSENT') {
+    return {
+      valueText: 'Disclosed Post-Consent',
+      statusLabel: 'Post-Consent Gated',
+      tone: 'locked',
+      note: note || 'Restricted until mutual consent and reviewer approval.',
+    };
+  }
+
+  if (metric.status === 'INSUFFICIENT_INPUTS') {
+    return {
+      valueText: 'Insufficient Inputs',
+      statusLabel: 'Insufficient Inputs',
+      tone: 'partial',
+      note: note || 'Required inputs have not been supplied.',
+    };
+  }
+
+  if (metric.status === 'INVALID_INPUTS') {
+    return {
+      valueText: 'Not Computable',
+      statusLabel: 'Invalid Inputs',
+      tone: 'risk',
+      note: note || 'Supplied inputs cannot produce a valid metric.',
+    };
+  }
+
+  if (metric.status === 'NOT_APPLICABLE') {
+    return {
+      valueText: 'Not Applicable',
+      statusLabel: 'Not Applicable',
+      tone: 'neutral',
+      note: note || 'Not applicable for this venture structure.',
+    };
+  }
+
+  if (metric.value === null || metric.value === undefined || metric.value === '') {
+    return {
+      valueText: 'Insufficient Inputs',
+      statusLabel: 'Insufficient Inputs',
+      tone: 'partial',
+      note: note || 'Metric value unavailable.',
+    };
+  }
+
+  const num = Number(metric.value);
+  let valueText = String(metric.value);
+  if (metric.unit === 'INR' && Number.isFinite(num)) {
+    valueText = formatINR(num);
+  } else if (metric.unit === 'PERCENT') {
+    valueText = `${metric.value}%`;
+  } else if (metric.unit === 'RATIO') {
+    valueText = `${metric.value}x`;
+  } else if (metric.unit === 'YEARS') {
+    valueText = `${metric.value} yrs`;
+  }
+
+  return {
+    valueText,
+    statusLabel: 'Computed',
+    tone: 'verified',
+    note,
+  };
+}
+
+export function formatMoneyINRDisplay(field: MoneyINRField | null | undefined): string {
+  if (!field || typeof field !== 'object') return 'Not Available';
+  const st = String(field.status || '').toUpperCase();
+  if (st === 'REDACTED_PRE_CONSENT') return 'Disclosed Post-Consent';
+  if (st === 'NOT_APPLICABLE') return field.na_reason ? `N/A (${field.na_reason})` : 'Not Applicable';
+  if (st === 'PENDING_EVIDENCE') return 'Pending Evidence';
+  if (st !== 'PROVIDED' || field.value === null || field.value === undefined || field.value === '') {
+    return 'Not Available';
+  }
+  const num = Number(String(field.value).replace(/,/g, ''));
+  return Number.isFinite(num) ? formatINR(num) : String(field.value);
+}
+
+export interface NormalizedFounderClaim {
+  id: string;
+  label: string;
+  note: string;
+  source: string;
+  reportingPeriod: string;
+  confidentialityLevel: string;
+  submissionStatus: 'SUBMITTED' | 'PENDING_EVIDENCE' | 'REDACTED_PRE_CONSENT';
+  redacted: boolean;
+}
+
+export function extractFounderSubmittedClaims(
+  venture: Partial<VentureDetail> | Partial<VentureCard> | null | undefined
+): NormalizedFounderClaim[] {
+  const rawClaims = (venture as VentureDetail | undefined)?.custom_answers?.founder_evidence?.claims;
+  if (!Array.isArray(rawClaims)) return [];
+  return rawClaims.map((c: FounderEvidenceClaimItem, idx: number) => {
+    const rawSub = String(c.submission_status || c.status || 'SUBMITTED').toUpperCase();
+    const isRedacted = Boolean(c.redacted) || rawSub === 'REDACTED_PRE_CONSENT';
+    const submissionStatus: NormalizedFounderClaim['submissionStatus'] = isRedacted
+      ? 'REDACTED_PRE_CONSENT'
+      : rawSub === 'PENDING_EVIDENCE' || rawSub === 'UNRESOLVED_CHECK' || rawSub === 'OPEN_QUESTION'
+      ? 'PENDING_EVIDENCE'
+      : 'SUBMITTED';
+
+    return {
+      id: String(c.claim_id || c.claim_key || `claim-${idx}`),
+      label: String(c.label || c.claim_key || `Founder Claim ${idx + 1}`),
+      note: String(c.note || ''),
+      source: String(c.source || ''),
+      reportingPeriod: String(c.reporting_period || ''),
+      confidentialityLevel: String(c.confidentiality_level || 'AUTHORIZED_INVESTOR'),
+      submissionStatus,
+      redacted: isRedacted,
+    };
+  });
+}
+
+export type ReviewerFindingStatus = 'VERIFIED' | 'PARTIALLY_VERIFIED' | 'OPEN_QUESTION';
+
+export function normalizeReviewerFindingStatus(rawStatus?: string | null): {
+  status: ReviewerFindingStatus;
+  label: string;
+  tone: 'verified' | 'partial' | 'risk';
+} {
+  const s = String(rawStatus || 'OPEN_QUESTION').toUpperCase();
+  if (s === 'VERIFIED' || s === 'SUPPORTED' || s === 'CHECKED_AGAINST_SOURCE') {
+    return { status: 'VERIFIED', label: 'VERIFIED', tone: 'verified' };
+  }
+  if (s === 'PARTIALLY_VERIFIED' || s === 'PARTLY_VERIFIED') {
+    return { status: 'PARTIALLY_VERIFIED', label: 'PARTIALLY_VERIFIED', tone: 'partial' };
+  }
+  return { status: 'OPEN_QUESTION', label: 'OPEN_QUESTION', tone: 'risk' };
+}
+
+export function resolveStorySectionText(
+  story: Record<string, any>,
+  key: string,
+  fallback: string
+): string {
+  const direct = story?.[key];
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const structured = story?.structured_summaries?.[key];
+  const narrative = story?.founder_narratives?.[key];
+  if (structured || narrative) {
+    return [structured, narrative ? `Founder Note: ${narrative}` : ''].filter(Boolean).join('\n\n');
+  }
+  return fallback;
+}

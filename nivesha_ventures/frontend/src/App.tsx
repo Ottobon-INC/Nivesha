@@ -16,6 +16,7 @@ import { FounderOnboarding, OnboardingCompletionPayload } from './features/found
 import { FounderDashboard } from './features/founder/FounderDashboard';
 import { PlatformReviewView } from './features/platform/PlatformReviewView';
 import { VenturePDPView } from './features/venture/VenturePDPView';
+import { clearFounderSessionState } from './features/founder/founderSessionStore';
 
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(Api.getCurrentUser());
@@ -61,6 +62,11 @@ export function App() {
 
   // Load ventures and calculate unread / pending items
   const loadData = useCallback(async () => {
+    if (!Api.getToken()) {
+      setVentures([]);
+      setUnreadCount(0);
+      return;
+    }
     try {
       const data = await Api.getVentures();
       setVentures(data);
@@ -84,6 +90,7 @@ export function App() {
         }
       }
     } catch (err) {
+      setVentures([]);
       console.error('Failed to load initial data:', err);
     }
   }, [currentUser]);
@@ -178,6 +185,9 @@ export function App() {
   };
 
   const handleLoginSuccess = (user: User) => {
+    if (!currentUser || currentUser.id !== user.id) {
+      clearFounderSessionState();
+    }
     setCurrentUser(user);
     showToast(`Welcome, ${user.full_name} (${user.role})!`);
     loadData();
@@ -191,6 +201,14 @@ export function App() {
   };
 
   const handleUserChanged = (user: User | null) => {
+    if (!user || !currentUser || currentUser.id !== user.id) {
+      clearFounderSessionState();
+    }
+    if (!user) {
+      setSelectedVentureDetail(null);
+      setSelectedVentureId(null);
+      setActiveChatConnectionId(null);
+    }
     setCurrentUser(user);
     loadData();
   };

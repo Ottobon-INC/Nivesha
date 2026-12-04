@@ -1,0 +1,308 @@
+"""Centralized confidentiality enforcement & redaction helpers (DEP-07 / Track 2).
+
+Ensures PII and POST_CONSENT / RESTRICTED_REVIEWER disclosures remain strictly gated
+until valid mutual consent + reviewer_approved == True (or owning founder / reviewer).
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any, Dict, Optional
+
+from sqlalchemy.orm import Session
+
+from app.models.models import Connection, ConnectionStatus, User, UserRole, Venture
+from app.services.financial_metrics_service import CONFIDENTIALITY_RANK
+
+_POST_CONSENT_PNL_KEYS = {
+    "direct_costs_inr",
+    "fixed_opex_inr",
+    "variable_opex_inr",
+    "interest_expense_inr",
+    "net_profit_inr",
+    "operating_cash_flow_inr",
+    "depreciation_amortization_inr",
+    "tax_expense_inr",
+    "capex_inr",
+}
+
+_POST_CONSENT_POSITION_KEYS = {
+    "cash_and_equivalents_inr",
+    "current_assets_inr",
+    "current_liabilities_inr",
+    "total_assets_inr",
+    "total_liabilities_inr",
+    "shareholders_equity_inr",
+    "total_debt_inr",
+    "accounts_receivable_inr",
+    "accounts_payable_inr",
+    "working_capital_requirement_inr",
+}
+
+
+def has_valid_post_consent_access(v: Venture, current_user: Optional[User], db: Session) -> bool:
+    """Return True if caller is Reviewer, owning Founder, or Investor with 3-party approved connection."""
+    if not current_user:
+        return False
+    if current_user.role == UserRole.REVIEWER or v.founder_id == current_user.id:
+        return True
+    if current_user.role == UserRole.INVESTOR:
+        conn = (
+            db.query(Connection)
+            .filter(
+                Connection.venture_id == v.id,
+                Connection.investor_id == current_user.id,
+                Connection.status == ConnectionStatus.CONNECTED,
+                Connection.investor_consent == True,
+                Connection.founder_consent == True,
+                Connection.reviewer_approved == True,
+            )
+            .first()
+        )
+        return conn is not None
+    return False
+
+
+def get_max_confidentiality_rank(v: Venture, current_user: Optional[User], db: Session) -> int:
+    """Return the maximum CONFIDENTIALITY_RANK the caller is allowed to inspect."""
+    if current_user and (current_user.role == UserRole.REVIEWER or v.founder_id == current_user.id):
+        return CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]
+    if has_valid_post_consent_access(v, current_user, db):
+        return CONFIDENTIALITY_RANK["POST_CONSENT"]
+    return CONFIDENTIALITY_RANK["AUTHORIZED_INVESTOR"]
+
+
+def redact_money_field(
+    field_obj: Any,
+    max_allowed_rank: int,
+    default_conf: str = "AUTHORIZED_INVESTOR",
+) -> Any:
+    """Redact a MoneyINRField envelope (or scalar in a restricted slot) when above caller's rank."""
+    if isinstance(field_obj, dict) and any(
+        k in field_obj for k in ("status", "value", "confidentiality", "na_reason")
+    ):
+        conf = str(field_obj.get("confidentiality") or default_conf)
+        if CONFIDENTIALITY_RANK.get(conf, 1) > max_allowed_rank:
+            return {
+                **field_obj,
+                "status": "REDACTED_PRE_CONSENT",
+                "value": None,
+                "na_reason": None,
+                "confidentiality": conf,
+            }
+        return dict(field_obj)
+
+    if field_obj is not None and not isinstance(field_obj, (dict, list)):
+        if CONFIDENTIALITY_RANK.get(default_conf, 1) > max_allowed_rank:
+            return {
+                "status": "REDACTED_PRE_CONSENT",
+                "value": None,
+                "confidentiality": default_conf,
+            }
+    return field_obj
+
+
+def _redact_nested_money_fields(obj: Any, max_allowed_rank: int) -> Any:
+    """Recursively redact any MoneyINRField envelopes carrying explicit confidentiality tags."""
+    if isinstance(obj, list):
+        return [_redact_nested_money_fields(item, max_allowed_rank) for item in obj]
+    if isinstance(obj, dict):
+        if "confidentiality" in obj and ("status" in obj or "value" in obj):
+            return redact_money_field(obj, max_allowed_rank, "AUTHORIZED_INVESTOR")
+        return {k: _redact_nested_money_fields(v, max_allowed_rank) for k, v in obj.items()}
+    return obj
+
+
+def redact_calculated_metrics(
+    raw_metrics_envelope: Dict[str, Any],
+    max_allowed_rank: int,
+) -> Dict[str, Any]:
+    """Redact POST_CONSENT / RESTRICTED_REVIEWER computed metrics unless caller rank allows them."""
+    if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
+        return raw_metrics_envelope
+    filtered: Dict[str, Any] = {}
+    for key, metric in (raw_metrics_envelope.get("metrics") or {}).items():
+        conf = str(metric.get("confidentiality") or "AUTHORIZED_INVESTOR")
+        if CONFIDENTIALITY_RANK.get(conf, 1) > max_allowed_rank:
+            filtered[key] = {
+                **metric,
+                "status": "REDACTED_PRE_CONSENT",
+                "value": None,
+                "assumptions": [
+                    "Detailed balance-sheet or profitability metric restricted until mutual consent and reviewer approval."
+                    if conf == "POST_CONSENT"
+                    else "Restricted to platform reviewer."
+                ],
+            }
+        else:
+            filtered[key] = metric
+    return {**raw_metrics_envelope, "metrics": filtered}
+
+
+def redact_operating_track_record(
+    raw: Optional[Dict[str, Any]],
+    max_allowed_rank: int,
+) -> Dict[str, Any]:
+    """Redact POST_CONSENT / RESTRICTED_REVIEWER P&L and balance-sheet disclosures."""
+    data = deepcopy(raw or {})
+    if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
+        return data
+
+    if isinstance(data.get("annual_financials"), list):
+        safe_periods = []
+        for period in data["annual_financials"]:
+            if not isinstance(period, dict):
+                safe_periods.append(period)
+                continue
+            p_copy = dict(period)
+            for k in ("revenue_inr", "ebitda_inr"):
+                if k in p_copy:
+                    p_copy[k] = redact_money_field(p_copy[k], max_allowed_rank, "AUTHORIZED_INVESTOR")
+            for k in _POST_CONSENT_PNL_KEYS:
+                if k in p_copy:
+                    p_copy[k] = redact_money_field(p_copy[k], max_allowed_rank, "POST_CONSENT")
+            safe_periods.append(_redact_nested_money_fields(p_copy, max_allowed_rank))
+        data["annual_financials"] = safe_periods
+
+    if isinstance(data.get("current_position"), dict):
+        pos = dict(data["current_position"])
+        for k in _POST_CONSENT_POSITION_KEYS:
+            if k in pos:
+                pos[k] = redact_money_field(pos[k], max_allowed_rank, "POST_CONSENT")
+
+        if isinstance(pos.get("contingent_liabilities"), dict) and max_allowed_rank < CONFIDENTIALITY_RANK["POST_CONSENT"]:
+            cl = dict(pos["contingent_liabilities"])
+            if "amount_inr" in cl:
+                cl["amount_inr"] = redact_money_field(cl["amount_inr"], max_allowed_rank, "POST_CONSENT")
+            if cl.get("description"):
+                cl["description"] = "Disclosed post-consent."
+                cl["redacted"] = True
+            pos["contingent_liabilities"] = cl
+
+        if isinstance(pos.get("scheduled_debt_repayments"), dict) and max_allowed_rank < CONFIDENTIALITY_RANK["POST_CONSENT"]:
+            sched = dict(pos["scheduled_debt_repayments"])
+            if str(sched.get("status") or "").upper() != "NOT_APPLICABLE":
+                for num_key in ("principal_due_inr", "interest_due_inr", "cash_available_for_debt_service_inr"):
+                    if num_key in sched:
+                        sched[num_key] = None
+                sched["redacted"] = True
+            pos["scheduled_debt_repayments"] = sched
+
+        data["current_position"] = _redact_nested_money_fields(pos, max_allowed_rank)
+
+    return _redact_nested_money_fields(data, max_allowed_rank)
+
+
+def redact_arrangement_details(
+    raw: Optional[Dict[str, Any]],
+    max_allowed_rank: int,
+) -> Dict[str, Any]:
+    data = deepcopy(raw or {})
+    if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
+        return data
+    data = _redact_nested_money_fields(data, max_allowed_rank)
+    rets = data.get("returns")
+    if isinstance(rets, dict) and isinstance(rets.get("additional_capital_obligations"), dict):
+        aco = rets["additional_capital_obligations"]
+        amt = aco.get("amount_inr")
+        if isinstance(amt, dict) and amt.get("status") == "REDACTED_PRE_CONSENT" and aco.get("note"):
+            aco["note"] = "Disclosed post-consent."
+    return data
+
+
+def redact_growth_plan(
+    raw: Optional[Dict[str, Any]],
+    max_allowed_rank: int,
+) -> Dict[str, Any]:
+    data = deepcopy(raw or {})
+    if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
+        return data
+    return _redact_nested_money_fields(data, max_allowed_rank)
+
+
+def redact_continuity_plan(
+    raw: Optional[Dict[str, Any]],
+    max_allowed_rank: int,
+) -> Dict[str, Any]:
+    data = deepcopy(raw or {})
+    if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
+        return data
+    return _redact_nested_money_fields(data, max_allowed_rank)
+
+
+def redact_venture_story(
+    raw: Optional[Dict[str, Any]],
+    max_allowed_rank: int,
+) -> Dict[str, Any]:
+    """Redact POST_CONSENT legal_disputes.details and confidential nested fields."""
+    data = deepcopy(raw or {})
+    if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
+        return data
+
+    gre = data.get("governance_risk_exit")
+    if isinstance(gre, dict) and isinstance(gre.get("legal_disputes"), dict):
+        if max_allowed_rank < CONFIDENTIALITY_RANK["POST_CONSENT"]:
+            legal = dict(gre["legal_disputes"])
+            had_details = any(bool(legal.get(k)) for k in ("details", "particulars", "case_summary"))
+            if had_details:
+                for k in ("details", "particulars", "case_summary"):
+                    if k in legal:
+                        legal[k] = None
+                legal["details_redacted"] = True
+            gre["legal_disputes"] = legal
+
+    return _redact_nested_money_fields(data, max_allowed_rank)
+
+
+def redact_custom_answers(
+    raw: Optional[Dict[str, Any]],
+    max_allowed_rank: int,
+) -> Dict[str, Any]:
+    """Redact PII (CIN/LLPIN, GSTIN) and POST_CONSENT / RESTRICTED_REVIEWER evidence claims."""
+    data = deepcopy(raw or {})
+    if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
+        return data
+
+    if isinstance(data.get("entity_metadata"), dict) and max_allowed_rank < CONFIDENTIALITY_RANK["POST_CONSENT"]:
+        meta = dict(data["entity_metadata"])
+        if meta.get("cin_llpin"):
+            meta["cin_llpin"] = None
+            meta["cin_llpin_redacted"] = True
+        if meta.get("gstin"):
+            meta["gstin"] = None
+            meta["gstin_redacted"] = True
+        data["entity_metadata"] = meta
+
+    ev = data.get("founder_evidence")
+    if isinstance(ev, dict) and isinstance(ev.get("claims"), list):
+        safe_claims = []
+        for claim in ev["claims"]:
+            if not isinstance(claim, dict):
+                continue
+            level = str(claim.get("confidentiality_level") or "AUTHORIZED_INVESTOR").upper()
+            if CONFIDENTIALITY_RANK.get(level, 1) > max_allowed_rank:
+                safe_claims.append({
+                    "claim_id": claim.get("claim_id"),
+                    "section": claim.get("section"),
+                    "confidentiality_level": level,
+                    "submission_status": "REDACTED_PRE_CONSENT",
+                    "status": "REDACTED_PRE_CONSENT",
+                    "label": (
+                        "Confidential Evidence Claim (Disclosed Post-Consent)"
+                        if level == "POST_CONSENT"
+                        else "Restricted Reviewer Evidence Claim"
+                    ),
+                    "note": (
+                        "Disclosed only after mutual consent and reviewer approval."
+                        if level == "POST_CONSENT"
+                        else "Restricted to platform reviewer."
+                    ),
+                    "source": None,
+                    "evidence_ref": None,
+                    "redacted": True,
+                })
+            else:
+                safe_claims.append(claim)
+        data["founder_evidence"] = {**ev, "claims": safe_claims}
+
+    return data

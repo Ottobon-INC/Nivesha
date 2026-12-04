@@ -20,8 +20,7 @@ import {
   ReviewStage,
   AppointmentStatus,
 } from './types';
-import { SEED_VENTURES, SEED_MATCH_CASES, SEED_MANDATE_ROHAN } from './fallbackData';
-import { DEMO_ACCOUNTS } from './demoAccounts';
+import { clearFounderSessionState } from '../features/founder/founderSessionStore';
 
 const API_BASE = 'http://localhost:8000/api';
 
@@ -73,85 +72,26 @@ export class Api {
       headers.set('Authorization', `Bearer ${this.token}`);
     }
 
-    try {
-      const res = await fetch(`${API_BASE}${endpoint}`, {
-        ...options,
-        headers,
-      });
+    const res = await fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers,
+    });
 
-      if (!res.ok) {
-        if (res.status === 401) {
-          this.logout();
-        }
-        let errorMsg = `Error ${res.status}`;
-        try {
-          const data = await res.json();
-          errorMsg = data.detail || data.message || errorMsg;
-        } catch {
-          // fallback
-        }
-        throw new Error(errorMsg);
+    if (!res.ok) {
+      if (res.status === 401) {
+        this.logout();
       }
-
-      return res.json();
-    } catch (networkErr: any) {
-      // If network is offline/unreachable in client preview, provide canonical seed fallback
-      if (endpoint === '/auth/login' || endpoint.startsWith('/auth/login')) {
-        const body = options.body ? JSON.parse(options.body as string) : {};
-        const email = body.email || '';
-        const demo = DEMO_ACCOUNTS.find((d) => d.email.toLowerCase() === email.toLowerCase()) || DEMO_ACCOUNTS[0];
-        const fallbackUser: User = {
-          id: demo.role === 'INVESTOR' ? 'usr-investor-01' : 'usr-founder-01',
-          email: demo.email,
-          full_name: demo.name,
-          role: demo.role,
-          firm_or_company: demo.firm,
-          created_at: new Date().toISOString(),
-        };
-        const token = 'simulated-token-for-' + demo.email;
-        this.setToken(token);
-        this.setCurrentUser(fallbackUser);
-        return { access_token: token, user: fallbackUser } as unknown as T;
+      let errorMsg = `Error ${res.status}`;
+      try {
+        const data = await res.json();
+        errorMsg = data.detail || data.message || errorMsg;
+      } catch {
+        // fallback
       }
-      if (endpoint.startsWith('/auth/me')) {
-        const u = this.getCurrentUser();
-        if (u) return u as unknown as T;
-        const defaultUser: User = {
-          id: 'usr-investor-01',
-          email: 'investor@peakindia.vc',
-          full_name: 'Rohan Varma',
-          role: 'INVESTOR',
-          firm_or_company: 'Varma Capital Partners',
-          created_at: new Date().toISOString(),
-        };
-        return defaultUser as unknown as T;
-      }
-      if (endpoint.startsWith('/ventures/')) {
-        const vId = endpoint.replace('/ventures/', '').split('?')[0];
-        const v = SEED_VENTURES.find((item) => item.id === vId);
-        if (v) return v as unknown as T;
-      } else if (endpoint.startsWith('/ventures')) {
-        return SEED_VENTURES as unknown as T;
-      } else if (endpoint.startsWith('/mandates/me')) {
-        if (options.method === 'PATCH' && options.body) {
-          const patch = JSON.parse(options.body as string);
-          const stored = localStorage.getItem('nv_mandate');
-          const base = stored ? JSON.parse(stored) : SEED_MANDATE_ROHAN;
-          const merged = { ...base, ...patch };
-          localStorage.setItem('nv_mandate', JSON.stringify(merged));
-          return merged as unknown as T;
-        }
-        const stored = localStorage.getItem('nv_mandate');
-        return (stored ? JSON.parse(stored) : SEED_MANDATE_ROHAN) as unknown as T;
-      } else if (endpoint.startsWith('/matches/recommended')) {
-        return [] as unknown as T;
-      } else if (endpoint.startsWith('/matches')) {
-        return Object.values(SEED_MATCH_CASES) as unknown as T;
-      } else if (endpoint.startsWith('/appointments')) {
-        return { id: 'apt-simulated-01', status: 'PENDING_FOUNDER_REVIEW' } as unknown as T;
-      }
-      throw networkErr;
+      throw new Error(errorMsg);
     }
+
+    return res.json();
   }
 
   // Platform Config
@@ -195,6 +135,7 @@ export class Api {
   public static logout() {
     this.setToken(null);
     this.setCurrentUser(null);
+    clearFounderSessionState();
   }
 
   // Ventures
@@ -218,6 +159,10 @@ export class Api {
 
   public static async getVentureDetail(id: string): Promise<VentureDetail> {
     return this.request<VentureDetail>(`/ventures/${id}`);
+  }
+
+  public static async getMyVentures(): Promise<VentureDetail[]> {
+    return this.request<VentureDetail[]>('/ventures/me');
   }
 
   public static async getMyVenture(): Promise<VentureDetail> {

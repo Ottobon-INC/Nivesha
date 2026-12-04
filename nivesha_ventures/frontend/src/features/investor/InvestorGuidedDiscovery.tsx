@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { VentureCard, InvestorMandate, InvestorProfile, RecommendedVentureMatch, User, MatchCase } from '../../shared/types';
 import { Api } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
+import { normalizeReviewerFindingStatus } from '../../shared/ventureDisplayHelpers';
 import './VentureSplitCard.css';
 
 // Human-readable enum translation helper
@@ -130,6 +131,21 @@ function extractOperatingMetric(venture: VentureCard): { metric: string; verific
       verification: 'Purchase Orders',
       isAuditedOrVerified: false,
     };
+  }
+
+  if (Array.isArray(track.annual_financials) && track.annual_financials.length > 0) {
+    const latest = track.annual_financials[track.annual_financials.length - 1];
+    const revField = latest?.revenue_inr;
+    if (revField && revField.status === 'PROVIDED' && revField.value !== null && revField.value !== undefined) {
+      const revNum = Number(String(revField.value).replace(/,/g, ''));
+      const revText = Number.isFinite(revNum) ? formatINR(revNum) : String(revField.value);
+      const hasVerifiedTrack = findings.track_record?.status === 'VERIFIED';
+      return {
+        metric: `${latest.period || 'Latest Period'} Revenue: ${revText}`,
+        verification: hasVerifiedTrack ? 'Reviewer Verified' : 'Founder-Declared',
+        isAuditedOrVerified: Boolean(hasVerifiedTrack),
+      };
+    }
   }
 
   return {
@@ -858,20 +874,20 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                       { key: 'business_continuity', label: '5. Business Continuity' },
                       { key: 'investor_compatibility', label: '6. Investor Compatibility' },
                     ].map((cat) => {
-                      const item = findings[cat.key] || {
-                        status: 'CHECKED_AGAINST_SOURCE',
-                        details: 'Standard verification criteria satisfied.',
-                      };
+                      const rawFinding = findings[cat.key];
+                      const norm = normalizeReviewerFindingStatus(rawFinding?.status);
+                      const badgeBg = norm.tone === 'verified' ? '#e9f5ed' : norm.tone === 'partial' ? '#fef3c7' : '#f1f5f9';
+                      const badgeColor = norm.tone === 'verified' ? '#15803d' : norm.tone === 'partial' ? '#b45309' : '#475569';
                       return (
                         <div key={cat.key} style={{ background: '#ffffff', border: '1px solid #e6decb', borderRadius: '4px', padding: '8px 10px' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
                             <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#0f172a' }}>{cat.label}</span>
-                            <span style={{ fontSize: '9px', fontWeight: 600, padding: '1px 4px', borderRadius: '2px', background: '#e9f5ed', color: '#15803d' }}>
-                              {item.status}
+                            <span style={{ fontSize: '9px', fontWeight: 600, padding: '1px 4px', borderRadius: '2px', background: badgeBg, color: badgeColor }}>
+                              {norm.label}
                             </span>
                           </div>
                           <div style={{ fontSize: '11.5px', color: '#536074', lineHeight: 1.35 }}>
-                            {item.details || item.finding}
+                            {rawFinding?.details || rawFinding?.finding || 'Pending platform reviewer assessment.'}
                           </div>
                         </div>
                       );

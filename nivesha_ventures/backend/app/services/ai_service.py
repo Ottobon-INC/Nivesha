@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from app.core import config as platform_config
 from app.models.models import (
     Venture,
+    VerificationStatus,
     User,
     UserRole,
     InvestorMandate,
@@ -19,6 +20,16 @@ from app.models.models import (
     Connection,
     ConnectionStatus,
 )
+from app.services.confidentiality_service import (
+    redact_arrangement_details,
+    redact_calculated_metrics,
+    redact_continuity_plan,
+    redact_custom_answers,
+    redact_growth_plan,
+    redact_operating_track_record,
+    redact_venture_story,
+)
+from app.services.financial_metrics_service import CONFIDENTIALITY_RANK, compute_all_financial_metrics
 
 # Load environment variables from .env
 load_dotenv()
@@ -100,7 +111,9 @@ class AIAssistantService:
             # Founders only see their own venture(s) & own FounderProfile (never other founders' data or investor mandates)
             own_ventures = db.query(Venture).filter(Venture.founder_id == user.id).limit(4).all()
             for v in own_ventures:
-                authorized_ventures.append(cls._serialize_venture_for_ai(v, include_private=True))
+                authorized_ventures.append(
+                    cls._serialize_venture_for_ai(v, include_private=True, max_confidentiality="RESTRICTED_REVIEWER")
+                )
 
             fp = db.query(FounderProfile).filter(FounderProfile.founder_id == user.id).first()
             if fp:
@@ -159,8 +172,13 @@ class AIAssistantService:
                     "expected_evidence": ip.expected_evidence or [],
                 }
 
-            # Top-K relevant ventures (prioritize focused venture, budget fit, and keyword matches)
-            all_ventures = db.query(Venture).all()
+            # Top-K relevant ventures (exclude DRAFT ventures for investors; prioritize focused venture, budget fit, and keyword matches)
+            all_ventures = (
+                db.query(Venture)
+                .filter(Venture.verification_status != VerificationStatus.DRAFT)
+                .all()
+            )
+            non_draft_ids = {v.id for v in all_ventures}
             scored_ventures = []
             for v in all_ventures:
                 haystack = f"{v.company_name} {v.sector} {v.location} {v.stage} {v.proposed_arrangement} {v.tag_line}".lower()
@@ -178,12 +196,23 @@ class AIAssistantService:
             connected_ids = {
                 c.venture_id
                 for c in db.query(Connection)
-                .filter(Connection.investor_id == user.id, Connection.status == ConnectionStatus.CONNECTED)
+                .filter(
+                    Connection.investor_id == user.id,
+                    Connection.status == ConnectionStatus.CONNECTED,
+                    Connection.investor_consent == True,
+                    Connection.founder_consent == True,
+                    Connection.reviewer_approved == True,
+                )
                 .all()
             }
             for v in top_ventures:
+                is_connected = v.id in connected_ids
                 authorized_ventures.append(
-                    cls._serialize_venture_for_ai(v, include_private=(v.id in connected_ids))
+                    cls._serialize_venture_for_ai(
+                        v,
+                        include_private=is_connected,
+                        max_confidentiality="POST_CONSENT" if is_connected else "AUTHORIZED_INVESTOR",
+                    )
                 )
 
             if mandate:
@@ -195,6 +224,8 @@ class AIAssistantService:
                     .all()
                 )
                 for mc in mcs:
+                    if mc.venture_id not in non_draft_ids:
+                        continue
                     match_cases_ctx.append({
                         "venture_id": mc.venture_id,
                         "outcome": mc.outcome.value if hasattr(mc.outcome, "value") else str(mc.outcome),
@@ -217,7 +248,9 @@ class AIAssistantService:
                 scored_reviewer.append((score, v))
             scored_reviewer.sort(key=lambda item: item[0], reverse=True)
             for _, v in scored_reviewer[:6]:
-                authorized_ventures.append(cls._serialize_venture_for_ai(v, include_private=True))
+                authorized_ventures.append(
+                    cls._serialize_venture_for_ai(v, include_private=True, max_confidentiality="RESTRICTED_REVIEWER")
+                )
             v_ids = [v["id"] for v in authorized_ventures]
             if v_ids:
                 for mc in db.query(MatchCase).filter(MatchCase.venture_id.in_(v_ids)).limit(6).all():
@@ -248,8 +281,28 @@ class AIAssistantService:
         }
 
     @classmethod
-    def _serialize_venture_for_ai(cls, v: Venture, include_private: bool = False) -> Dict[str, Any]:
-        story = v.venture_story or {}
+    def _serialize_venture_for_ai(
+        cls,
+        v: Venture,
+        include_private: bool = False,
+        max_confidentiality: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        eff_conf = max_confidentiality or ("POST_CONSENT" if include_private else "AUTHORIZED_INVESTOR")
+        max_rank = CONFIDENTIALITY_RANK.get(eff_conf, CONFIDENTIALITY_RANK["AUTHORIZED_INVESTOR"])
+
+        story = redact_venture_story(v.venture_story or {}, max_rank)
+        safe_track = redact_operating_track_record(v.operating_track_record or {}, max_rank)
+        safe_growth = redact_growth_plan(v.growth_plan or {}, max_rank)
+        safe_arr = redact_arrangement_details(v.arrangement_details or {}, max_rank)
+        safe_custom = redact_custom_answers(v.custom_answers or {}, max_rank)
+        raw_calcs = compute_all_financial_metrics(
+            capital_target=v.capital_target,
+            operating_track_record=v.operating_track_record or {},
+            growth_plan=v.growth_plan or {},
+            arrangement_details=v.arrangement_details or {},
+        )
+        safe_calcs = redact_calculated_metrics(raw_calcs, max_rank)
+
         item = {
             "id": v.id,
             "company_name": cls._sanitize_text(v.company_name, 100),
@@ -261,22 +314,26 @@ class AIAssistantService:
             "ticket_min_inr": v.ticket_min,
             "ticket_max_inr": v.ticket_max,
             "proposed_arrangement": v.proposed_arrangement,
-            "arrangement_details": v.arrangement_details or {},
+            "arrangement_details": safe_arr,
             "verification_status": v.verification_status.value if hasattr(v.verification_status, "value") else str(v.verification_status),
-            "operating_track_record_declared": v.operating_track_record or {},
-            "growth_plan_declared": v.growth_plan or {},
+            "operating_track_record_declared": safe_track,
+            "growth_plan_declared": safe_growth,
             "due_diligence_findings": v.due_diligence_findings or {},
+            "founder_evidence_claims": (safe_custom.get("founder_evidence") or {}).get("claims", []),
+            "entity_metadata": safe_custom.get("entity_metadata") or {},
+            "calculated_metrics": safe_calcs.get("metrics") or {},
             "missing_information": v.missing_information or [],
             "story_highlights": {
                 k: cls._sanitize_text(story.get(k), 260)
                 for k in ("opportunity", "use_of_capital", "investment_proposal", "risks_and_dependencies", "evidence_and_next_steps")
                 if story.get(k)
             },
+            "governance_risk_exit": story.get("governance_risk_exit") or {},
             "version": v.version,
         }
         if include_private:
             item["business_context"] = cls._sanitize_text(v.business_context, 300)
-            item["continuity_plan"] = v.continuity_plan or {}
+            item["continuity_plan"] = redact_continuity_plan(v.continuity_plan or {}, max_rank)
         return item
 
     @classmethod

@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
 import { FilmVentureViewModel } from './filmVentureModel';
+import {
+  CALCULATED_METRIC_CATALOG,
+  formatCalculatedMetricDisplay,
+} from '../../../shared/ventureDisplayHelpers';
 
 interface EvidenceAndRisksProps {
   model: FilmVentureViewModel;
@@ -9,7 +13,7 @@ export const EvidenceAndRisks: React.FC<EvidenceAndRisksProps> = ({ model }) => 
   const [filter, setFilter] = useState<'ALL' | 'VERIFIED' | 'NEEDS_CHECK'>('ALL');
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
-  const { evidenceChecks, materialRisks, tenSections, aiContext } = model;
+  const { evidenceChecks, founderClaims, calculatedMetrics, materialRisks, tenSections, aiContext } = model;
   const verifiedCount = evidenceChecks.filter((e) => e.tone === 'verified').length;
   const needsCheckCount = evidenceChecks.filter((e) => e.tone !== 'verified').length;
 
@@ -75,6 +79,59 @@ export const EvidenceAndRisks: React.FC<EvidenceAndRisksProps> = ({ model }) => 
                 </div>
               )}
             </div>
+
+            <details className="nv-film-accordion" style={{ marginTop: '12px' }}>
+              <summary>
+                <span>Founder-Submitted Evidence Claims ({founderClaims.length}) — Unverified Declarations</span>
+                <span style={{ color: 'var(--accent-blue)' }}>Expand ▾</span>
+              </summary>
+              <div className="nv-film-acc-body">
+                {founderClaims.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {founderClaims.map((claim) => (
+                      <div key={claim.id} style={{ padding: '8px 10px', borderRadius: '8px', background: '#ffffff', border: '1px solid rgba(15, 23, 42, 0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>{claim.label}</div>
+                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            {claim.redacted
+                              ? 'Disclosed only after mutual consent and reviewer approval.'
+                              : claim.note || claim.source || 'Founder documentary submission'}
+                          </div>
+                        </div>
+                        <span className={`nv-status-pill ${claim.submissionStatus === 'SUBMITTED' ? 'neutral' : claim.submissionStatus === 'REDACTED_PRE_CONSENT' ? 'partial' : 'risk'}`}>
+                          {claim.submissionStatus}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '12.5px', color: 'var(--text-subtle)' }}>No founder-submitted evidence claims recorded.</div>
+                )}
+              </div>
+            </details>
+
+            {calculatedMetrics && (
+              <details className="nv-film-accordion" style={{ marginTop: '12px' }}>
+                <summary>
+                  <span>Backend Financial Calculations (CALC-01 – CALC-14)</span>
+                  <span style={{ color: 'var(--accent-blue)' }}>Expand ▾</span>
+                </summary>
+                <div className="nv-film-acc-body">
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
+                    {CALCULATED_METRIC_CATALOG.map((item) => {
+                      const disp = formatCalculatedMetricDisplay(calculatedMetrics[item.key]);
+                      return (
+                        <div key={item.key} style={{ padding: '8px 10px', borderRadius: '8px', background: '#ffffff', border: '1px solid rgba(15, 23, 42, 0.08)' }}>
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--text-subtle)' }}>{item.code} · {item.label}</div>
+                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-main)', marginTop: '2px' }}>{disp.valueText}</div>
+                          <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px' }}>{disp.statusLabel}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </details>
+            )}
 
             <details className="nv-film-accordion" style={{ marginTop: '12px' }}>
               <summary>

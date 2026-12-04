@@ -1,5 +1,11 @@
 import { VentureDetail, MatchCase, InvestorMandate } from '../../../shared/types';
 import { formatINR } from '../../../shared/formatters';
+import {
+  extractFounderSubmittedClaims,
+  normalizeReviewerFindingStatus,
+  resolveStorySectionText,
+  type NormalizedFounderClaim,
+} from '../../../shared/ventureDisplayHelpers';
 
 export interface FilmSpendItem {
   label: string;
@@ -106,6 +112,8 @@ export interface FilmVentureViewModel {
   // Readiness & Evidence & Risks
   milestones: FilmMilestoneNode[];
   evidenceChecks: FilmEvidenceCheck[];
+  founderClaims: NormalizedFounderClaim[];
+  calculatedMetrics: Record<string, any> | null;
   missingDocuments: string[];
   materialRisks: Array<{ title: string; summary: string }>;
   tenSections: Array<{ num: string; title: string; content: string; source: string }>;
@@ -346,16 +354,18 @@ export function buildFilmVentureModel(
   };
 
   const evidenceChecks: FilmEvidenceCheck[] = Object.entries(findings).map(([key, val]: [string, any]) => {
-    const meta = statusMeta(val?.status);
+    const norm = normalizeReviewerFindingStatus(val?.status);
     return {
       key,
       label: friendlyNames[key] || cleanEnumText(key),
-      statusRaw: String(val?.status || 'DECLARED'),
-      statusLabel: meta.label,
-      tone: meta.tone,
-      details: String(val?.finding || val?.details || 'Details pending verification.'),
+      statusRaw: norm.status,
+      statusLabel: norm.label,
+      tone: norm.tone,
+      details: String(val?.finding || val?.details || 'Pending platform reviewer assessment.'),
     };
   });
+  const founderClaims = extractFounderSubmittedClaims(venture);
+  const calculatedMetrics = venture.calculated_metrics?.metrics || null;
 
   const pastMeta = findings.track_record?.status ? statusMeta(findings.track_record.status) : { tone: 'neutral' as const, label: 'Declared' };
   const pastProjectsText = track.past_projects ? String(track.past_projects) : null;
@@ -416,16 +426,16 @@ export function buildFilmVentureModel(
   const customSections: Array<{ num?: string; title: string; content: string; source?: string }> =
     (story.custom_sections as any[]) || ((arrD as any)?.custom_sections as any[]) || [];
   const tenSections = [
-    { num: '01', title: 'Business Summary', content: story.venture_overview || venture.business_context, source: 'FOUNDER' },
-    { num: '02', title: 'Current Operations', content: story.current_position || 'Reported stage: ' + venture.stage, source: 'RECORDS' },
-    { num: '03', title: 'Market Demand', content: story.opportunity || venture.tag_line, source: 'MARKET' },
-    { num: '04', title: 'Money Needed', content: story.capital_requirement || `Target capital: ${formatINR(capitalSought)}.`, source: 'PLAN' },
-    { num: '05', title: 'Where Money Goes', content: story.use_of_capital || arrD.itemized_budget || 'Allocated across production schedule.', source: 'SPEND' },
-    { num: '06', title: 'How Investors Earn', content: story.investment_proposal || cleanEnumText(venture.proposed_arrangement || 'Direct deal'), source: 'TERMS' },
-    { num: '07', title: 'Team Experience', content: story.execution_capability || 'Promoter execution background on file.', source: 'TEAM' },
-    { num: '08', title: 'Key Risks', content: story.risks_and_dependencies || 'Subject to execution & release risks.', source: 'RISKS' },
-    { num: '09', title: 'Investor Rights & Updates', content: story.investor_participation || 'Periodic updates & agreed oversight.', source: 'RIGHTS' },
-    { num: '10', title: 'Checked Documents', content: story.evidence_and_next_steps || 'Reviewed by platform desk.', source: 'CHECKS' },
+    { num: '01', title: 'Business Summary', content: resolveStorySectionText(story, 'venture_overview', venture.business_context), source: 'FOUNDER' },
+    { num: '02', title: 'Current Operations', content: resolveStorySectionText(story, 'current_position', 'Reported stage: ' + venture.stage), source: 'RECORDS' },
+    { num: '03', title: 'Market Demand', content: resolveStorySectionText(story, 'opportunity', venture.tag_line), source: 'MARKET' },
+    { num: '04', title: 'Money Needed', content: resolveStorySectionText(story, 'capital_requirement', `Target capital: ${formatINR(capitalSought)}.`), source: 'PLAN' },
+    { num: '05', title: 'Where Money Goes', content: resolveStorySectionText(story, 'use_of_capital', arrD.itemized_budget || 'Allocated across production schedule.'), source: 'SPEND' },
+    { num: '06', title: 'How Investors Earn', content: resolveStorySectionText(story, 'investment_proposal', cleanEnumText(venture.proposed_arrangement || 'Direct deal')), source: 'TERMS' },
+    { num: '07', title: 'Team Experience', content: resolveStorySectionText(story, 'execution_capability', 'Promoter execution background on file.'), source: 'TEAM' },
+    { num: '08', title: 'Key Risks', content: resolveStorySectionText(story, 'risks_and_dependencies', 'Subject to execution & release risks.'), source: 'RISKS' },
+    { num: '09', title: 'Investor Rights & Updates', content: resolveStorySectionText(story, 'investor_participation', 'Periodic updates & agreed oversight.'), source: 'RIGHTS' },
+    { num: '10', title: 'Checked Documents', content: resolveStorySectionText(story, 'evidence_and_next_steps', 'Reviewed by platform desk.'), source: 'CHECKS' },
     ...customSections.map((cs, i) => ({
       num: cs.num || String(11 + i).padStart(2, '0'),
       title: cs.title,
@@ -512,6 +522,8 @@ export function buildFilmVentureModel(
     historicalBenchmarkText: track.declared_box_office_multipliers ? String(track.declared_box_office_multipliers) : null,
     milestones,
     evidenceChecks,
+    founderClaims,
+    calculatedMetrics,
     missingDocuments,
     materialRisks,
     tenSections,

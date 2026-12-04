@@ -2,6 +2,13 @@ import React, { useState } from 'react';
 import { VentureDetail } from '../shared/types';
 import { formatINR } from '../shared/formatters';
 import { Api } from '../shared/api';
+import {
+  CALCULATED_METRIC_CATALOG,
+  extractFounderSubmittedClaims,
+  formatCalculatedMetricDisplay,
+  normalizeReviewerFindingStatus,
+  resolveStorySectionText,
+} from '../shared/ventureDisplayHelpers';
 
 interface VentureDetailModalProps {
   venture: VentureDetail | null;
@@ -42,7 +49,8 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
   const story = (venture.venture_story || {}) as Record<string, any>;
   const arrDetails = venture.arrangement_details || {};
   const findings = venture.due_diligence_findings || {};
-  const evidenceChecklist = findings.evidence_checklist as Array<{ label: string; status: string; note: string }> | undefined;
+  const founderClaims = extractFounderSubmittedClaims(venture);
+  const calcMetricsMap = venture.calculated_metrics?.metrics || null;
   const currentUser = Api.getCurrentUser();
   const isFounderUser = currentUser?.role === 'FOUNDER';
   const isOwnVenture = Boolean(currentUser && venture.founder_id === currentUser.id);
@@ -54,16 +62,16 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
 
   // The 10 standardized presentation sections + any custom sections added by founder
   const tenSections = [
-    { num: '01', title: 'Venture Overview', content: story.venture_overview || venture.business_context, source: 'FOUNDER INPUTS' },
-    { num: '02', title: 'Current Position', content: story.current_position || 'Active operating enterprise with verifiable records.', source: 'OPERATING RECORDS' },
-    { num: '03', title: 'Opportunity', content: story.opportunity || venture.tag_line, source: 'MARKET CONTEXT' },
-    { num: '04', title: 'Capital Requirement', content: story.capital_requirement || `Total capital sought: ${formatINR(venture.capital_target)}.`, source: 'BUDGET SCHEDULE' },
-    { num: '05', title: 'Use of Capital', content: story.use_of_capital || arrDetails.itemized_budget || 'Itemized capital deployment against audited line items.', source: 'DEPLOYMENT PLAN' },
-    { num: '06', title: 'Investment Proposal', content: story.investment_proposal || `Proposed arrangement: ${venture.proposed_arrangement || 'Direct facilitation'}.`, source: 'PROPOSED TERMS' },
-    { num: '07', title: 'Execution Capability', content: story.execution_capability || 'Seasoned management and technical partner delivery credentials.', source: 'TEAM & PARTNERS' },
-    { num: '08', title: 'Risks & Dependencies', content: story.risks_and_dependencies || 'Subject to statutory approvals, supply chain milestones, and delivery timelines.', source: 'DISCLOSURES' },
-    { num: '09', title: 'Investor Participation', content: story.investor_participation || 'Audited financial reporting, priority recoupment waterfall, and governance rights.', source: 'GOVERNANCE' },
-    { num: '10', title: 'Evidence & Next Steps', content: story.evidence_and_next_steps || 'Initial documentation submitted and ready for platform review clearance.', source: 'REVIEW AUDIT' },
+    { num: '01', title: 'Venture Overview', content: resolveStorySectionText(story, 'venture_overview', venture.business_context), source: 'FOUNDER INPUTS' },
+    { num: '02', title: 'Current Position', content: resolveStorySectionText(story, 'current_position', 'Active operating enterprise with recorded baseline.'), source: 'OPERATING RECORDS' },
+    { num: '03', title: 'Opportunity', content: resolveStorySectionText(story, 'opportunity', venture.tag_line), source: 'MARKET CONTEXT' },
+    { num: '04', title: 'Capital Requirement', content: resolveStorySectionText(story, 'capital_requirement', `Total capital sought: ${formatINR(venture.capital_target)}.`), source: 'BUDGET SCHEDULE' },
+    { num: '05', title: 'Use of Capital', content: resolveStorySectionText(story, 'use_of_capital', arrDetails.itemized_budget || 'Itemized capital deployment against line items.'), source: 'DEPLOYMENT PLAN' },
+    { num: '06', title: 'Investment Proposal', content: resolveStorySectionText(story, 'investment_proposal', `Proposed arrangement: ${venture.proposed_arrangement || 'Direct facilitation'}.`), source: 'PROPOSED TERMS' },
+    { num: '07', title: 'Execution Capability', content: resolveStorySectionText(story, 'execution_capability', 'Management and partner delivery credentials.'), source: 'TEAM & PARTNERS' },
+    { num: '08', title: 'Risks & Dependencies', content: resolveStorySectionText(story, 'risks_and_dependencies', 'Subject to statutory approvals, supply chain milestones, and delivery timelines.'), source: 'DISCLOSURES' },
+    { num: '09', title: 'Investor Participation', content: resolveStorySectionText(story, 'investor_participation', 'Financial reporting, payout waterfall, and governance rights.'), source: 'GOVERNANCE' },
+    { num: '10', title: 'Evidence & Next Steps', content: resolveStorySectionText(story, 'evidence_and_next_steps', 'Documentation submitted for platform review clearance.'), source: 'REVIEW AUDIT' },
     ...customSections.map((cs, i) => ({
       num: cs.num || String(11 + i).padStart(2, '0'),
       title: cs.title,
@@ -284,6 +292,27 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
             </div>
           </div>
 
+          {/* Backend Authoritative Calculated Metrics (CALC-01 .. CALC-14) */}
+          {calcMetricsMap && (
+            <div style={{ backgroundColor: '#fff', border: '1px solid #0066cc', padding: '14px 18px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '10px' }}>
+                Backend-Authoritative Financial Metrics (CALC-01 – CALC-14)
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '8px' }}>
+                {CALCULATED_METRIC_CATALOG.map((item) => {
+                  const disp = formatCalculatedMetricDisplay(calcMetricsMap[item.key]);
+                  return (
+                    <div key={item.key} style={{ backgroundColor: '#f8fafc', border: '1px solid rgba(0, 0, 0, 0.07)', padding: '8px 10px' }}>
+                      <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>{item.code} · {item.label}</div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>{disp.valueText}</div>
+                      <div style={{ fontSize: '10px', color: '#475569', marginTop: '2px' }}>{disp.statusLabel}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Platform Derived Calculations Banner (if available) */}
           {(arrDetails.calculated_budget_contribution || arrDetails.collateral_coverage_ratio || arrDetails.calculated_margin_impact) && (
             <div style={{ backgroundColor: '#fff', border: '1px solid #0066cc', padding: '14px 18px' }}>
@@ -388,48 +417,109 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
             </div>
           )}
 
-          {/* TAB 2: EVIDENCE CHECKLIST */}
+          {/* TAB 2: REVIEWER FINDINGS vs FOUNDER-SUBMITTED EVIDENCE CLAIMS */}
           {activeTab === 'FINDINGS' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ fontSize: '13px', color: '#4c5262', marginBottom: '4px' }}>
-                Platform reviewer audit trail distinguishing submitted claims from verified proof and open questions:
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px' }}>
+                  Platform Reviewer Due Diligence Findings
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {[
+                    { key: 'operational_reality', label: '1. Operational Reality' },
+                    { key: 'track_record', label: '2. Track Record' },
+                    { key: 'market_viability', label: '3. Market Viability' },
+                    { key: 'offered_security', label: '4. Offered Security' },
+                    { key: 'business_continuity', label: '5. Business Continuity' },
+                    { key: 'investor_compatibility', label: '6. Investor Compatibility' },
+                  ].map((cat) => {
+                    const f = findings[cat.key];
+                    const norm = normalizeReviewerFindingStatus(f?.status);
+                    return (
+                      <div
+                        key={cat.key}
+                        style={{
+                          padding: '10px 14px',
+                          backgroundColor: norm.status === 'VERIFIED' ? '#f0fdf4' : norm.status === 'PARTIALLY_VERIFIED' ? '#fffbeb' : '#fff',
+                          border: '1px solid rgba(0, 0, 0, 0.1)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '10px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{cat.label}</div>
+                          <div style={{ fontSize: '12px', color: '#4c5262', marginTop: '2px' }}>
+                            {f?.finding || f?.details || 'Pending platform reviewer assessment.'}
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            padding: '3px 8px',
+                            backgroundColor: norm.status === 'VERIFIED' ? '#15803d' : norm.status === 'PARTIALLY_VERIFIED' ? '#b45309' : '#0f172a',
+                            color: '#fff',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {norm.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              {evidenceChecklist ? (
-                evidenceChecklist.map((item, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: '12px 16px',
-                      backgroundColor: item.status === 'VERIFIED' ? '#f0fdf4' : item.status === 'UNRESOLVED_CHECK' ? '#fffbeb' : '#fff',
-                      border: '1px solid rgba(0, 0, 0, 0.1)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#0f172a' }}>{item.label}</div>
-                      <div style={{ fontSize: '12px', color: '#4c5262', marginTop: '2px' }}>{item.note}</div>
-                    </div>
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        padding: '3px 8px',
-                        backgroundColor: item.status === 'VERIFIED' ? '#15803d' : item.status === 'UNRESOLVED_CHECK' ? '#b45309' : '#0f172a',
-                        color: '#fff',
-                      }}
-                    >
-                      {item.status}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div style={{ padding: '20px', textAlign: 'center', color: '#0066cc' }}>
-                  Standard evidence review pending platform desk dispatch.
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px' }}>
+                  Founder-Submitted Evidence Claims (Unverified Declarations)
                 </div>
-              )}
+                {founderClaims.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {founderClaims.map((claim) => (
+                      <div
+                        key={claim.id}
+                        style={{
+                          padding: '10px 14px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid rgba(0, 0, 0, 0.1)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '10px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{claim.label}</div>
+                          <div style={{ fontSize: '12px', color: '#4c5262', marginTop: '2px' }}>
+                            {claim.redacted
+                              ? 'Disclosed only after mutual consent and reviewer approval.'
+                              : claim.note || claim.source || 'Founder documentary submission'}
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            padding: '3px 8px',
+                            backgroundColor: claim.submissionStatus === 'SUBMITTED' ? '#334155' : '#b45309',
+                            color: '#fff',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {claim.submissionStatus}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ padding: '14px', textAlign: 'center', color: '#64748b', fontSize: '12.5px', border: '1px dashed rgba(0,0,0,0.12)' }}>
+                    No founder-submitted evidence claims recorded yet.
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

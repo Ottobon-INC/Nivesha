@@ -23,7 +23,18 @@ from app.schemas.schemas import (
     AddImageRequest,
 )
 from app.api.auth import get_current_user
-from app.services.financial_metrics_service import CONFIDENTIALITY_RANK, compute_all_financial_metrics
+from app.services.confidentiality_service import (
+    get_max_confidentiality_rank,
+    has_valid_post_consent_access,
+    redact_arrangement_details,
+    redact_calculated_metrics,
+    redact_continuity_plan,
+    redact_custom_answers,
+    redact_growth_plan,
+    redact_operating_track_record,
+    redact_venture_story,
+)
+from app.services.financial_metrics_service import compute_all_financial_metrics
 
 router = APIRouter(prefix="/ventures", tags=["ventures"])
 
@@ -222,23 +233,7 @@ def invalidate_stale_venture_approvals(v: Venture, db: Session) -> None:
 
 
 def _caller_has_post_consent_access(v: Venture, current_user: User, db: Session) -> bool:
-    if current_user.role == UserRole.REVIEWER or v.founder_id == current_user.id:
-        return True
-    if current_user.role == UserRole.INVESTOR:
-        conn = (
-            db.query(Connection)
-            .filter(
-                Connection.venture_id == v.id,
-                Connection.investor_id == current_user.id,
-                Connection.status == ConnectionStatus.CONNECTED,
-                Connection.investor_consent == True,
-                Connection.founder_consent == True,
-                Connection.reviewer_approved == True,
-            )
-            .first()
-        )
-        return conn is not None
-    return False
+    return has_valid_post_consent_access(v, current_user, db)
 
 
 def _filter_calculated_metrics_by_confidentiality(
@@ -248,26 +243,12 @@ def _filter_calculated_metrics_by_confidentiality(
     db: Session,
 ) -> Dict[str, Any]:
     """Redact POST_CONSENT / RESTRICTED_REVIEWER computed metrics unless authorized."""
-    if current_user.role == UserRole.REVIEWER or v.founder_id == current_user.id:
-        return raw_metrics_envelope
-    allow_post_consent = _caller_has_post_consent_access(v, current_user, db)
-    max_allowed_rank = CONFIDENTIALITY_RANK["POST_CONSENT"] if allow_post_consent else CONFIDENTIALITY_RANK["AUTHORIZED_INVESTOR"]
-    filtered = {}
-    for key, metric in (raw_metrics_envelope.get("metrics") or {}).items():
-        conf = str(metric.get("confidentiality") or "AUTHORIZED_INVESTOR")
-        if CONFIDENTIALITY_RANK.get(conf, 1) > max_allowed_rank:
-            filtered[key] = {
-                **metric,
-                "status": "REDACTED_PRE_CONSENT",
-                "value": None,
-                "assumptions": ["Detailed balance-sheet or profitability metric restricted until mutual consent."],
-            }
-        else:
-            filtered[key] = metric
-    return {**raw_metrics_envelope, "metrics": filtered}
+    max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
+    return redact_calculated_metrics(raw_metrics_envelope, max_allowed_rank)
 
 
 def _build_detail_response(v: Venture, current_user: User, db: Session) -> VentureDetailResponse:
+    max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
     card = build_card_response(v, current_user, db)
     raw_calcs = compute_all_financial_metrics(
         capital_target=v.capital_target,
@@ -276,12 +257,13 @@ def _build_detail_response(v: Venture, current_user: User, db: Session) -> Ventu
         arrangement_details=v.arrangement_details or {},
     )
     safe_calcs = _filter_calculated_metrics_by_confidentiality(raw_calcs, v, current_user, db)
+    safe_custom = redact_custom_answers(v.custom_answers or {}, max_allowed_rank)
     return VentureDetailResponse(
         **card.model_dump(),
         pitch_deck_url=v.pitch_deck_url,
         video_url=v.video_url,
         diligence_brief=v.diligence_brief or {},
-        custom_answers=v.custom_answers or {},
+        custom_answers=safe_custom,
         calculated_metrics=safe_calcs,
         version=v.version,
     )
@@ -301,6 +283,7 @@ def build_card_response(v: Venture, current_user: Optional[User], db: Session) -
             conn_status = conn.status
             conn_id = conn.id
 
+    max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
     founder_name = v.founder.full_name if v.founder else "Founder"
     founder_title = v.founder.title if v.founder else "Co-founder & CEO"
 
@@ -328,13 +311,13 @@ def build_card_response(v: Venture, current_user: Optional[User], db: Session) -
         hero_image_url=v.hero_image_url,
         gallery_urls=v.gallery_urls or [],
         proposed_arrangement=v.proposed_arrangement or "LOAN",
-        arrangement_details=v.arrangement_details or {},
-        operating_track_record=v.operating_track_record or {},
-        growth_plan=v.growth_plan or {},
-        continuity_plan=v.continuity_plan or {},
+        arrangement_details=redact_arrangement_details(v.arrangement_details or {}, max_allowed_rank),
+        operating_track_record=redact_operating_track_record(v.operating_track_record or {}, max_allowed_rank),
+        growth_plan=redact_growth_plan(v.growth_plan or {}, max_allowed_rank),
+        continuity_plan=redact_continuity_plan(v.continuity_plan or {}, max_allowed_rank),
         due_diligence_findings=v.due_diligence_findings or {},
         missing_information=v.missing_information or [],
-        venture_story=v.venture_story or {},
+        venture_story=redact_venture_story(v.venture_story or {}, max_allowed_rank),
     )
 
 
