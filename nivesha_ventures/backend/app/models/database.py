@@ -1,6 +1,7 @@
 import os
 import sys
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, sessionmaker
 try:
     from dotenv import load_dotenv
@@ -39,10 +40,15 @@ if DATABASE_URL.startswith("sqlite"):
         connect_args={"check_same_thread": False},
     )
 else:
+    pg_connect_args = {}
+    if make_url(DATABASE_URL).get_dialect().driver == "psycopg":
+        # Disable server-side prepared statements for PgBouncer / Supabase transaction pooler (port 6543)
+        pg_connect_args["prepare_threshold"] = None
     engine = create_engine(
         DATABASE_URL,
         pool_pre_ping=True,
         pool_recycle=300,
+        connect_args=pg_connect_args,
     )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
