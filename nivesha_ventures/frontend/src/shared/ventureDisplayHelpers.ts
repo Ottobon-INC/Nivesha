@@ -169,21 +169,131 @@ export function extractFounderSubmittedClaims(
   });
 }
 
-export type ReviewerFindingStatus = 'VERIFIED' | 'PARTIALLY_VERIFIED' | 'OPEN_QUESTION';
+export type ReviewerFindingStatus =
+  | 'VERIFIED'
+  | 'PARTIALLY_VERIFIED'
+  | 'OPEN_QUESTION'
+  | 'REVIEW_PENDING';
+
+export type TrustTone = 'verified' | 'partial' | 'risk' | 'neutral';
+
+export interface TrustBadgeSpec {
+  status: string;
+  label: string;
+  pillText: string;
+  tone: TrustTone;
+  bg: string;
+  color: string;
+  border: string;
+}
+
+const TRUST_TONE_STYLES: Record<TrustTone, { bg: string; color: string; border: string }> = {
+  verified: { bg: '#ecfdf5', color: '#15803d', border: '#b8deb9' },
+  partial: { bg: '#fffbeb', color: '#b45309', border: '#f3d99e' },
+  risk: { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
+  neutral: { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
+};
+
+export function getVentureVerificationBadge(rawStatus?: string | null): TrustBadgeSpec {
+  const s = String(rawStatus || 'UNDER_REVIEW').toUpperCase();
+  if (s === 'VERIFIED') {
+    return {
+      status: 'VERIFIED',
+      label: 'Checked by Nivesha',
+      pillText: '✓ Checked by Nivesha',
+      tone: 'verified',
+      ...TRUST_TONE_STYLES.verified,
+    };
+  }
+  if (s === 'PARTIALLY_VERIFIED' || s === 'PARTLY_VERIFIED') {
+    return {
+      status: 'PARTIALLY_VERIFIED',
+      label: 'Partly checked by Nivesha',
+      pillText: 'Partly checked by Nivesha',
+      tone: 'partial',
+      ...TRUST_TONE_STYLES.partial,
+    };
+  }
+  if (s === 'DRAFT') {
+    return {
+      status: 'DRAFT',
+      label: 'Draft',
+      pillText: 'Draft',
+      tone: 'neutral',
+      ...TRUST_TONE_STYLES.neutral,
+    };
+  }
+  return {
+    status: 'UNDER_REVIEW',
+    label: 'Under review',
+    pillText: 'Under review',
+    tone: 'neutral',
+    ...TRUST_TONE_STYLES.neutral,
+  };
+}
 
 export function normalizeReviewerFindingStatus(rawStatus?: string | null): {
   status: ReviewerFindingStatus;
   label: string;
-  tone: 'verified' | 'partial' | 'risk';
+  tone: TrustTone;
 } {
-  const s = String(rawStatus || 'OPEN_QUESTION').toUpperCase();
+  const s = String(rawStatus || 'REVIEW_PENDING').toUpperCase();
   if (s === 'VERIFIED' || s === 'SUPPORTED' || s === 'CHECKED_AGAINST_SOURCE') {
-    return { status: 'VERIFIED', label: 'VERIFIED', tone: 'verified' };
+    return { status: 'VERIFIED', label: 'Checked by Nivesha', tone: 'verified' };
   }
   if (s === 'PARTIALLY_VERIFIED' || s === 'PARTLY_VERIFIED') {
-    return { status: 'PARTIALLY_VERIFIED', label: 'PARTIALLY_VERIFIED', tone: 'partial' };
+    return { status: 'PARTIALLY_VERIFIED', label: 'Partly checked', tone: 'partial' };
   }
-  return { status: 'OPEN_QUESTION', label: 'OPEN_QUESTION', tone: 'risk' };
+  if (s === 'OPEN_QUESTION' || s === 'DISCREPANCY_IDENTIFIED') {
+    return { status: 'OPEN_QUESTION', label: 'Open question', tone: 'risk' };
+  }
+  return { status: 'REVIEW_PENDING', label: 'Not yet reviewed', tone: 'neutral' };
+}
+
+export function getReviewerFindingBadge(
+  finding?: { status?: string | null; finding?: string | null; details?: string | null } | null
+): TrustBadgeSpec & { text: string } {
+  const norm = normalizeReviewerFindingStatus(finding?.status);
+  const defaultText =
+    norm.status === 'VERIFIED'
+      ? 'Checked against supporting records.'
+      : norm.status === 'PARTIALLY_VERIFIED'
+      ? 'Partly checked; follow-up items remain.'
+      : norm.status === 'OPEN_QUESTION'
+      ? 'Open question flagged by platform reviewer.'
+      : 'Not yet reviewed by Nivesha';
+
+  return {
+    status: norm.status,
+    label: norm.label,
+    pillText: norm.label,
+    tone: norm.tone,
+    ...TRUST_TONE_STYLES[norm.tone],
+    text: String(finding?.finding || finding?.details || '').trim() || defaultText,
+  };
+}
+
+export function getFounderClaimBadge(claim: {
+  redacted?: boolean;
+  submissionStatus?: string;
+}): TrustBadgeSpec & { subLabel?: string } {
+  if (claim.redacted || claim.submissionStatus === 'REDACTED_PRE_CONSENT') {
+    return {
+      status: 'REDACTED_PRE_CONSENT',
+      label: 'Post-consent gated',
+      pillText: 'Post-consent gated',
+      tone: 'partial',
+      ...TRUST_TONE_STYLES.partial,
+    };
+  }
+  return {
+    status: claim.submissionStatus || 'SUBMITTED',
+    label: 'Founder-reported',
+    pillText: 'Founder-reported',
+    subLabel: claim.submissionStatus === 'PENDING_EVIDENCE' ? 'Pending evidence' : undefined,
+    tone: 'neutral',
+    ...TRUST_TONE_STYLES.neutral,
+  };
 }
 
 export function resolveStorySectionText(

@@ -7,7 +7,9 @@ import {
   extractFounderSubmittedClaims,
   formatCalculatedMetricDisplay,
   formatMoneyINRDisplay,
-  normalizeReviewerFindingStatus,
+  getFounderClaimBadge,
+  getReviewerFindingBadge,
+  getVentureVerificationBadge,
   resolveStorySectionText,
 } from '../../shared/ventureDisplayHelpers';
 import './VenturePDPView.css';
@@ -133,7 +135,7 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
     return (
       <div style={{ padding: '100px 24px', textAlign: 'center', backgroundColor: 'var(--bg-primary)', minHeight: '80vh' }}>
         <h2 style={{ fontSize: '22px', color: 'var(--text-main)', marginBottom: '8px' }}>Loading opportunity details...</h2>
-        <p style={{ color: 'var(--text-subtle)', fontSize: '14px' }}>Fetching verified records and deal terms.</p>
+        <p style={{ color: 'var(--text-subtle)', fontSize: '14px' }}>Fetching submitted records and deal terms.</p>
       </div>
     );
   }
@@ -172,6 +174,8 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
   const annualFinancials = Array.isArray(trackRecord.annual_financials) ? trackRecord.annual_financials : [];
   const latestFinancial = annualFinancials[annualFinancials.length - 1] || null;
   const currentPosition = trackRecord.current_position || {};
+  const ventureVerificationBadge = getVentureVerificationBadge(venture.verification_status);
+  const siteCheckBadge = getReviewerFindingBadge(findings.operational_reality);
 
   const customSections: Array<{ num?: string; title: string; content: string; source?: string }> =
     (story.custom_sections as any[]) || ((arrDetails as any)?.custom_sections as any[]) || [];
@@ -444,7 +448,7 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
         <div className="nv-pdp-badge-strip">
           <span className="nv-pdp-sector-badge">{venture.sector}</span>
           <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{venture.location}</span>
-          <span className="nv-status-pill verified">✓ Checked by Nivesha</span>
+          <span className={`nv-status-pill ${ventureVerificationBadge.tone}`}>{ventureVerificationBadge.pillText}</span>
           <span className="nv-status-pill neutral">{venture.stage || 'Operating'}</span>
         </div>
 
@@ -480,13 +484,13 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
           <img src={activeImage} alt={venture.company_name} loading="lazy" />
           <div className="nv-pdp-gallery-overlay">
             <div>
-              <span style={{ fontSize: '11.5px', fontWeight: 600, opacity: 0.9 }}>On-Site Visit Photo</span>
+              <span style={{ fontSize: '11.5px', fontWeight: 600, opacity: 0.9 }}>Submitted Venture Photo</span>
               <div style={{ fontSize: '13px', marginTop: '2px' }}>
                 Photo {selectedImgIndex + 1} of {gallery.length} &bull; {venture.location}
               </div>
             </div>
-            <span className="nv-status-pill verified" style={{ backgroundColor: 'rgba(255,255,255,0.2)', color: '#ffffff' }}>
-              Site Checked
+            <span className={`nv-status-pill ${siteCheckBadge.tone}`} style={{ backgroundColor: 'rgba(255,255,255,0.2)', color: '#ffffff' }}>
+              {siteCheckBadge.status === 'VERIFIED' ? 'Site Checked' : siteCheckBadge.label}
             </span>
           </div>
         </div>
@@ -590,19 +594,18 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
                   { key: 'business_continuity', label: '5. Lease & Key Staff Stability' },
                   { key: 'investor_compatibility', label: '6. Reporting & Updates' },
                 ].map((pillar) => {
-                  const finding = findings[pillar.key];
-                  const norm = normalizeReviewerFindingStatus(finding?.status);
+                  const findingBadge = getReviewerFindingBadge(findings[pillar.key]);
 
                   return (
                     <div key={pillar.key} className="nv-pdp-section-card" style={{ marginBottom: 0 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '8px' }}>
                         <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-main)' }}>{pillar.label}</span>
-                        <span className={`nv-status-pill ${norm.tone}`}>
-                          {norm.label}
+                        <span className={`nv-status-pill ${findingBadge.tone}`}>
+                          {findingBadge.label}
                         </span>
                       </div>
                       <p style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
-                        {finding?.finding || finding?.details || 'Pending platform reviewer assessment.'}
+                        {findingBadge.text}
                       </p>
                     </div>
                   );
@@ -616,53 +619,48 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
                       Founder-Submitted Evidence Claims ({founderClaims.length})
                     </h3>
                     <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-muted)' }}>
-                      Declared by founder (SUBMITTED / PENDING_EVIDENCE) — not reviewer-verified until checked by Platform Desk.
+                      Founder-reported disclosures — not checked until reviewed by Platform Desk.
                     </p>
                   </div>
-                  <span className="nv-status-pill neutral">FOUNDER-SUBMITTED</span>
+                  <span className="nv-status-pill neutral">Founder-reported</span>
                 </div>
 
                 {founderClaims.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
-                    {founderClaims.map((claim) => (
-                      <div
-                        key={claim.id}
-                        style={{
-                          padding: '10px 12px',
-                          backgroundColor: 'var(--bg-primary)',
-                          borderRadius: '10px',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'flex-start',
-                          gap: '12px',
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-main)' }}>{claim.label}</div>
-                          <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                            {claim.redacted
-                              ? 'Disclosed only after mutual consent and reviewer approval.'
-                              : claim.note || claim.source || 'Submitted documentary claim'}
-                          </div>
-                          {!claim.redacted && (claim.reportingPeriod || claim.source) && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-subtle)', marginTop: '3px' }}>
-                              {[claim.source, claim.reportingPeriod].filter(Boolean).join(' · ')}
-                            </div>
-                          )}
-                        </div>
-                        <span
-                          className={`nv-status-pill ${
-                            claim.submissionStatus === 'SUBMITTED'
-                              ? 'neutral'
-                              : claim.submissionStatus === 'REDACTED_PRE_CONSENT'
-                              ? 'partial'
-                              : 'risk'
-                          }`}
+                    {founderClaims.map((claim) => {
+                      const claimBadge = getFounderClaimBadge(claim);
+                      return (
+                        <div
+                          key={claim.id}
+                          style={{
+                            padding: '10px 12px',
+                            backgroundColor: 'var(--bg-primary)',
+                            borderRadius: '10px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'flex-start',
+                            gap: '12px',
+                          }}
                         >
-                          {claim.submissionStatus}
-                        </span>
-                      </div>
-                    ))}
+                          <div>
+                            <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-main)' }}>{claim.label}</div>
+                            <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {claim.redacted
+                                ? 'Disclosed only after mutual consent and reviewer approval.'
+                                : claim.note || claim.source || 'Founder-reported documentary claim'}
+                            </div>
+                            {!claim.redacted && (claim.reportingPeriod || claim.source || claimBadge.subLabel) && (
+                              <div style={{ fontSize: '11px', color: 'var(--text-subtle)', marginTop: '3px' }}>
+                                {[claim.source, claim.reportingPeriod, claimBadge.subLabel].filter(Boolean).join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                          <span className={`nv-status-pill ${claimBadge.tone}`}>
+                            {claimBadge.label}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div style={{ fontSize: '13px', color: 'var(--text-subtle)', marginTop: '8px' }}>
@@ -908,7 +906,7 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
           <div className="nv-pdp-cockpit-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
               <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)' }}>Key Deal Terms</span>
-              <span className="nv-status-pill verified">Open</span>
+              <span className="nv-status-pill neutral">Open</span>
             </div>
 
             <div className="nv-pdp-cockpit-vital-row">

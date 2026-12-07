@@ -59,6 +59,11 @@ def get_allowed_cors_origins() -> List[str]:
     ]
 
 
+def should_create_all_on_startup(bind_engine) -> bool:
+    """Only auto-create schema via metadata.create_all() for local SQLite development."""
+    return getattr(bind_engine.dialect, "name", "") == "sqlite"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if "pytest" in sys.modules:
@@ -70,8 +75,9 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("DATABASE_URL must be configured when ENVIRONMENT=production.")
         get_jwt_secret()
 
-    # Ensure database tables exist
-    Base.metadata.create_all(bind=engine)
+    # Auto-create tables for local SQLite dev only; Postgres/Supabase uses canonical SQL / Alembic.
+    if should_create_all_on_startup(engine):
+        Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         user_count = db.query(User).count()

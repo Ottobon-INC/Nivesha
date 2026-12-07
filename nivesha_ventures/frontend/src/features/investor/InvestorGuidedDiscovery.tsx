@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { VentureCard, InvestorMandate, InvestorProfile, RecommendedVentureMatch, User, MatchCase } from '../../shared/types';
 import { Api } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
-import { normalizeReviewerFindingStatus } from '../../shared/ventureDisplayHelpers';
+import { getReviewerFindingBadge } from '../../shared/ventureDisplayHelpers';
 import './VentureSplitCard.css';
 
 // Human-readable enum translation helper
@@ -65,38 +65,45 @@ function cleanReasonText(text: string): string {
 function extractOperatingMetric(venture: VentureCard): { metric: string; verification: string; isAuditedOrVerified: boolean } {
   const track = venture.operating_track_record || {};
   const findings = venture.due_diligence_findings || {};
+  const trackBadge = getReviewerFindingBadge(findings.track_record);
+  const isAuditedOrVerified = trackBadge.status === 'VERIFIED';
+  const verification =
+    trackBadge.status === 'VERIFIED'
+      ? 'Checked by Nivesha'
+      : trackBadge.status === 'PARTIALLY_VERIFIED'
+      ? 'Partly checked'
+      : 'Founder-reported';
 
   if (track.historical_annual_revenue) {
     return {
       metric: String(track.historical_annual_revenue),
-      verification: 'GST Verified',
-      isAuditedOrVerified: true,
+      verification,
+      isAuditedOrVerified,
     };
   }
 
   if (track.declared_monthly_revenue) {
     const amountStr = formatINR(track.declared_monthly_revenue);
-    const hasGSTAudit = findings.track_record?.finding?.includes('GST') || findings.track_record?.status === 'VERIFIED';
     return {
       metric: `Turnover: ${amountStr}/mo (Trailing 12-mo baseline)`,
-      verification: hasGSTAudit ? 'GST Verified' : 'Founder-Declared',
-      isAuditedOrVerified: Boolean(hasGSTAudit),
+      verification,
+      isAuditedOrVerified,
     };
   }
 
   if (track.annual_turnover) {
     return {
       metric: `Turnover: ${track.annual_turnover}`,
-      verification: 'GST Verified',
-      isAuditedOrVerified: true,
+      verification,
+      isAuditedOrVerified,
     };
   }
 
   if (track.past_projects) {
     return {
       metric: `Track Record: ${track.past_projects}`,
-      verification: 'Box Office Record',
-      isAuditedOrVerified: true,
+      verification,
+      isAuditedOrVerified,
     };
   }
 
@@ -104,32 +111,32 @@ function extractOperatingMetric(venture: VentureCard): { metric: string; verific
     const util = track.current_utilization ? ` (${track.current_utilization})` : '';
     return {
       metric: `Production: ${track.factory_capacity || 'Plant active'}${util}`,
-      verification: 'Factory Inspected',
-      isAuditedOrVerified: true,
+      verification,
+      isAuditedOrVerified,
     };
   }
 
   if (track.operational_beds) {
     return {
       metric: `Capacity: ${track.operational_beds}`,
-      verification: 'Clinical Audit',
-      isAuditedOrVerified: true,
+      verification,
+      isAuditedOrVerified,
     };
   }
 
   if (track.phase_1_sales) {
     return {
       metric: `Sales: ${track.phase_1_sales}`,
-      verification: 'RERA Registered',
-      isAuditedOrVerified: true,
+      verification,
+      isAuditedOrVerified,
     };
   }
 
   if (track.active_orders) {
     return {
       metric: `Orders: ${track.active_orders}`,
-      verification: 'Purchase Orders',
-      isAuditedOrVerified: false,
+      verification,
+      isAuditedOrVerified,
     };
   }
 
@@ -139,18 +146,17 @@ function extractOperatingMetric(venture: VentureCard): { metric: string; verific
     if (revField && revField.status === 'PROVIDED' && revField.value !== null && revField.value !== undefined) {
       const revNum = Number(String(revField.value).replace(/,/g, ''));
       const revText = Number.isFinite(revNum) ? formatINR(revNum) : String(revField.value);
-      const hasVerifiedTrack = findings.track_record?.status === 'VERIFIED';
       return {
         metric: `${latest.period || 'Latest Period'} Revenue: ${revText}`,
-        verification: hasVerifiedTrack ? 'Reviewer Verified' : 'Founder-Declared',
-        isAuditedOrVerified: Boolean(hasVerifiedTrack),
+        verification,
+        isAuditedOrVerified,
       };
     }
   }
 
   return {
-    metric: 'Commercial enterprise operating baseline',
-    verification: 'Declared Baseline',
+    metric: 'Operating track record not provided',
+    verification: 'Not provided',
     isAuditedOrVerified: false,
   };
 }
@@ -187,15 +193,15 @@ const getTenSections = (venture: VentureCard) => {
   const arr = venture.arrangement_details || {};
   return [
     { num: '01', title: 'Venture Overview', content: story.venture_overview || venture.business_context, source: 'FOUNDER DECLARATION' },
-    { num: '02', title: 'Current Position', content: story.current_position || 'Active operating enterprise with verifiable baseline records.', source: 'OPERATING AUDIT' },
+    { num: '02', title: 'Current Position', content: story.current_position || 'Operating stage and records submitted by founder.', source: 'OPERATING DATA' },
     { num: '03', title: 'Opportunity', content: story.opportunity || venture.tag_line, source: 'MARKET CONTEXT' },
     { num: '04', title: 'Capital Requirement', content: story.capital_requirement || `Total capital sought: ${formatINR(venture.capital_target)}.`, source: 'BUDGET SCHEDULE' },
-    { num: '05', title: 'Use of Capital', content: story.use_of_capital || arr.itemized_budget || 'Audited line items for production and expansion deployment.', source: 'DEPLOYMENT PLAN' },
+    { num: '05', title: 'Use of Capital', content: story.use_of_capital || arr.itemized_budget || 'Capital deployment schedule submitted by founder.', source: 'DEPLOYMENT PLAN' },
     { num: '06', title: 'Investment Proposal', content: story.investment_proposal || `Proposed arrangement: ${(venture.proposed_arrangement || 'Direct').replace(/_/g, ' ')}.`, source: 'STRUCTURE TERMS' },
     { num: '07', title: 'Execution Capability', content: story.execution_capability || 'Promoter credentials, leadership track record, and technical delivery partners.', source: 'CREDENTIALS' },
     { num: '08', title: 'Risks & Dependencies', content: story.risks_and_dependencies || 'Subject to supply milestones, contractor timelines, and statutory clearances.', source: 'DISCLOSURES' },
-    { num: '09', title: 'Investor Participation', content: story.investor_participation || 'Audited financial reporting, priority recoupment waterfall, and governance rights.', source: 'GOVERNANCE' },
-    { num: '10', title: 'Evidence & Next Steps', content: story.evidence_and_next_steps || 'Submitted documentation undergoing independent platform verification review.', source: 'REVIEW DESK' },
+    { num: '09', title: 'Investor Participation', content: story.investor_participation || 'Periodic investor updates and governance terms per final agreement.', source: 'GOVERNANCE' },
+    { num: '10', title: 'Evidence & Next Steps', content: story.evidence_and_next_steps || 'Submitted documentation pending platform verification review.', source: 'REVIEW DESK' },
   ];
 };
 
@@ -394,7 +400,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
               Businesses Matched to Your Preferences
             </h1>
             <p style={{ fontSize: '14.5px', color: '#475569', margin: '6px 0 0 0', maxWidth: '700px' }}>
-              Every business below has been checked against tax, bank, and property records—with both the upside and the risks shown clearly.
+              Review listed businesses alongside their Nivesha verification status—showing both strengths and open diligence questions.
             </p>
           </div>
           <span
@@ -410,7 +416,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
               boxShadow: 'var(--shadow-sm)',
             }}
           >
-            {ventures.length} Checked Deals
+            {ventures.length} Listed Deals
           </span>
         </div>
       </div>
@@ -784,15 +790,21 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
 
         const getMatchMeta = (venture: VentureCard) => {
           const matchCase = matchCases[venture.id];
-          const outcome = matchCase?.outcome || 'POTENTIALLY_SUITABLE';
+          const outcome = matchCase?.outcome;
           const outcomeColor =
             outcome === 'POTENTIALLY_SUITABLE'
               ? { bg: '#edf5ee', text: '#15803d', border: '#b8deb9', label: 'Good Fit', icon: '●' }
               : outcome === 'UNSUITABLE'
               ? { bg: '#fef2f2', text: '#b91c1c', border: '#fecaca', label: 'Not a Match', icon: '✕' }
-              : { bg: '#fdf4e7', text: '#856127', border: '#ebd5b3', label: 'Needs Info', icon: '▲' };
+              : outcome
+              ? { bg: '#fdf4e7', text: '#856127', border: '#ebd5b3', label: 'Needs Info', icon: '▲' }
+              : { bg: '#f1f5f9', text: '#475569', border: '#cbd5e1', label: 'Not Yet Matched', icon: '○' };
 
-          const rawFitReason = matchCase?.compatibility_reasons?.[0] || 'Venture structure and sector evaluated against your mandate.';
+          const rawFitReason =
+            matchCase?.compatibility_reasons?.[0] ||
+            (matchCase
+              ? 'Venture structure and sector evaluated against your mandate.'
+              : 'Complete or refresh your mandate to evaluate compatibility.');
           const fitReason = cleanReasonText(rawFitReason);
           const hasMismatch = (matchCase?.mandatory_mismatches?.length || 0) > 0;
           const hasTradeOff = (matchCase?.trade_offs?.length || 0) > 0;
@@ -875,19 +887,27 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                       { key: 'investor_compatibility', label: '6. Investor Compatibility' },
                     ].map((cat) => {
                       const rawFinding = findings[cat.key];
-                      const norm = normalizeReviewerFindingStatus(rawFinding?.status);
-                      const badgeBg = norm.tone === 'verified' ? '#e9f5ed' : norm.tone === 'partial' ? '#fef3c7' : '#f1f5f9';
-                      const badgeColor = norm.tone === 'verified' ? '#15803d' : norm.tone === 'partial' ? '#b45309' : '#475569';
+                      const findingBadge = getReviewerFindingBadge(rawFinding);
                       return (
                         <div key={cat.key} style={{ background: '#ffffff', border: '1px solid #e6decb', borderRadius: '4px', padding: '8px 10px' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
                             <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#0f172a' }}>{cat.label}</span>
-                            <span style={{ fontSize: '9px', fontWeight: 600, padding: '1px 4px', borderRadius: '2px', background: badgeBg, color: badgeColor }}>
-                              {norm.label}
+                            <span
+                              style={{
+                                fontSize: '9px',
+                                fontWeight: 600,
+                                padding: '1px 5px',
+                                borderRadius: '3px',
+                                background: findingBadge.bg,
+                                color: findingBadge.color,
+                                border: `1px solid ${findingBadge.border}`,
+                              }}
+                            >
+                              {findingBadge.label}
                             </span>
                           </div>
                           <div style={{ fontSize: '11.5px', color: '#536074', lineHeight: 1.35 }}>
-                            {rawFinding?.details || rawFinding?.finding || 'Pending platform reviewer assessment.'}
+                            {findingBadge.text}
                           </div>
                         </div>
                       );
@@ -900,7 +920,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
               {isGalleryOpen && gallery.length > 1 && (
                 <div>
                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase', marginBottom: '6px' }}>
-                    Media Showcase ({gallery.length} verified photos):
+                    Media Showcase ({gallery.length} submitted photos):
                   </div>
                   <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
                     {gallery.map((url, gIdx) => (
@@ -1064,7 +1084,11 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                             <div className="nv-film-metric-cell">
                               <span className="nv-film-metric-lbl">Total Film Cost</span>
                               <span className="nv-film-metric-val">{projectBudget ? formatINR(projectBudget) : 'Undisclosed'}</span>
-                              <span className="nv-film-metric-sub">Producer states 50% covered</span>
+                              <span className="nv-film-metric-sub">
+                                {venture.arrangement_details?.promoter_contribution
+                                  ? `Promoter share: ${venture.arrangement_details.promoter_contribution}`
+                                  : 'Founder-reported budget'}
+                              </span>
                             </div>
                             <div className="nv-film-metric-cell">
                               <span className="nv-film-metric-lbl">Raising Now</span>
@@ -1085,22 +1109,27 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                                 <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                   Producer Track Record
                                 </span>
-                                <span
-                                  style={{
-                                    fontSize: '10px',
-                                    fontWeight: 600,
-                                    padding: '2px 7px',
-                                    borderRadius: '5px',
-                                    backgroundColor: '#ffffff',
-                                    border: '1px solid rgba(0, 0, 0, 0.08)',
-                                    color: '#0066cc',
-                                  }}
-                                >
-                                  Checked
-                                </span>
+                                {(() => {
+                                  const trackBadge = getReviewerFindingBadge(venture.due_diligence_findings?.track_record);
+                                  return (
+                                    <span
+                                      style={{
+                                        fontSize: '10px',
+                                        fontWeight: 600,
+                                        padding: '2px 7px',
+                                        borderRadius: '5px',
+                                        backgroundColor: trackBadge.bg,
+                                        border: `1px solid ${trackBadge.border}`,
+                                        color: trackBadge.color,
+                                      }}
+                                    >
+                                      {trackBadge.label}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               <div style={{ fontSize: '13px', color: '#0f172a', fontWeight: 600, lineHeight: 1.45 }}>
-                                {venture.operating_track_record?.past_projects || '2 past films delivered'}
+                                {venture.operating_track_record?.past_projects || 'Track record not provided'}
                               </div>
                             </div>
 
@@ -1291,7 +1320,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                 const arrDetails = venture.arrangement_details || {};
 
                 // Extract Operating Metric & Projection
-                const { metric, verification } = extractOperatingMetric(venture);
+                const { metric, verification, isAuditedOrVerified } = extractOperatingMetric(venture);
                 const projection = extractProjection(venture);
 
                 // Format Deal Terms
@@ -1509,9 +1538,9 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                                   fontWeight: 600,
                                   padding: '2px 7px',
                                   borderRadius: '5px',
-                                  backgroundColor: '#ffffff',
-                                  border: '1px solid rgba(0, 0, 0, 0.08)',
-                                  color: '#0066cc',
+                                  backgroundColor: isAuditedOrVerified ? '#ecfdf5' : '#f1f5f9',
+                                  border: `1px solid ${isAuditedOrVerified ? '#b8deb9' : '#cbd5e1'}`,
+                                  color: isAuditedOrVerified ? '#15803d' : '#475569',
                                 }}
                               >
                                 {verification}
