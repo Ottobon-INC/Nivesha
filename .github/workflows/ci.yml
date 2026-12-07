@@ -38,7 +38,7 @@ jobs:
 
       - name: Run pytest suite
         env:
-          DATABASE_URL: sqlite:///:memory:
+          DATABASE_URL: "sqlite:///:memory:"
         run: python -m pytest -q
 
   frontend:
