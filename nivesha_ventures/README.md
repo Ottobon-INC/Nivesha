@@ -89,15 +89,24 @@ The shared backend matching engine evaluates the restaurant against 3 distinct i
 
 ### 1. Start the Backend
 ```powershell
-cd "nivesha-platform\backend"
+cd nivesha_ventures\backend
+pip install -r requirements.txt
 python -m uvicorn app.main:app --reload --port 8000
 ```
 - API Documentation: `http://localhost:8000/docs`
-- Run integration tests: `python -m pytest` (6 tests passing).
+- Run integration tests (`ENVIRONMENT=development`): `python -m pytest -q`
+
+### Database Schema, Migrations & Supabase Hygiene
+- **Local SQLite Dev:** Leaving `DATABASE_URL` empty uses local `nivesha.db`. On startup, `Base.metadata.create_all()` runs **only** for local SQLite (`should_create_all_on_startup()`).
+- **Supabase / PostgreSQL Schema:** Canonical DDL lives in `backend/nivesha_create_tables.sql` (with Row Level Security enabled and `anon`/`authenticated` PostgREST privileges revoked). `backend/supabase_lockdown.sql` reapplies RLS lockdown standalone, and `backend/nivesha_reset_tables.sql` is strictly for local or explicitly agreed resets.
+- **Database Connection Format:** Use the Supabase **Session pooler** on port **5432** (see `backend/.env.example`), avoiding the port 6543 transaction pooler with `psycopg` v3.
+- **Alembic Migrations (`backend/migrations/`):**
+  - `0001_baseline` matches the current 10-table `models.py` schema + RLS. On an existing Supabase database whose tables already exist, mark it applied with `alembic stamp 0001_baseline` (do not run against live data without review).
+  - `0002_dep08_unique` adds `uq_connections_venture_investor` on `connections (venture_id, investor_id)`.
 
 ### 2. Start the Frontend
 ```powershell
-cd "nivesha-platform\frontend"
+cd nivesha_ventures\frontend
 npm run dev
 ```
 - Web Application: `http://localhost:5173`

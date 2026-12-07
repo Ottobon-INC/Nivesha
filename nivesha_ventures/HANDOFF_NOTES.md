@@ -20,3 +20,20 @@
 
 ## 4. Local Environment Note
 - `nivesha_ventures/backend/app/models/database.py` carries an earlier local adjustment (`prepare_threshold=None` in Postgres `connect_args`) for Supabase PgBouncer transaction pooler compatibility; untouched in Phase 1.
+
+---
+
+# Phase 4 Handoff Notes (DEP-14 / DEP-08)
+
+## 1. Alembic Rollout on Shared Supabase Database (Coordination with Poorvisha)
+- Do **not** run `0001_baseline` against the live shared Supabase Postgres database (all 10 tables and RLS already exist there).
+- When both sides are ready to adopt Alembic on Supabase:
+  1. Stamp the existing live DB at the baseline revision: `alembic stamp 0001_baseline`
+  2. Verify no duplicate `(venture_id, investor_id)` rows exist in `public.connections`.
+  3. Apply `0002_dep08_unique` (`alembic upgrade head`) once `backend/app/models/models.py` and `backend/app/api/connections.py` agree on enforcing the uniqueness constraint (`uq_connections_venture_investor`) on live Postgres.
+- **SQLite-only `create_all()`**: `backend/app/main.py` now runs `Base.metadata.create_all(bind=engine)` only when `engine.dialect.name == "sqlite"`. Any blank PostgreSQL database should run `backend/nivesha_create_tables.sql` (then `alembic stamp 0001_baseline`) or `alembic upgrade head`.
+
+## 2. Shared Type Contract Alignment (`DEP-14`)
+- `Connection` in `frontend/src/shared/types.ts` now requires `reviewer_approved: boolean` (matching `ConnectionResponse` in `backend/app/schemas/schemas.py`).
+- `DiligenceFinding.status` accepts both `PARTIALLY_VERIFIED` and `PARTLY_VERIFIED` defensively alongside `REVIEW_PENDING`, `SUPPORTED`, `CHECKED_AGAINST_SOURCE`, `OPEN_QUESTION`, `EVIDENCE_SUPPLIED`, and `DISCREPANCY_IDENTIFIED`.
+- `nivesha_ventures/backend/app/models/models.py` was left unmodified (matching `0001_baseline` and live Supabase); adding `UniqueConstraint("venture_id", "investor_id", name="uq_connections_venture_investor")` to `Connection.__table_args__` should be paired with applying `0002_dep08_unique`.
