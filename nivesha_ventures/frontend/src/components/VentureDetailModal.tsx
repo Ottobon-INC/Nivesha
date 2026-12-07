@@ -6,7 +6,9 @@ import {
   CALCULATED_METRIC_CATALOG,
   extractFounderSubmittedClaims,
   formatCalculatedMetricDisplay,
-  normalizeReviewerFindingStatus,
+  getFounderClaimBadge,
+  getReviewerFindingBadge,
+  getVentureVerificationBadge,
   resolveStorySectionText,
 } from '../shared/ventureDisplayHelpers';
 
@@ -51,6 +53,7 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
   const findings = venture.due_diligence_findings || {};
   const founderClaims = extractFounderSubmittedClaims(venture);
   const calcMetricsMap = venture.calculated_metrics?.metrics || null;
+  const verificationBadge = getVentureVerificationBadge(venture.verification_status);
   const currentUser = Api.getCurrentUser();
   const isFounderUser = currentUser?.role === 'FOUNDER';
   const isOwnVenture = Boolean(currentUser && venture.founder_id === currentUser.id);
@@ -143,11 +146,13 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
                 fontSize: '11px',
                 fontWeight: 600,
                 padding: '2px 8px',
-                backgroundColor: venture.verification_status === 'VERIFIED' ? '#15803d' : '#0f172a',
-                color: '#f5f5f7',
+                backgroundColor: verificationBadge.bg,
+                color: verificationBadge.color,
+                border: `1px solid ${verificationBadge.border}`,
+                borderRadius: '4px',
               }}
             >
-              {venture.verification_status}
+              {verificationBadge.pillText}
             </span>
           </div>
 
@@ -433,14 +438,13 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
                     { key: 'business_continuity', label: '5. Business Continuity' },
                     { key: 'investor_compatibility', label: '6. Investor Compatibility' },
                   ].map((cat) => {
-                    const f = findings[cat.key];
-                    const norm = normalizeReviewerFindingStatus(f?.status);
+                    const badge = getReviewerFindingBadge(findings[cat.key]);
                     return (
                       <div
                         key={cat.key}
                         style={{
                           padding: '10px 14px',
-                          backgroundColor: norm.status === 'VERIFIED' ? '#f0fdf4' : norm.status === 'PARTIALLY_VERIFIED' ? '#fffbeb' : '#fff',
+                          backgroundColor: badge.tone === 'verified' ? '#f0fdf4' : badge.tone === 'partial' ? '#fffbeb' : '#fff',
                           border: '1px solid rgba(0, 0, 0, 0.1)',
                           display: 'flex',
                           justifyContent: 'space-between',
@@ -451,7 +455,7 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
                         <div>
                           <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{cat.label}</div>
                           <div style={{ fontSize: '12px', color: '#4c5262', marginTop: '2px' }}>
-                            {f?.finding || f?.details || 'Pending platform reviewer assessment.'}
+                            {badge.text}
                           </div>
                         </div>
                         <span
@@ -459,12 +463,14 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
                             fontSize: '10.5px',
                             fontWeight: 700,
                             padding: '3px 8px',
-                            backgroundColor: norm.status === 'VERIFIED' ? '#15803d' : norm.status === 'PARTIALLY_VERIFIED' ? '#b45309' : '#0f172a',
-                            color: '#fff',
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                            borderRadius: '4px',
                             flexShrink: 0,
                           }}
                         >
-                          {norm.label}
+                          {badge.label}
                         </span>
                       </div>
                     );
@@ -473,46 +479,51 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
               </div>
 
               <div>
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px' }}>
-                  Founder-Submitted Evidence Claims (Unverified Declarations)
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px' }}>
+                  Founder-Submitted Evidence Claims (Founder-reported)
                 </div>
                 {founderClaims.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {founderClaims.map((claim) => (
-                      <div
-                        key={claim.id}
-                        style={{
-                          padding: '10px 14px',
-                          backgroundColor: '#f8fafc',
-                          border: '1px solid rgba(0, 0, 0, 0.1)',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '10px',
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{claim.label}</div>
-                          <div style={{ fontSize: '12px', color: '#4c5262', marginTop: '2px' }}>
-                            {claim.redacted
-                              ? 'Disclosed only after mutual consent and reviewer approval.'
-                              : claim.note || claim.source || 'Founder documentary submission'}
-                          </div>
-                        </div>
-                        <span
+                    {founderClaims.map((claim) => {
+                      const claimBadge = getFounderClaimBadge(claim);
+                      return (
+                        <div
+                          key={claim.id}
                           style={{
-                            fontSize: '10.5px',
-                            fontWeight: 700,
-                            padding: '3px 8px',
-                            backgroundColor: claim.submissionStatus === 'SUBMITTED' ? '#334155' : '#b45309',
-                            color: '#fff',
-                            flexShrink: 0,
+                            padding: '10px 14px',
+                            backgroundColor: '#f8fafc',
+                            border: '1px solid rgba(0, 0, 0, 0.1)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '10px',
                           }}
                         >
-                          {claim.submissionStatus}
-                        </span>
-                      </div>
-                    ))}
+                          <div>
+                            <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>{claim.label}</div>
+                            <div style={{ fontSize: '12px', color: '#4c5262', marginTop: '2px' }}>
+                              {claim.redacted
+                                ? 'Disclosed only after mutual consent and reviewer approval.'
+                                : claim.note || claim.source || 'Founder-reported documentary submission'}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              backgroundColor: claimBadge.bg,
+                              color: claimBadge.color,
+                              border: `1px solid ${claimBadge.border}`,
+                              borderRadius: '4px',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {claimBadge.label}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div style={{ padding: '14px', textAlign: 'center', color: '#64748b', fontSize: '12.5px', border: '1px dashed rgba(0,0,0,0.12)' }}>
@@ -527,7 +538,7 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
           {activeTab === 'GALLERY' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
               <div style={{ fontSize: '13.5px', color: '#4c5262' }}>
-                Audited photographic evidence of facilities, assets, and operational reality:
+                Submitted photographic imagery of facilities, assets, and business context:
               </div>
 
               {/* Photos Grid */}

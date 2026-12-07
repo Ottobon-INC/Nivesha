@@ -1,0 +1,14 @@
+# Runtime & test dependencies pinned to verified working versions
+# Note: uses psycopg[binary] (psycopg v3, SQLAlchemy 2.1 default for postgresql://); do NOT use psycopg2-binary.
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+sqlalchemy==2.1.9
+pydantic==2.14.4
+email-validator==2.4.0
+bcrypt==5.1.0
+httpx==0.28.1
+python-dotenv==1.2.4
+supabase==2.34.1
+psycopg[binary]==3.3.9
+alembic==1.20.1
+pytest==9.2.0

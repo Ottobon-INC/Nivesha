@@ -2,6 +2,8 @@ import { VentureDetail, MatchCase, InvestorMandate } from '../../../shared/types
 import { formatINR } from '../../../shared/formatters';
 import {
   extractFounderSubmittedClaims,
+  getReviewerFindingBadge,
+  getVentureVerificationBadge,
   normalizeReviewerFindingStatus,
   resolveStorySectionText,
   type NormalizedFounderClaim,
@@ -171,7 +173,7 @@ export function buildFilmVentureModel(
     ? [venture.hero_image_url]
     : [];
 
-  const heroVerification = statusMeta(venture.verification_status);
+  const heroVerification = getVentureVerificationBadge(venture.verification_status);
 
   // Deduplicated concise summary omitting redundant figures already shown in hero metrics
   const rawOverview = [story.venture_overview, story.current_position]
@@ -367,7 +369,7 @@ export function buildFilmVentureModel(
   const founderClaims = extractFounderSubmittedClaims(venture);
   const calculatedMetrics = venture.calculated_metrics?.metrics || null;
 
-  const pastMeta = findings.track_record?.status ? statusMeta(findings.track_record.status) : { tone: 'neutral' as const, label: 'Declared' };
+  const pastBadge = getReviewerFindingBadge(findings.track_record);
   const pastProjectsText = track.past_projects ? String(track.past_projects) : null;
   const pastProjectsHasGrossMetric = Boolean(pastProjectsText && /gross|₹/i.test(pastProjectsText));
   const releaseMatch = pastProjectsText?.match(/(\d+)\s*Feature\s*Film/i);
@@ -435,7 +437,7 @@ export function buildFilmVentureModel(
     { num: '07', title: 'Team Experience', content: resolveStorySectionText(story, 'execution_capability', 'Promoter execution background on file.'), source: 'TEAM' },
     { num: '08', title: 'Key Risks', content: resolveStorySectionText(story, 'risks_and_dependencies', 'Subject to execution & release risks.'), source: 'RISKS' },
     { num: '09', title: 'Investor Rights & Updates', content: resolveStorySectionText(story, 'investor_participation', 'Periodic updates & agreed oversight.'), source: 'RIGHTS' },
-    { num: '10', title: 'Checked Documents', content: resolveStorySectionText(story, 'evidence_and_next_steps', 'Reviewed by platform desk.'), source: 'CHECKS' },
+    { num: '10', title: 'Evidence & Next Steps', content: resolveStorySectionText(story, 'evidence_and_next_steps', 'Submitted documentation pending platform verification review.'), source: 'CHECKS' },
     ...customSections.map((cs, i) => ({
       num: cs.num || String(11 + i).padStart(2, '0'),
       title: cs.title,
@@ -515,8 +517,8 @@ export function buildFilmVentureModel(
     producerFirm: venture.company_name,
     producerAvatarUrl: null, // Explicitly null unless backend VentureCard provides a real founder photo URL
     pastProjectsText,
-    pastProjectsStatusLabel: pastMeta.label,
-    pastProjectsStatusTone: pastMeta.tone,
+    pastProjectsStatusLabel: pastBadge.label,
+    pastProjectsStatusTone: pastBadge.tone,
     pastProjectsHasGrossMetric,
     priorReleaseCount,
     historicalBenchmarkText: track.declared_box_office_multipliers ? String(track.declared_box_office_multipliers) : null,

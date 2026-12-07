@@ -52,7 +52,17 @@ export interface TractionMetric {
 export interface DiligenceFinding {
   title: string;
   description: string;
-  status: 'VERIFIED' | 'PARTLY_VERIFIED' | 'OPEN_QUESTION' | 'CHECKED_AGAINST_SOURCE' | 'REVIEW_PENDING' | 'EVIDENCE_SUPPLIED' | 'DISCREPANCY_IDENTIFIED' | string;
+  status:
+    | 'VERIFIED'
+    | 'PARTIALLY_VERIFIED'
+    | 'PARTLY_VERIFIED'
+    | 'OPEN_QUESTION'
+    | 'CHECKED_AGAINST_SOURCE'
+    | 'REVIEW_PENDING'
+    | 'EVIDENCE_SUPPLIED'
+    | 'DISCREPANCY_IDENTIFIED'
+    | 'SUPPORTED'
+    | string;
   source?: string;
 }
 
@@ -514,8 +524,8 @@ export interface MatchCase {
   id: string;
   venture_id: string;
   mandate_id: string;
-  venture_name?: string;
-  investor_name?: string;
+  venture_name?: string | null;
+  investor_name?: string | null;
   venture_version: number;
   mandate_version: number;
   outcome: MatchOutcome;
@@ -533,12 +543,12 @@ export interface AppointmentRequest {
   id: string;
   match_case_id?: string | null;
   venture_id: string;
-  venture_name?: string;
+  venture_name?: string | null;
   investor_id: string;
-  investor_name?: string;
+  investor_name?: string | null;
   investor_firm?: string | null;
   founder_id: string;
-  founder_name?: string;
+  founder_name?: string | null;
   requested_by: UserRole;
   meeting_purpose: string;
   sharing_scope: string;
@@ -559,10 +569,14 @@ export interface Connection {
   requested_by: UserRole;
   investor_consent: boolean;
   founder_consent: boolean;
-  reviewer_approved?: boolean;
+  reviewer_approved: boolean;
   request_note?: string | null;
   created_at: string;
   connected_at?: string | null;
+}
+
+export interface ConnectionReviewPayload {
+  approved: boolean;
 }
 
 export interface Message {

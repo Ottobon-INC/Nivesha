@@ -1,6 +1,7 @@
 import React from 'react';
 import { VentureCard as VentureCardType } from '../shared/types';
 import { formatINR } from '../shared/formatters';
+import { getVentureVerificationBadge } from '../shared/ventureDisplayHelpers';
 
 interface VentureCardProps {
   venture: VentureCardType;
@@ -365,18 +366,24 @@ const DefaultVentureCard: React.FC<VentureCardProps> = ({ venture, onSelect, onR
           >
             {venture.sector} · {venture.stage}
           </span>
-          <span
-            style={{
-              fontSize: '11px',
-              fontWeight: 600,
-              padding: '3px 9px',
-              borderRadius: '6px',
-              backgroundColor: venture.verification_status === 'VERIFIED' ? '#ecfdf5' : '#f5f5f7',
-              color: venture.verification_status === 'VERIFIED' ? '#16a34a' : '#475569',
-            }}
-          >
-            {venture.verification_status === 'VERIFIED' ? 'Verified Diligence' : 'In Diligence'}
-          </span>
+          {(() => {
+            const badge = getVentureVerificationBadge(venture.verification_status);
+            return (
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '3px 9px',
+                  borderRadius: '6px',
+                  backgroundColor: badge.bg,
+                  color: badge.color,
+                  border: `1px solid ${badge.border}`,
+                }}
+              >
+                {badge.label}
+              </span>
+            );
+          })()}
         </div>
 
         {/* Card Body */}
