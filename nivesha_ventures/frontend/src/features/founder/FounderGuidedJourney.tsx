@@ -11,6 +11,12 @@ import { formatINR } from '../../shared/formatters';
 import { VentureDetailModal } from '../../components/VentureDetailModal';
 import { VentureCard } from '../../components/VentureCard';
 import { FounderMoneyInput } from './components/FounderMoneyInput';
+import './founderDesignSystem.css';
+import {
+  FounderButton,
+  FounderNoticeBanner,
+  FounderStatusBadge,
+} from './components/FounderUI';
 import {
   AnnualFinancialRow,
   ArrangementComponentRow,
@@ -61,10 +67,12 @@ import {
   validateGrowthScenariosClient,
 } from './founderIntelligence';
 import {
-  getActiveVentureSessionDraft,
+  consumeFounderBuilderIntent,
   getFounderSessionState,
   isLikelyConnectionError,
+  listVentureSessionDrafts,
   saveVentureSessionDraft,
+  setActiveVentureSelection,
   syncFounderSessionAccount,
 } from './founderSessionStore';
 
@@ -87,13 +95,39 @@ const numOrNull = (raw: string): number | null => {
 
 const cardBox: React.CSSProperties = {
   backgroundColor: '#ffffff',
-  border: '1px solid rgba(0, 0, 0, 0.1)',
-  padding: '28px',
+  border: '1px solid #e2e8f0',
+  borderRadius: '10px',
+  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+  padding: '22px 24px',
+};
+
+const METRIC_FRIENDLY_NAMES: Record<string, string> = {
+  revenue_growth_pct: 'Historical Revenue Growth',
+  cagr_pct: 'Compound Annual Growth (CAGR)',
+  growth_potential_pct: 'Projected Growth Potential',
+  ebitda_margin_pct: 'EBITDA Margin',
+  net_profit_margin_pct: 'Net Profit Margin',
+  break_even_revenue_inr: 'Break-Even Revenue',
+  debt_to_equity_ratio: 'Debt-to-Equity Ratio',
+  current_ratio: 'Current Liquidity Ratio',
+  dscr: 'Debt Service Coverage (DSCR)',
+  roi_pct: 'Return on Investment (ROI)',
+  irr_xirr_pct: 'Internal Rate of Return (XIRR)',
+  payback_period_years: 'Payback Period',
+  npv_inr: 'Net Present Value (NPV)',
+  remaining_capital_requirement_inr: 'Remaining Capital Gap',
+};
+
+const CONFIDENTIALITY_FRIENDLY_LABELS: Record<string, string> = {
+  PUBLIC_SUMMARY: 'Public Discovery',
+  AUTHORIZED_INVESTOR: 'Visible to Investors',
+  POST_CONSENT: 'Disclosed After Approval',
+  RESTRICTED_REVIEWER: 'Reviewer Confidential',
 };
 
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  padding: '10px 12px',
+  padding: '9px 11px',
   border: '1px solid #cbd5e1',
   borderRadius: '6px',
   background: '#ffffff',
@@ -104,10 +138,10 @@ const inputStyle: React.CSSProperties = {
 
 const labelStyle: React.CSSProperties = {
   display: 'block',
-  fontSize: '12.5px',
+  fontSize: '12px',
   fontWeight: 600,
-  color: '#0f172a',
-  marginBottom: '6px',
+  color: '#334155',
+  marginBottom: '5px',
 };
 
 export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
@@ -121,6 +155,8 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [ventureId, setVentureId] = useState<string | null>(null);
+  const [draftSessionId] = useState<string>(() => `session-venture-${Date.now()}`);
+  const [availableVentures, setAvailableVentures] = useState<VentureDetail[]>([]);
   const [createdAtIso] = useState<string>(() => new Date().toISOString());
   const [verificationStatus, setVerificationStatus] = useState<VentureDetail['verification_status']>('DRAFT');
   const [dbDisconnected, setDbDisconnected] = useState<boolean>(false);
@@ -254,15 +290,15 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
 
   const [hybridWaterfallSummary, setHybridWaterfallSummary] = useState('');
 
-  // Step 4: Growth Drivers (#37-#47, SUPP-01..04) + Industry Block
-  const [forecastHorizonMonths, setForecastHorizonMonths] = useState<number | null>(12);
+  // Step 4: Growth Drivers & Industry Block (no fabricated defaults for horizon or returns allowance)
+  const [forecastHorizonMonths, setForecastHorizonMonths] = useState<number | null>(null);
   const [baselineAnnualRev, setBaselineAnnualRev] = useState<number | null>(null);
   const [currentVolume, setCurrentVolume] = useState<number | null>(null);
   const [projectedVolume, setProjectedVolume] = useState<number | null>(null);
   const [volumeUnitLabel, setVolumeUnitLabel] = useState('units/yr');
   const [currentArpu, setCurrentArpu] = useState<number | null>(null);
   const [projectedArpu, setProjectedArpu] = useState<number | null>(null);
-  const [returnsAllowancePct, setReturnsAllowancePct] = useState<number | null>(0);
+  const [returnsAllowancePct, setReturnsAllowancePct] = useState<number | null>(null);
   const [currentCapacity, setCurrentCapacity] = useState<number | null>(null);
   const [projectedCapacity, setProjectedCapacity] = useState<number | null>(null);
   const [variableCostPerUnit, setVariableCostPerUnit] = useState<number | null>(null);
@@ -307,7 +343,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
   const [financialControlsOwner, setFinancialControlsOwner] = useState('');
   const [auditStatus, setAuditStatus] = useState('');
   const [statutoryComplianceStatus, setStatutoryComplianceStatus] = useState('');
-  const [pendingLitigationFlag, setPendingLitigationFlag] = useState<boolean>(false);
+  const [pendingLitigationFlag, setPendingLitigationFlag] = useState<boolean | null>(null);
   const [pendingLitigationNote, setPendingLitigationNote] = useState('');
   const [decisionVetoBoundaries, setDecisionVetoBoundaries] = useState('');
   const [riskRows, setRiskRows] = useState<RiskItemRow[]>([]);
@@ -335,7 +371,13 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
       }
       setLoading(true);
       const sessionState = getFounderSessionState(currentUser.id);
+      const intent = consumeFounderBuilderIntent(currentUser.id);
+      if (intent?.initialStep) {
+        setStep(Math.min(7, Math.max(1, intent.initialStep)));
+      }
+
       let disconnected = Boolean(sessionState?.isDatabaseDisconnected);
+      let remoteVentures: VentureDetail[] = [];
       let loadedVenture: VentureDetail | null = null;
       let discoveryAnswers: Record<string, any> = {
         ...(sessionState?.onboardingAnswers || {}),
@@ -344,10 +386,10 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
 
       if (Api.getToken()) {
         try {
-          const [mine, profile] = await Promise.all([
-            Api.getMyVenture().catch((e: unknown) => {
+          const [mineList, profile] = await Promise.all([
+            Api.getMyVentures().catch((e: unknown) => {
               if (isLikelyConnectionError(e)) disconnected = true;
-              return null;
+              return [] as VentureDetail[];
             }),
             Api.getFounderProfile().catch((e: unknown) => {
               if (isLikelyConnectionError(e)) disconnected = true;
@@ -357,17 +399,33 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           if (profile?.raw_discovery_answers) {
             discoveryAnswers = { ...profile.raw_discovery_answers, ...discoveryAnswers };
           }
-          if (mine) {
-            loadedVenture = mine;
-          }
+          remoteVentures = mineList;
         } catch (e) {
           if (isLikelyConnectionError(e)) disconnected = true;
         }
+      } else {
+        disconnected = true;
       }
 
-      if (!loadedVenture) {
-        const draft = getActiveVentureSessionDraft(currentUser.id);
-        if (draft) loadedVenture = draft;
+      const sessionDrafts = listVentureSessionDrafts(currentUser.id);
+      const mergedMap = new Map<string, VentureDetail>();
+      remoteVentures.forEach((v) => mergedMap.set(v.id, v));
+      sessionDrafts.forEach((d) => {
+        if (!mergedMap.has(d.id)) mergedMap.set(d.id, d);
+      });
+      const combinedVentures = Array.from(mergedMap.values());
+      setAvailableVentures(combinedVentures);
+
+      if (intent?.mode === 'NEW_VENTURE') {
+        loadedVenture = null;
+      } else if (intent?.mode === 'EDIT_VENTURE' && intent.ventureId) {
+        loadedVenture = mergedMap.get(intent.ventureId) || null;
+      } else if (sessionState?.activeVentureId && mergedMap.has(sessionState.activeVentureId)) {
+        loadedVenture = mergedMap.get(sessionState.activeVentureId) || null;
+      } else if (combinedVentures.length === 1 && !initialDiscovery?.answers) {
+        loadedVenture = combinedVentures[0];
+      } else {
+        loadedVenture = null;
       }
 
       setReusedDiscovery(discoveryAnswers);
@@ -465,14 +523,14 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           setMarketResearchDate(market.research_sources_and_date.assessment_date || '');
         }
         const drv = growth.growth_drivers || {};
-        setForecastHorizonMonths(drv.forecast_period_months ?? 12);
+        setForecastHorizonMonths(drv.forecast_period_months ?? null);
         setBaselineAnnualRev(drv.baseline_annual_revenue_inr ?? null);
         setCurrentVolume(drv.current_volume ?? null);
         setProjectedVolume(drv.projected_volume ?? null);
         if (drv.volume_unit_label) setVolumeUnitLabel(drv.volume_unit_label);
         setCurrentArpu(drv.current_arpu_inr ?? null);
         setProjectedArpu(drv.projected_arpu_inr ?? null);
-        setReturnsAllowancePct(drv.returns_allowance_pct ?? 0);
+        setReturnsAllowancePct(drv.returns_allowance_pct ?? null);
         setCurrentCapacity(drv.current_capacity ?? null);
         setProjectedCapacity(drv.projected_capacity ?? null);
         setVariableCostPerUnit(drv.variable_cost_per_unit_inr ?? null);
@@ -577,13 +635,17 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         setFinancialControlsOwner(gov.financial_controls_owner || '');
         setAuditStatus(gov.audit_status || '');
         setStatutoryComplianceStatus(gov.statutory_compliance_status || '');
-        setPendingLitigationFlag(Boolean(gov.pending_litigation_flag));
         setPendingLitigationNote(gov.pending_litigation_note || '');
         setDecisionVetoBoundaries(cont.exit_and_alignment?.decision_veto_boundaries || '');
         if (Array.isArray(cont.risks)) setRiskRows(cont.risks);
 
         const vs = (loadedVenture.venture_story || {}) as Record<string, any>;
         const gre = vs.governance_risk_exit || {};
+        const rawLitFlag = gre.legal_disputes?.pending_litigation ?? gov.pending_litigation_flag;
+        setPendingLitigationFlag(typeof rawLitFlag === 'boolean' ? rawLitFlag : null);
+        if (!gov.pending_litigation_note && gre.legal_disputes?.details) {
+          setPendingLitigationNote(gre.legal_disputes.details);
+        }
         if (Array.isArray(gre.pending_regulatory_approvals)) setRegulatoryApprovals(gre.pending_regulatory_approvals);
         if (gre.info_access_rights?.audit_rights_detail) setAuditRightsDetail(gre.info_access_rights.audit_rights_detail);
         setDisputeResolutionMechanism(gre.dispute_resolution_mechanism || '');
@@ -642,10 +704,10 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
     [capTable, primaryDilutionPct]
   );
 
-  const contributionMargin = useMemo(
-    () => deriveUnitContributionMargin(currentArpu, variableCostPerUnit, returnsAllowancePct || 0),
-    [currentArpu, variableCostPerUnit, returnsAllowancePct]
-  );
+  const contributionMargin = useMemo(() => {
+    if (returnsAllowancePct === null) return null;
+    return deriveUnitContributionMargin(currentArpu, variableCostPerUnit, returnsAllowancePct);
+  }, [currentArpu, variableCostPerUnit, returnsAllowancePct]);
 
   const utilizationPct = useMemo(
     () => deriveCapacityUtilizationPct(currentVolume, currentCapacity),
@@ -1220,7 +1282,9 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         founderProfile: {
           role_archetype: reusedDiscovery.role_archetype,
           experience_years:
-            reusedDiscovery.experience_years !== undefined ? String(reusedDiscovery.experience_years) : null,
+            reusedDiscovery.experience_years !== undefined && reusedDiscovery.experience_years !== null
+              ? String(reusedDiscovery.experience_years)
+              : null,
           continuity_backup_plan: reusedDiscovery.continuity_backup_plan,
         },
       }),
@@ -1292,7 +1356,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
 
     const localSavedVenture: VentureDetail = {
       ...previewVenture,
-      id: ventureId || `session-venture-${currentUser.id}`,
+      id: ventureId || draftSessionId,
       verification_status: 'DRAFT',
     };
     saveVentureSessionDraft(currentUser.id, localSavedVenture, dbDisconnected);
@@ -1309,6 +1373,8 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
       const saved = ventureId
         ? await Api.updateMyVenture(ventureId, payload)
         : await Api.createVenture(payload);
+      setVentureId(saved.id);
+      setActiveVentureSelection(currentUser.id, saved.id);
       saveVentureSessionDraft(currentUser.id, saved, false);
       onComplete();
     } catch (err: any) {
@@ -1327,27 +1393,28 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
 
   if (!currentUser) {
     return (
-      <div style={{ maxWidth: '720px', margin: '60px auto', padding: '32px', textAlign: 'center', ...cardBox }}>
-        <h2 style={{ fontFamily: 'var(--font-sans)', fontSize: '28px', color: '#0f172a' }}>
-          Founder Venture Story Builder
-        </h2>
-        <p style={{ color: '#4c5262', fontSize: '14.5px', margin: '12px 0 24px' }}>
-          Sign in with your Founder account to build your 10-section venture dossier with structured financial intelligence.
-        </p>
-        <button
-          onClick={onOpenLogin}
-          style={{ padding: '10px 24px', backgroundColor: '#0f172a', color: '#f5f5f7', border: 'none', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}
-        >
-          Sign In as Founder
-        </button>
+      <div className="nv-fnd-workspace" style={{ maxWidth: '720px', paddingTop: '56px' }}>
+        <div style={{ ...cardBox, textAlign: 'center' }}>
+          <h2 style={{ fontSize: '24px', color: '#0f172a', margin: '0 0 8px' }}>
+            Founder Venture Story Builder
+          </h2>
+          <p style={{ color: '#475569', fontSize: '14px', margin: '0 0 20px' }}>
+            Sign in with your Founder account to prepare your 10-section venture dossier and financial profile.
+          </p>
+          <FounderButton variant="primary" onClick={onOpenLogin}>
+            Sign In as Founder
+          </FounderButton>
+        </div>
       </div>
     );
   }
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#4c5262' }}>
-        Loading canonical Venture Story Builder...
+      <div className="nv-fnd-workspace" style={{ maxWidth: '720px', paddingTop: '56px' }}>
+        <div style={{ ...cardBox, textAlign: 'center', color: '#475569', fontSize: '14px' }}>
+          Loading Venture Story Builder...
+        </div>
       </div>
     );
   }
@@ -1365,89 +1432,92 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
       : null;
 
   return (
-    <div style={{ maxWidth: '1080px', margin: '28px auto', padding: '0 20px 64px', fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" }}>
+    <div className="nv-fnd-workspace" style={{ maxWidth: '1080px' }}>
       {/* Wizard Top Header */}
-      <div style={{ ...cardBox, padding: '20px 24px', marginBottom: '20px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+      <div style={{ ...cardBox, marginBottom: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px', flexWrap: 'wrap', gap: '12px' }}>
           <div>
-            <div style={{ fontSize: '11px', color: '#0066cc', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-              Nivesha Venture Builder · Step {step} of 7
-              {dbDisconnected ? ' · Session Draft Mode (DB Disconnected)' : ''}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+              <FounderStatusBadge tone="blue">Step {step} of 7</FounderStatusBadge>
+              <FounderStatusBadge tone={ventureId ? 'neutral' : 'green'}>
+                {ventureId ? `Editing ${companyName || 'Venture'}` : 'Creating New Venture'}
+              </FounderStatusBadge>
+              {dbDisconnected && <FounderStatusBadge tone="amber">Session Draft Mode (Offline)</FounderStatusBadge>}
             </div>
-            <h2 style={{ margin: '4px 0 0', fontSize: '23px', color: '#0f172a', fontWeight: 500 }}>
-              {step === 1 && '1. Business Classification & Legal Context'}
-              {step === 2 && '2. Stage, Market Position & Financial History'}
-              {step === 3 && '3. Proposed Arrangement & Deal Terms'}
-              {step === 4 && '4. Growth Drivers, Scenarios & Industry Metrics'}
-              {step === 5 && '5. Capital Target, Allocation & Milestones'}
-              {step === 6 && '6. Continuity, Risk Register & Evidence Claims'}
-              {step === 7 && '7. Standardized 10-Section Dossier & Metrics Review'}
+            <h2 style={{ margin: 0, fontSize: '22px', color: '#0f172a', fontWeight: 700 }}>
+              {step === 1 && '1. About Your Business'}
+              {step === 2 && '2. Business Performance'}
+              {step === 3 && '3. Investment Terms'}
+              {step === 4 && '4. Growth Plans'}
+              {step === 5 && '5. Funding Requirement'}
+              {step === 6 && '6. Risks & Supporting Documents'}
+              {step === 7 && '7. Review Your Venture'}
             </h2>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={onCancel}
-              style={{ padding: '8px 14px', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', fontSize: '13px', cursor: 'pointer', color: '#334155' }}
-            >
+          <div className="nv-fnd-actions-row">
+            <FounderButton variant="secondary" size="sm" type="button" onClick={onCancel}>
               Dashboard
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewModalOpen(true)}
-              style={{ padding: '8px 16px', backgroundColor: '#f5f5f7', border: '1px solid #0066cc', color: '#0066cc', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-            >
+            </FounderButton>
+            <FounderButton variant="subtle" size="sm" type="button" onClick={() => setPreviewModalOpen(true)}>
               Preview Dossier
-            </button>
+            </FounderButton>
             {step > 1 && (
-              <button
-                type="button"
-                onClick={() => setStep(step - 1)}
-                style={{ padding: '8px 16px', backgroundColor: '#ffffff', border: '1px solid #8a8070', fontSize: '13px', cursor: 'pointer' }}
-              >
-                Back
-              </button>
+              <FounderButton variant="secondary" size="sm" type="button" onClick={() => setStep(step - 1)}>
+                &larr; Back
+              </FounderButton>
             )}
             {step < 7 ? (
-              <button
-                type="button"
-                onClick={() => setStep(step + 1)}
-                style={{ padding: '8px 20px', backgroundColor: '#0f172a', color: '#f5f5f7', border: 'none', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-              >
+              <FounderButton variant="primary" size="sm" type="button" onClick={() => setStep(step + 1)}>
                 Next Step &rarr;
-              </button>
+              </FounderButton>
             ) : (
-              <button
+              <FounderButton
+                variant="accent"
+                size="sm"
                 type="button"
                 onClick={handleSaveAndSubmit}
                 disabled={saving}
-                style={{ padding: '8px 22px', backgroundColor: '#15803d', color: '#fff', border: 'none', fontSize: '13.5px', fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer' }}
               >
                 {saving ? 'Saving...' : dbDisconnected ? 'Save Session Draft' : 'Save Venture Dossier'}
-              </button>
+              </FounderButton>
             )}
           </div>
         </div>
 
         {/* 7 Step Tabs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '6px' }}>
-          {['1. Identity', '2. Position', '3. Terms', '4. Growth', '5. Capital', '6. Evidence', '7. Review'].map((lbl, i) => {
+        <div className="nv-fnd-step-tabs" role="tablist" aria-label="Story Builder Steps">
+          {[
+            '1. About Business',
+            '2. Performance',
+            '3. Terms',
+            '4. Growth',
+            '5. Funding',
+            '6. Risks & Docs',
+            '7. Review',
+          ].map((lbl, i) => {
             const sNum = i + 1;
+            const active = sNum === step;
             return (
               <button
                 key={lbl}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setStep(sNum)}
                 style={{
-                  padding: '6px 4px',
+                  padding: '8px 6px',
                   fontSize: '11.5px',
-                  fontWeight: sNum === step ? 700 : 500,
-                  border: 'none',
-                  borderTop: `3px solid ${sNum <= step ? '#0066cc' : '#e2e8f0'}`,
-                  background: sNum === step ? '#eff6ff' : '#f8fafc',
-                  color: sNum === step ? '#1e40af' : '#475569',
+                  fontWeight: active ? 700 : 500,
+                  border: '1px solid',
+                  borderColor: active ? '#1d4ed8' : '#e2e8f0',
+                  borderTopWidth: '3px',
+                  borderTopColor: sNum <= step ? '#1d4ed8' : '#cbd5e1',
+                  borderRadius: '6px',
+                  background: active ? '#eff6ff' : '#f8fafc',
+                  color: active ? '#1e40af' : '#475569',
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {lbl}
@@ -1457,34 +1527,44 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         </div>
       </div>
 
+      {availableVentures.length > 0 && !ventureId && (
+        <div style={{ marginBottom: '14px' }}>
+          <FounderNoticeBanner tone="info" title="New Venture Mode">
+            Saving creates a new independent venture and keeps your existing {availableVentures.length} venture(s) untouched.
+          </FounderNoticeBanner>
+        </div>
+      )}
+
       {statusBanner && (
-        <div style={{ padding: '10px 14px', marginBottom: '16px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', borderRadius: '8px', fontSize: '12.5px' }}>
-          {statusBanner}
+        <div style={{ marginBottom: '14px' }}>
+          <FounderNoticeBanner tone="warning">{statusBanner}</FounderNoticeBanner>
         </div>
       )}
 
       {saveError && (
-        <div style={{ padding: '12px 16px', marginBottom: '16px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', borderRadius: '8px', fontSize: '13px', fontWeight: 500 }}>
-          {saveError}
+        <div style={{ marginBottom: '14px' }}>
+          <FounderNoticeBanner tone="danger">{saveError}</FounderNoticeBanner>
         </div>
       )}
 
-      {/* STEP 1: ENTITY & CLASSIFICATION */}
+      {/* STEP 1: ABOUT YOUR BUSINESS */}
       {step === 1 && (
         <div style={cardBox}>
-          <div style={{ padding: '12px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '22px', fontSize: '12.5px', color: '#475569' }}>
+          <div style={{ padding: '10px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '18px', fontSize: '12.5px', color: '#475569' }}>
             <strong style={{ color: '#0f172a' }}>Reused Founder Profile:</strong> {currentUser.full_name}
             {reusedDiscovery.role_archetype ? ` · ${reusedDiscovery.role_archetype}` : ''}
-            {reusedDiscovery.experience_years !== undefined ? ` · ${reusedDiscovery.experience_years} yrs domain tenure` : ''}
+            {reusedDiscovery.experience_years !== undefined && reusedDiscovery.experience_years !== null
+              ? ` · ${reusedDiscovery.experience_years} yrs self-reported domain tenure`
+              : ''}
             {reusedDiscovery.continuity_backup_plan ? ` · Continuity: ${reusedDiscovery.continuity_backup_plan}` : ''}
           </div>
 
-          <h3 style={{ margin: '0 0 8px', fontSize: '17px', color: '#0f172a' }}>Canonical Operating Sector (#6)</h3>
-          <p style={{ margin: '0 0 18px', fontSize: '13px', color: '#4c5262' }}>
-            Controls only your Step 4 industry-specific operational block. Funding arrangement stays independent in Step 3.
+          <h3 style={{ margin: '0 0 6px', fontSize: '16.5px', color: '#0f172a' }}>Primary Industry Sector</h3>
+          <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#475569' }}>
+            Select the sector that matches your operating business so Step 4 displays relevant industry metrics.
           </p>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '12px', marginBottom: '22px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))', gap: '10px', marginBottom: '20px' }}>
             {CANONICAL_SECTOR_OPTIONS.map((item) => {
               const active = sector === item.value;
               return (
@@ -1494,23 +1574,23 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   onClick={() => setSector(item.value)}
                   style={{
                     textAlign: 'left',
-                    padding: '14px',
+                    padding: '13px',
                     borderRadius: '8px',
-                    border: active ? '2px solid #0f172a' : '1px solid #cbd5e1',
-                    background: active ? '#f8fafc' : '#ffffff',
+                    border: active ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                    background: active ? '#eff6ff' : '#ffffff',
                     cursor: 'pointer',
                   }}
                 >
-                  <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#0f172a', marginBottom: '4px' }}>{item.label}</div>
-                  <div style={{ fontSize: '12px', color: '#4c5262' }}>{item.hint}</div>
+                  <div style={{ fontWeight: 700, fontSize: '13.5px', color: active ? '#1e3a8a' : '#0f172a', marginBottom: '3px' }}>{item.label}</div>
+                  <div style={{ fontSize: '12px', color: '#475569' }}>{item.hint}</div>
                 </button>
               );
             })}
           </div>
 
           {sector === 'OTHER' && (
-            <div style={{ marginBottom: '18px' }}>
-              <label style={labelStyle}>Specify Custom Industry Domain *</label>
+            <div style={{ marginBottom: '16px' }}>
+              <label style={labelStyle}>Specify Industry Domain *</label>
               <input
                 type="text"
                 value={customSectorName}
@@ -1521,7 +1601,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
+          <div className="nv-fnd-two-col" style={{ marginBottom: '14px' }}>
             <div>
               <label style={labelStyle}>Venture / Brand Name *</label>
               <input
@@ -1544,9 +1624,9 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', marginBottom: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', marginBottom: '14px' }}>
             <div>
-              <label style={labelStyle}>Legal Entity Type (#3)</label>
+              <label style={labelStyle}>Legal Entity Type</label>
               <select value={entityType} onChange={(e) => setEntityType(e.target.value)} style={inputStyle}>
                 <option value="">Select entity type...</option>
                 <option value="Private Limited">Private Limited Company</option>
@@ -1557,7 +1637,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               </select>
             </div>
             <div>
-              <label style={labelStyle}>Incorporation Year (#2)</label>
+              <label style={labelStyle}>Year of Incorporation</label>
               <input
                 type="number"
                 min={1950}
@@ -1569,57 +1649,57 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               />
             </div>
             <div>
-              <label style={labelStyle}>CIN / LLPIN (Post-Consent / Restricted)</label>
+              <label style={labelStyle}>CIN / LLPIN (Hidden Until Approval)</label>
               <input
                 type="text"
                 value={cinLlpin}
                 onChange={(e) => setCinLlpin(e.target.value)}
-                placeholder="Optional at discovery"
+                placeholder="Optional during discovery"
                 style={inputStyle}
               />
             </div>
             <div>
-              <label style={labelStyle}>GSTIN (Post-Consent)</label>
+              <label style={labelStyle}>GSTIN (Hidden Until Approval)</label>
               <input
                 type="text"
                 value={gstin}
                 onChange={(e) => setGstin(e.target.value)}
-                placeholder="Optional at discovery"
+                placeholder="Optional during discovery"
                 style={inputStyle}
               />
             </div>
           </div>
 
-          <div style={{ marginBottom: '14px' }}>
+          <div style={{ marginBottom: '12px' }}>
             <label style={labelStyle}>Short Positioning Tagline</label>
             <input
               type="text"
               value={tagLine}
               onChange={(e) => setTagLine(e.target.value)}
-              placeholder="Concise one-line thesis summarizing what the business delivers"
+              placeholder="Concise one-line summary of what your business delivers"
               style={inputStyle}
             />
           </div>
 
           <div>
-            <label style={labelStyle}>Executive Business Context (#1 / Section 01)</label>
+            <label style={labelStyle}>Business Overview</label>
             <textarea
               rows={3}
               value={businessContext}
               onChange={(e) => setBusinessContext(e.target.value)}
-              placeholder="Summarize core operations, products/services, customers, and why this capital raise unlocks measurable growth."
+              placeholder="Summarize core operations, products or services, customers, and how this raise drives growth."
               style={inputStyle}
             />
           </div>
         </div>
       )}
 
-      {/* STEP 2: STAGE, MARKET MODEL, FINANCIAL HISTORY & CURRENT POSITION */}
+      {/* STEP 2: BUSINESS PERFORMANCE */}
       {step === 2 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 12px', fontSize: '17px', color: '#0f172a' }}>Operating Stage (#7)</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '12px' }}>
+            <h3 style={{ margin: '0 0 12px', fontSize: '16.5px', color: '#0f172a' }}>Current Operating Stage</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))', gap: '10px' }}>
               {CANONICAL_STAGE_OPTIONS.map((item) => {
                 const active = stage === item.value;
                 return (
@@ -1631,13 +1711,13 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       textAlign: 'left',
                       padding: '13px',
                       borderRadius: '8px',
-                      border: active ? '2px solid #0f172a' : '1px solid #cbd5e1',
-                      background: active ? '#f8fafc' : '#ffffff',
+                      border: active ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                      background: active ? '#eff6ff' : '#ffffff',
                       cursor: 'pointer',
                     }}
                   >
-                    <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#0f172a', marginBottom: '4px' }}>{item.label}</div>
-                    <div style={{ fontSize: '12px', color: '#4c5262' }}>{item.hint}</div>
+                    <div style={{ fontWeight: 700, fontSize: '13.5px', color: active ? '#1e3a8a' : '#0f172a', marginBottom: '3px' }}>{item.label}</div>
+                    <div style={{ fontSize: '12px', color: '#475569' }}>{item.hint}</div>
                   </button>
                 );
               })}
@@ -1660,62 +1740,86 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           <div style={cardBox}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '17px', color: '#0f172a' }}>Revenue Mix &amp; Customer Concentration (#30–#36)</h3>
-                <div style={{ fontSize: '12.5px', color: '#4c5262' }}>Percentage shares are derived automatically from annual product revenues.</div>
+                <h3 style={{ margin: 0, fontSize: '16.5px', color: '#0f172a' }}>Revenue Mix &amp; Market Position</h3>
+                <div style={{ fontSize: '12.5px', color: '#475569' }}>Percentage shares are calculated automatically from annual product revenues.</div>
               </div>
-              <button
+              <FounderButton
+                variant="subtle"
+                size="sm"
                 type="button"
                 onClick={() =>
                   setProductLines((prev) => [...prev, { name: '', annual_revenue_inr: null, unit_economics_note: '' }])
                 }
-                style={{ padding: '7px 14px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontWeight: 600, fontSize: '12.5px', borderRadius: '6px', cursor: 'pointer' }}
               >
                 + Add Product / Service Line
-              </button>
+              </FounderButton>
             </div>
 
-            {deriveProductRevenueShares(productLines).map((line, idx) => (
-              <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr auto auto', gap: '10px', marginBottom: '10px', alignItems: 'center' }}>
-                <input
-                  type="text"
-                  value={line.name}
-                  placeholder="Product or service line name"
-                  onChange={(e) => {
-                    const next = [...productLines];
-                    next[idx] = { ...next[idx], name: e.target.value };
-                    setProductLines(next);
-                  }}
-                  style={inputStyle}
-                />
-                <input
-                  type="number"
-                  value={line.annual_revenue_inr ?? ''}
-                  placeholder="Annual Revenue (INR)"
-                  onChange={(e) => {
-                    const next = [...productLines];
-                    next[idx] = { ...next[idx], annual_revenue_inr: numOrNull(e.target.value) };
-                    setProductLines(next);
-                  }}
-                  style={inputStyle}
-                />
-                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0369a1', minWidth: '58px', textAlign: 'right' }}>
-                  {line.derived_revenue_share_pct !== undefined && line.derived_revenue_share_pct !== null
-                    ? `${line.derived_revenue_share_pct}%`
-                    : '—'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setProductLines((prev) => prev.filter((_, i) => i !== idx))}
-                  style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}
-                >
-                  Remove
-                </button>
+            {productLines.length > 0 && (
+              <div className="nv-fnd-table-scroll" style={{ marginBottom: '12px' }}>
+                <table className="nv-fnd-table">
+                  <thead>
+                    <tr>
+                      <th>Product / Service Line</th>
+                      <th>Annual Revenue (INR)</th>
+                      <th className="num">Share %</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deriveProductRevenueShares(productLines).map((line, idx) => (
+                      <tr key={idx}>
+                        <td>
+                          <input
+                            type="text"
+                            value={line.name}
+                            placeholder="Product or service line name"
+                            onChange={(e) => {
+                              const next = [...productLines];
+                              next[idx] = { ...next[idx], name: e.target.value };
+                              setProductLines(next);
+                            }}
+                            style={inputStyle}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            value={line.annual_revenue_inr ?? ''}
+                            placeholder="Annual Revenue (INR)"
+                            onChange={(e) => {
+                              const next = [...productLines];
+                              next[idx] = { ...next[idx], annual_revenue_inr: numOrNull(e.target.value) };
+                              setProductLines(next);
+                            }}
+                            style={inputStyle}
+                          />
+                        </td>
+                        <td className="num" style={{ fontWeight: 700, color: '#1d4ed8' }}>
+                          {line.derived_revenue_share_pct !== undefined && line.derived_revenue_share_pct !== null
+                            ? `${line.derived_revenue_share_pct}%`
+                            : '—'}
+                        </td>
+                        <td>
+                          <FounderButton
+                            variant="danger"
+                            size="sm"
+                            type="button"
+                            onClick={() => setProductLines((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            Remove
+                          </FounderButton>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ))}
+            )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginTop: '14px' }}>
+            <div className="nv-fnd-two-col" style={{ marginTop: '12px' }}>
               <div>
-                <label style={labelStyle}>Top-1 Customer Share (%)</label>
+                <label style={labelStyle}>Top Customer Share (%)</label>
                 <input
                   type="number"
                   min={0}
@@ -1728,7 +1832,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                 />
               </div>
               <div>
-                <label style={labelStyle}>Top-5 Customers Share (%)</label>
+                <label style={labelStyle}>Top 5 Customers Share (%)</label>
                 <input
                   type="number"
                   min={0}
@@ -1759,7 +1863,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       checked={hasCustomerVolumeProof}
                       onChange={(e) => setHasCustomerVolumeProof(e.target.checked)}
                     />
-                    Confirm monthly active order count / volume records are available for verification
+                    Confirm monthly active order count / volume records are available for review
                   </label>
                   <input
                     type="text"
@@ -1777,14 +1881,14 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               )}
             </div>
 
-            {/* Market Sizing, Competitors, Moats & Research Sources (#33-#36) */}
-            <div style={{ marginTop: '18px', paddingTop: '16px', borderTop: '1px solid #e2e8f0' }}>
-              <strong style={{ display: 'block', fontSize: '14.5px', color: '#0f172a', marginBottom: '10px' }}>
-                Serviceable Market Demand, Competitors &amp; Research Provenance (#33–#36)
-              </strong>
+            {/* Market Sizing, Competitors & Research Provenance */}
+            <details open={Boolean(samInr.value || competitors.length > 0 || marketResearchSources)} style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
+              <summary style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a', cursor: 'pointer', marginBottom: '10px' }}>
+                Serviceable Market Size, Competitors &amp; Research Sources
+              </summary>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '12px' }}>
                 <FounderMoneyInput
-                  label="Annual Serviceable Market / SAM (#33)"
+                  label="Annual Serviceable Market Size (SAM)"
                   value={samInr.value}
                   status={samInr.status}
                   confidentiality="AUTHORIZED_INVESTOR"
@@ -1792,31 +1896,31 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   onChangeStatus={(s) => setSamInr((p) => ({ ...p, status: s }))}
                 />
                 <div>
-                  <label style={labelStyle}>Target Catchment / Geography (#33)</label>
+                  <label style={labelStyle}>Target Catchment / Geography</label>
                   <input type="text" value={samCatchment} onChange={(e) => setSamCatchment(e.target.value)} placeholder="e.g. Pune & West Maharashtra B2B SMEs" style={inputStyle} />
                 </div>
                 <div>
-                  <label style={labelStyle}>Demand Estimation Basis (#33)</label>
+                  <label style={labelStyle}>Demand Estimation Basis</label>
                   <input type="text" value={samRationale} onChange={(e) => setSamRationale(e.target.value)} placeholder="Bottom-up outlet / industrial plant count" style={inputStyle} />
                 </div>
               </div>
 
               <div style={{ marginBottom: '12px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>Top Direct Competitors &amp; Positioning (#34)</span>
-                  <button type="button" onClick={() => setCompetitors((p) => [...p, { name: '', positioning: '' }])} style={{ padding: '5px 10px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>+ Add Competitor</button>
+                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>Direct Competitors &amp; Positioning</span>
+                  <FounderButton variant="subtle" size="sm" type="button" onClick={() => setCompetitors((p) => [...p, { name: '', positioning: '' }])}>+ Add Competitor</FounderButton>
                 </div>
                 {competitors.map((comp, idx) => (
                   <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr auto', gap: '8px', marginBottom: '6px' }}>
                     <input type="text" value={comp.name} placeholder="Competitor / Substitute" onChange={(e) => { const n = [...competitors]; n[idx] = { ...n[idx], name: e.target.value }; setCompetitors(n); }} style={inputStyle} />
-                    <input type="text" value={comp.positioning} placeholder="Price tier, strength, or gap vs your offering" onChange={(e) => { const n = [...competitors]; n[idx] = { ...n[idx], positioning: e.target.value }; setCompetitors(n); }} style={inputStyle} />
-                    <button type="button" onClick={() => setCompetitors((p) => p.filter((_, i) => i !== idx))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
+                    <input type="text" value={comp.positioning} placeholder="Price tier, strength, or difference vs your offering" onChange={(e) => { const n = [...competitors]; n[idx] = { ...n[idx], positioning: e.target.value }; setCompetitors(n); }} style={inputStyle} />
+                    <FounderButton variant="danger" size="sm" type="button" onClick={() => setCompetitors((p) => p.filter((_, i) => i !== idx))}>✕</FounderButton>
                   </div>
                 ))}
               </div>
 
               <div style={{ marginBottom: '12px' }}>
-                <label style={labelStyle}>Competitive Advantages / Defensible Moats (#35)</label>
+                <label style={labelStyle}>Key Competitive Advantages</label>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
                   {['Cost / Supply Advantage', 'Proprietary Tech / IP', 'Exclusive Location / Lease', 'Long-Term Contracts', 'Regulatory License', 'Distribution Network'].map((moat) => {
                     const active = competitiveAdvantages.includes(moat);
@@ -1832,8 +1936,8 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                         style={{
                           padding: '5px 10px',
                           fontSize: '12px',
-                          borderRadius: '14px',
-                          border: active ? '1.5px solid #0f172a' : '1px solid #cbd5e1',
+                          borderRadius: '999px',
+                          border: active ? '1.5px solid #1d4ed8' : '1px solid #cbd5e1',
                           background: active ? '#0f172a' : '#f8fafc',
                           color: active ? '#ffffff' : '#334155',
                           cursor: 'pointer',
@@ -1846,47 +1950,55 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   })}
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
-                  <input type="text" value={customMoatInput} onChange={(e) => setCustomMoatInput(e.target.value)} placeholder="Add custom moat or structural advantage..." style={inputStyle} />
-                  <button
+                  <input type="text" value={customMoatInput} onChange={(e) => setCustomMoatInput(e.target.value)} placeholder="Add custom competitive advantage..." style={inputStyle} />
+                  <FounderButton
+                    variant="secondary"
+                    size="sm"
                     type="button"
                     onClick={() => {
                       if (!customMoatInput.trim()) return;
                       setCompetitiveAdvantages((p) => [...p, customMoatInput.trim()]);
                       setCustomMoatInput('');
                     }}
-                    style={{ padding: '8px 14px', background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}
                   >
-                    Add Moat
-                  </button>
+                    Add
+                  </FounderButton>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr', gap: '10px' }}>
+              <div className="nv-fnd-two-col">
                 <div>
-                  <label style={labelStyle}>Primary Market Research Sources (#36)</label>
-                  <input type="text" value={marketResearchSources} onChange={(e) => setMarketResearchSources(e.target.value)} placeholder="e.g. Industry association report, POS distributor survey, tender logs" style={inputStyle} />
+                  <label style={labelStyle}>Primary Market Research Sources</label>
+                  <input type="text" value={marketResearchSources} onChange={(e) => setMarketResearchSources(e.target.value)} placeholder="e.g. Industry association report, distributor survey, tender logs" style={inputStyle} />
                 </div>
                 <div>
-                  <label style={labelStyle}>Research Date (#36)</label>
+                  <label style={labelStyle}>Assessment Date</label>
                   <input type="date" value={marketResearchDate} onChange={(e) => setMarketResearchDate(e.target.value)} style={inputStyle} />
                 </div>
               </div>
-            </div>
+            </details>
           </div>
 
-          {/* Promoter Execution History & Core Management Team (#2, #5) */}
+          {/* Promoter Execution History & Core Management Team */}
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '17px', color: '#0f172a' }}>Promoter Track Record &amp; Management Depth (#2, #5)</h3>
-            <p style={{ margin: '0 0 14px', fontSize: '12.5px', color: '#4c5262' }}>
-              Onboarding role: <strong>{reusedDiscovery.role_archetype || 'Not specified'}</strong> · Domain tenure:{' '}
-              <strong>{reusedDiscovery.experience_years ?? 'Pending'} yrs</strong> (reused automatically).
+            <h3 style={{ margin: '0 0 6px', fontSize: '16.5px', color: '#0f172a' }}>Leadership Track Record &amp; Team</h3>
+            <p style={{ margin: '0 0 14px', fontSize: '12.5px', color: '#475569' }}>
+              Onboarding role: <strong>{reusedDiscovery.role_archetype || 'Not specified'}</strong> · Self-reported experience:{' '}
+              <strong>
+                {reusedDiscovery.experience_years !== undefined && reusedDiscovery.experience_years !== null
+                  ? `${reusedDiscovery.experience_years} yrs`
+                  : 'Not set'}
+              </strong>{' '}
+              (reused automatically).
             </p>
 
-            {/* #2 Past Execution History */}
+            {/* Past Execution History */}
             <div style={{ marginBottom: '16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Prior Operating / Venture Execution History (#2)</strong>
-                <button
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Prior Venture or Operating Track Record</strong>
+                <FounderButton
+                  variant="subtle"
+                  size="sm"
                   type="button"
                   onClick={() =>
                     setExecutionHistoryItems((p) => [
@@ -1894,75 +2006,109 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       { project_or_business: '', role: '', period: '', outcome_summary: '', similarity_to_current_venture: '' },
                     ])
                   }
-                  style={{ padding: '5px 10px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}
                 >
                   + Add Prior Venture / Project
-                </button>
+                </FounderButton>
               </div>
               {executionHistoryItems.length === 0 ? (
                 String(reusedDiscovery.role_archetype || '').toLowerCase().includes('first-time') ? (
                   <div>
-                    <label style={labelStyle}>First-Time Founder Context (N/A Reason &gt;= 10 chars)</label>
+                    <label style={labelStyle}>First-Time Founder Context (minimum 10 characters)</label>
                     <input
                       type="text"
                       value={noPriorHistoryNaReason}
                       onChange={(e) => setNoPriorHistoryNaReason(e.target.value)}
-                      placeholder="First-time founder backed by domain employment experience and advisory mentors..."
+                      placeholder="First-time founder backed by domain employment experience and mentors..."
                       style={inputStyle}
                     />
                   </div>
                 ) : (
                   <div style={{ fontSize: '12.5px', color: '#475569', padding: '10px', background: '#f8fafc', borderRadius: '6px' }}>
-                    Add prior ventures or major projects delivered (keeps domain expertise distinct from creative/project attachments).
+                    Add prior businesses or projects delivered so investors understand your operating background.
                   </div>
                 )
               ) : (
-                executionHistoryItems.map((ex, i) => (
-                  <div key={i} style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.9fr 0.7fr 1.2fr 1.1fr auto', gap: '8px', marginBottom: '8px' }}>
-                    <input type="text" value={ex.project_or_business} placeholder="Venture / Project" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], project_or_business: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} />
-                    <input type="text" value={ex.role} placeholder="Role" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], role: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} />
-                    <input type="text" value={ex.period} placeholder="Years" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], period: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} />
-                    <input type="text" value={ex.outcome_summary} placeholder="Scale / Outcome" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], outcome_summary: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} />
-                    <input type="text" value={ex.similarity_to_current_venture} placeholder="Relevance to raise" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], similarity_to_current_venture: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} />
-                    <button type="button" onClick={() => setExecutionHistoryItems((p) => p.filter((_, idx) => idx !== i))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
-                  </div>
-                ))
+                <div className="nv-fnd-table-scroll">
+                  <table className="nv-fnd-table">
+                    <thead>
+                      <tr>
+                        <th>Venture / Project</th>
+                        <th>Role</th>
+                        <th>Period</th>
+                        <th>Outcome</th>
+                        <th>Relevance</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {executionHistoryItems.map((ex, i) => (
+                        <tr key={i}>
+                          <td><input type="text" value={ex.project_or_business} placeholder="Venture / Project" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], project_or_business: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} /></td>
+                          <td><input type="text" value={ex.role} placeholder="Role" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], role: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} /></td>
+                          <td><input type="text" value={ex.period} placeholder="Years" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], period: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} /></td>
+                          <td><input type="text" value={ex.outcome_summary} placeholder="Scale / Outcome" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], outcome_summary: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} /></td>
+                          <td><input type="text" value={ex.similarity_to_current_venture} placeholder="Relevance" onChange={(e) => { const n = [...executionHistoryItems]; n[i] = { ...n[i], similarity_to_current_venture: e.target.value }; setExecutionHistoryItems(n); }} style={inputStyle} /></td>
+                          <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setExecutionHistoryItems((p) => p.filter((_, idx) => idx !== i))}>✕</FounderButton></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
 
-            {/* #5 Core Management Team */}
+            {/* Core Management Team */}
             <div style={{ paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Core Corporate Management Team (#5)</strong>
-                <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Core Management Team</strong>
+                <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: '#334155', cursor: 'pointer' }}>
                     <input type="checkbox" checked={isSoloOperator} onChange={(e) => setIsSoloOperator(e.target.checked)} />
-                    Solo Operator (No delegated management roster yet)
+                    Solo Operator (no delegated team yet)
                   </label>
                   {!isSoloOperator && (
-                    <button
+                    <FounderButton
+                      variant="subtle"
+                      size="sm"
                       type="button"
                       onClick={() => setManagementMembers((p) => [...p, { name: '', role: '', responsibilities: '', full_time: true }])}
-                      style={{ padding: '5px 10px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}
                     >
-                      + Add Leadership Member
-                    </button>
+                      + Add Team Member
+                    </FounderButton>
                   )}
                 </div>
               </div>
-              {!isSoloOperator &&
-                managementMembers.map((mm, i) => (
-                  <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr 0.7fr auto', gap: '8px', marginBottom: '8px', alignItems: 'center' }}>
-                    <input type="text" value={mm.name} placeholder="Name" onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], name: e.target.value }; setManagementMembers(n); }} style={inputStyle} />
-                    <input type="text" value={mm.role} placeholder="Function / Title" onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], role: e.target.value }; setManagementMembers(n); }} style={inputStyle} />
-                    <input type="text" value={mm.responsibilities} placeholder="Key accountability" onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], responsibilities: e.target.value }; setManagementMembers(n); }} style={inputStyle} />
-                    <select value={mm.full_time ? 'FT' : 'PT'} onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], full_time: e.target.value === 'FT' }; setManagementMembers(n); }} style={inputStyle}>
-                      <option value="FT">Full-Time</option>
-                      <option value="PT">Advisor / Part-Time</option>
-                    </select>
-                    <button type="button" onClick={() => setManagementMembers((p) => p.filter((_, idx) => idx !== i))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
-                  </div>
-                ))}
+              {!isSoloOperator && managementMembers.length > 0 && (
+                <div className="nv-fnd-table-scroll">
+                  <table className="nv-fnd-table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Role / Title</th>
+                        <th>Responsibilities</th>
+                        <th>Commitment</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {managementMembers.map((mm, i) => (
+                        <tr key={i}>
+                          <td><input type="text" value={mm.name} placeholder="Name" onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], name: e.target.value }; setManagementMembers(n); }} style={inputStyle} /></td>
+                          <td><input type="text" value={mm.role} placeholder="Function / Title" onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], role: e.target.value }; setManagementMembers(n); }} style={inputStyle} /></td>
+                          <td><input type="text" value={mm.responsibilities} placeholder="Key accountability" onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], responsibilities: e.target.value }; setManagementMembers(n); }} style={inputStyle} /></td>
+                          <td>
+                            <select value={mm.full_time ? 'FT' : 'PT'} onChange={(e) => { const n = [...managementMembers]; n[i] = { ...n[i], full_time: e.target.value === 'FT' }; setManagementMembers(n); }} style={inputStyle}>
+                              <option value="FT">Full-Time</option>
+                              <option value="PT">Advisor / Part-Time</option>
+                            </select>
+                          </td>
+                          <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setManagementMembers((p) => p.filter((_, idx) => idx !== i))}>✕</FounderButton></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1970,24 +2116,27 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           <div style={cardBox}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '17px', color: '#0f172a' }}>Historical Financial Periods (#8–#16)</h3>
-                <div style={{ fontSize: '12.5px', color: '#4c5262' }}>
-                  Enter 2+ full FY periods to compute Revenue Growth, CAGR, Margins &amp; Break-even cleanly. Never mixes estimates with audited FY figures silently.
+                <h3 style={{ margin: 0, fontSize: '16.5px', color: '#0f172a' }}>Historical Financial Performance</h3>
+                <div style={{ fontSize: '12.5px', color: '#475569' }}>
+                  {stage === 'PRE_REVENUE_PROJECT'
+                    ? 'Pre-revenue or project-stage ventures can skip historical P&L and enter project projections in Step 4.'
+                    : 'Enter 2+ full financial years where available so Revenue Growth, CAGR, Margins, and Break-even calculate accurately.'}
                 </div>
               </div>
-              <button
+              <FounderButton
+                variant="primary"
+                size="sm"
                 type="button"
                 onClick={() => setAnnualFinancials((prev) => [...prev, createEmptyAnnualFinancialRow(`FY${23 + prev.length}-${24 + prev.length}`)])}
-                style={{ padding: '7px 14px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
               >
                 + Add Financial Period
-              </button>
+              </FounderButton>
             </div>
 
             {annualFinancials.length === 0 ? (
-              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '8px', fontSize: '13px', color: '#475569' }}>
+              <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '13px', color: '#475569' }}>
                 {stage === 'PRE_REVENUE_PROJECT'
-                  ? 'Pre-revenue project stage selected: historical periods remain optional. Use Step 4 to enter project projections.'
+                  ? 'Pre-revenue project stage selected: historical periods remain optional. Continue to Step 4 to enter project projections.'
                   : 'No financial periods added yet. Click "+ Add Financial Period" to record historical revenue and margins.'}
               </div>
             ) : (
@@ -2019,9 +2168,9 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                         }}
                         style={inputStyle}
                       >
-                        <option value="FULL_FY">FULL_FY</option>
-                        <option value="YTD">YTD</option>
-                        <option value="PROJECTION">PROJECTION</option>
+                        <option value="FULL_FY">Full Financial Year</option>
+                        <option value="YTD">Year-to-Date (Partial)</option>
+                        <option value="PROJECTION">Projection</option>
                       </select>
                     </div>
                     <div>
@@ -2048,16 +2197,16 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                         }}
                         style={inputStyle}
                       >
-                        <option value="HISTORICAL">HISTORICAL</option>
-                        <option value="ESTIMATE">ESTIMATE</option>
-                        <option value="PROJECTION">PROJECTION</option>
+                        <option value="HISTORICAL">Historical / Actual</option>
+                        <option value="ESTIMATE">Management Estimate</option>
+                        <option value="PROJECTION">Projection</option>
                       </select>
                     </div>
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
                     <FounderMoneyInput
-                      label="Revenue (#8)"
+                      label="Revenue"
                       value={row.revenue_inr.value}
                       status={row.revenue_inr.status}
                       confidentiality="AUTHORIZED_INVESTOR"
@@ -2073,7 +2222,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       }}
                     />
                     <FounderMoneyInput
-                      label="Direct Costs / COGS (#11)"
+                      label="Direct Costs / COGS (Post-Approval)"
                       value={row.direct_costs_inr.value}
                       status={row.direct_costs_inr.status}
                       confidentiality="POST_CONSENT"
@@ -2089,7 +2238,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       }}
                     />
                     <FounderMoneyInput
-                      label="Fixed OPEX (#12)"
+                      label="Fixed Operating Expenses (Post-Approval)"
                       value={row.fixed_opex_inr.value}
                       status={row.fixed_opex_inr.status}
                       confidentiality="POST_CONSENT"
@@ -2105,7 +2254,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       }}
                     />
                     <FounderMoneyInput
-                      label="Variable OPEX (#13)"
+                      label="Variable Operating Expenses (Post-Approval)"
                       value={row.variable_opex_inr.value}
                       status={row.variable_opex_inr.status}
                       confidentiality="POST_CONSENT"
@@ -2121,7 +2270,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       }}
                     />
                     <FounderMoneyInput
-                      label="EBITDA (#14)"
+                      label="EBITDA"
                       value={row.ebitda_inr.value}
                       status={row.ebitda_inr.status}
                       allowNegative
@@ -2138,7 +2287,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       }}
                     />
                     <FounderMoneyInput
-                      label="Net Profit / PAT (#16)"
+                      label="Net Profit / PAT (Post-Approval)"
                       value={row.net_profit_inr.value}
                       status={row.net_profit_inr.status}
                       allowNegative
@@ -2156,7 +2305,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                     />
                   </div>
 
-                  {/* Rule 5: Historical Interest Expense N/A Guard (#15) */}
+                  {/* Historical Interest Expense N/A Guard */}
                   <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px dashed #cbd5e1' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#334155', marginBottom: '8px' }}>
                       <input
@@ -2171,10 +2320,10 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                           setAnnualFinancials(next);
                         }}
                       />
-                      Confirm ZERO historical interest-bearing borrowings during {row.period || 'this period'} (required before marking #15 N/A)
+                      Confirm ZERO historical interest-bearing borrowings during {row.period || 'this period'} (required to mark interest expense N/A)
                     </label>
                     <FounderMoneyInput
-                      label="Historical Interest Expense (#15)"
+                      label="Historical Interest Expense (Post-Approval)"
                       value={row.interest_expense_inr.value}
                       status={row.interest_expense_inr.status}
                       naReason={row.interest_expense_inr.na_reason || ''}
@@ -2198,19 +2347,20 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                     />
                   </div>
 
-                  {/* Progressive Drawer: Cash Flow, D&A, Tax & Capex (#14, #16-#18) */}
+                  {/* Progressive Drawer: Operating Cash Flow, D&A, Tax & Capex */}
                   <div style={{ marginTop: '12px' }}>
-                    <button
+                    <FounderButton
+                      variant="secondary"
+                      size="sm"
                       type="button"
                       onClick={() => setExpandedFinRows((p) => ({ ...p, [idx]: !p[idx] }))}
-                      style={{ padding: '6px 12px', fontSize: '12px', fontWeight: 600, background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#0f172a', cursor: 'pointer' }}
                     >
-                      {expandedFinRows[idx] ? '▾ Hide Operating Cash Flow, D&A, Tax & Capex (#14, #16–#18)' : '▸ Add Operating Cash Flow, D&A, Tax & Capex (#14, #16–#18)'}
-                    </button>
+                      {expandedFinRows[idx] ? '▾ Hide Advanced Period Details (Cash Flow, D&A, Tax, Capex)' : '▸ Add Advanced Period Details (Cash Flow, D&A, Tax, Capex)'}
+                    </FounderButton>
                     {expandedFinRows[idx] && (
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginTop: '10px', padding: '12px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                         <FounderMoneyInput
-                          label="Operating Cash Flow (#14)"
+                          label="Operating Cash Flow"
                           value={row.operating_cash_flow_inr?.value ?? null}
                           status={row.operating_cash_flow_inr?.status || 'NOT_AVAILABLE'}
                           allowNegative
@@ -2229,7 +2379,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                           }}
                         />
                         <FounderMoneyInput
-                          label="Depreciation & Amortization (#16)"
+                          label="Depreciation & Amortization"
                           value={row.depreciation_amortization_inr?.value ?? null}
                           status={row.depreciation_amortization_inr?.status || 'NOT_AVAILABLE'}
                           confidentiality="POST_CONSENT"
@@ -2247,7 +2397,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                           }}
                         />
                         <FounderMoneyInput
-                          label="Historical Tax Expense (#17)"
+                          label="Tax Expense"
                           value={row.tax_expense_inr?.value ?? null}
                           status={row.tax_expense_inr?.status || 'NOT_AVAILABLE'}
                           allowNegative
@@ -2266,7 +2416,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                           }}
                         />
                         <FounderMoneyInput
-                          label="Historical Capital Expenditure (#18)"
+                          label="Capital Expenditure"
                           value={row.capex_inr?.value ?? null}
                           status={row.capex_inr?.status || 'NOT_AVAILABLE'}
                           confidentiality="POST_CONSENT"
@@ -2291,42 +2441,45 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             )}
           </div>
 
-          {/* Current Financial Position (#17-#26) */}
+          {/* Current Financial Position & Debt Service */}
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 12px', fontSize: '17px', color: '#0f172a' }}>Current Financial Position &amp; Debt Service (#17–#26)</h3>
+            <h3 style={{ margin: '0 0 12px', fontSize: '16.5px', color: '#0f172a' }}>Current Financial Position &amp; Debt Service</h3>
             <div style={{ maxWidth: '240px', marginBottom: '14px' }}>
               <label style={labelStyle}>Balance Sheet As-of Date</label>
               <input type="date" value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} style={inputStyle} />
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
-              <FounderMoneyInput label="Cash & Equivalents (#19)" value={cashAndEquiv.value} status={cashAndEquiv.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCashAndEquiv((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCashAndEquiv((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Current Assets (#22)" value={currentAssets.value} status={currentAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentAssets((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Current Liabilities (#23)" value={currentLiabilities.value} status={currentLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentLiabilities((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Total Assets (#20)" value={totalAssets.value} status={totalAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalAssets((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Total Liabilities (#21)" value={totalLiabilities.value} status={totalLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalLiabilities((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Shareholders' Equity (#25)" value={shareholdersEquity.value} status={shareholdersEquity.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setShareholdersEquity((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setShareholdersEquity((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Total Debt (#24)" value={totalDebt.value} status={totalDebt.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalDebt((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalDebt((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Cash & Equivalents" value={cashAndEquiv.value} status={cashAndEquiv.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCashAndEquiv((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCashAndEquiv((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Current Assets" value={currentAssets.value} status={currentAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentAssets((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Current Liabilities" value={currentLiabilities.value} status={currentLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentLiabilities((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Total Assets" value={totalAssets.value} status={totalAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalAssets((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Total Liabilities" value={totalLiabilities.value} status={totalLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalLiabilities((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Shareholders' Equity" value={shareholdersEquity.value} status={shareholdersEquity.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setShareholdersEquity((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setShareholdersEquity((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Total Debt" value={totalDebt.value} status={totalDebt.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalDebt((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalDebt((p) => ({ ...p, status: s }))} />
             </div>
 
-            {/* Progressive Working Capital & Off-Balance Details (#26-#28, #30) */}
+            {/* Progressive Working Capital & Off-Balance Details */}
             <div style={{ marginTop: '14px' }}>
-              <button
+              <FounderButton
+                variant="secondary"
+                size="sm"
                 type="button"
                 onClick={() => setShowExtendedBalanceSheet(!showExtendedBalanceSheet)}
-                style={{ padding: '6px 12px', fontSize: '12px', fontWeight: 600, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px', color: '#0f172a', cursor: 'pointer' }}
               >
-                {showExtendedBalanceSheet ? '▾ Hide Receivables, Payables, Working Capital & Contingencies (#26–#28, #30)' : '▸ Add Receivables, Payables, Working Capital & Contingent Liabilities (#26–#28, #30)'}
-              </button>
+                {showExtendedBalanceSheet ? '▾ Hide Working Capital & Off-Balance Details' : '▸ Add Receivables, Payables, Working Capital & Contingent Liabilities'}
+              </FounderButton>
               {showExtendedBalanceSheet && (
                 <div style={{ marginTop: '10px', padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '12px' }}>
-                    <FounderMoneyInput label="Accounts Receivable (#26)" value={accountsReceivable.value} status={accountsReceivable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsReceivable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsReceivable((p) => ({ ...p, status: s }))} />
-                    <FounderMoneyInput label="Accounts Payable (#27)" value={accountsPayable.value} status={accountsPayable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsPayable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsPayable((p) => ({ ...p, status: s }))} />
+                    <FounderMoneyInput label="Accounts Receivable" value={accountsReceivable.value} status={accountsReceivable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsReceivable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsReceivable((p) => ({ ...p, status: s }))} />
+                    <FounderMoneyInput label="Accounts Payable" value={accountsPayable.value} status={accountsPayable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsPayable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsPayable((p) => ({ ...p, status: s }))} />
                     <div>
-                      <FounderMoneyInput label="Standing Working Capital Req. (#28)" value={standingWorkingCapital.value} status={standingWorkingCapital.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setStandingWorkingCapital((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setStandingWorkingCapital((p) => ({ ...p, status: s }))} />
+                      <FounderMoneyInput label="Standing Working Capital Req." value={standingWorkingCapital.value} status={standingWorkingCapital.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setStandingWorkingCapital((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setStandingWorkingCapital((p) => ({ ...p, status: s }))} />
                       {currentAssets.value !== null && currentLiabilities.value !== null && (
-                        <button
+                        <FounderButton
+                          variant="subtle"
+                          size="sm"
                           type="button"
                           onClick={() => {
                             const nwc = deriveStandingWorkingCapital({
@@ -2335,15 +2488,15 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                             });
                             if (nwc !== null) setStandingWorkingCapital((p) => ({ ...p, value: nwc, status: 'PROVIDED' }));
                           }}
-                          style={{ marginTop: '4px', padding: '4px 8px', fontSize: '11.5px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '4px', cursor: 'pointer' }}
+                          style={{ marginTop: '6px' }}
                         >
-                          Use CA minus CL helper
-                        </button>
+                          Use Current Assets minus Current Liabilities
+                        </FounderButton>
                       )}
                     </div>
                   </div>
                   <div style={{ paddingTop: '10px', borderTop: '1px dashed #cbd5e1' }}>
-                    <label style={labelStyle}>Off-Balance-Sheet Contingent Liabilities (#30 · Post-Consent)</label>
+                    <label style={labelStyle}>Off-Balance-Sheet Contingent Liabilities (Disclosed After Approval)</label>
                     <div style={{ display: 'flex', gap: '12px', marginBottom: '8px', flexWrap: 'wrap' }}>
                       <label style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                         <input type="radio" name="contingentLiab" checked={hasContingentLiabilities === false} onChange={() => setHasContingentLiabilities(false)} />
@@ -2355,7 +2508,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       </label>
                     </div>
                     {hasContingentLiabilities === true && (
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: '10px' }}>
+                      <div className="nv-fnd-two-col">
                         <FounderMoneyInput label="Contingent Exposure (INR)" value={contingentLiabAmount.value} status={contingentLiabAmount.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setContingentLiabAmount((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setContingentLiabAmount((p) => ({ ...p, status: s }))} />
                         <div>
                           <label style={labelStyle}>Guarantee / Dispute Nature</label>
@@ -2370,7 +2523,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
 
             <div style={{ marginTop: '14px', padding: '14px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
-                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Scheduled Next-12M Debt Service (#25 DSCR Inputs)</strong>
+                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Scheduled Debt Repayments (Next 12 Months)</strong>
                 <select
                   value={debtRepayStatus}
                   onChange={(e) => setDebtRepayStatus(e.target.value as 'PROVIDED' | 'NOT_APPLICABLE' | 'NOT_AVAILABLE')}
@@ -2401,15 +2554,15 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         </div>
       )}
 
-      {/* STEP 3: ARRANGEMENT & CONDITIONAL STRUCTURED TERMS */}
+      {/* STEP 3: INVESTMENT TERMS */}
       {step === 3 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 8px', fontSize: '17px', color: '#0f172a' }}>Primary Proposed Arrangement (#59)</h3>
-            <p style={{ margin: '0 0 18px', fontSize: '13px', color: '#4c5262' }}>
-              Selecting an arrangement reveals only its relevant legal &amp; return structure questions below.
+            <h3 style={{ margin: '0 0 6px', fontSize: '16.5px', color: '#0f172a' }}>Primary Investment Arrangement</h3>
+            <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#475569' }}>
+              Selecting an arrangement shows only the relevant deal and return structure terms below.
             </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '12px', marginBottom: '20px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: '10px', marginBottom: '18px' }}>
               {CANONICAL_ARRANGEMENT_OPTIONS.map((item) => {
                 const active = proposedArrangement === item.value;
                 return (
@@ -2419,24 +2572,24 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                     onClick={() => setProposedArrangement(item.value)}
                     style={{
                       textAlign: 'left',
-                      padding: '14px',
+                      padding: '13px',
                       borderRadius: '8px',
-                      border: active ? '2px solid #0f172a' : '1px solid #cbd5e1',
-                      background: active ? '#f8fafc' : '#ffffff',
+                      border: active ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                      background: active ? '#eff6ff' : '#ffffff',
                       cursor: 'pointer',
                     }}
                   >
-                    <div style={{ fontWeight: 700, fontSize: '13.5px', color: '#0f172a', marginBottom: '4px' }}>{item.label}</div>
-                    <div style={{ fontSize: '12px', color: '#4c5262' }}>{item.hint}</div>
+                    <div style={{ fontWeight: 700, fontSize: '13.5px', color: active ? '#1e3a8a' : '#0f172a', marginBottom: '3px' }}>{item.label}</div>
+                    <div style={{ fontSize: '12px', color: '#475569' }}>{item.hint}</div>
                   </button>
                 );
               })}
             </div>
 
             {/* Distinct Cash Payout vs MIS Frequency */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', padding: '14px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+            <div className="nv-fnd-two-col" style={{ padding: '14px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
               <div>
-                <label style={labelStyle}>Cash Payout / Distribution Schedule</label>
+                <label style={labelStyle}>Investor Payout / Distribution Schedule</label>
                 <select value={payoutFrequency} onChange={(e) => setPayoutFrequency(e.target.value)} style={inputStyle}>
                   <option value="">Select payout schedule...</option>
                   <option value="Monthly">Monthly Cash Payouts</option>
@@ -2447,7 +2600,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                 </select>
               </div>
               <div>
-                <label style={labelStyle}>MIS Reporting Frequency (Reused from Onboarding Q12)</label>
+                <label style={labelStyle}>MIS Reporting Frequency (Reused from Onboarding)</label>
                 <input
                   type="text"
                   readOnly
@@ -2457,10 +2610,10 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               </div>
             </div>
 
-            {/* Expected Payment Sources (#62), Direct Ownership (#4 if non-equity), Return Assumptions (#61), Unified Exit (#71-#72) */}
+            {/* Payment Sources, Direct Ownership, Return Assumptions & Exit Route */}
             <div style={{ marginTop: '14px', padding: '14px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={labelStyle}>Expected Investor Payment Sources (#62)</label>
+                <label style={labelStyle}>Expected Investor Payment Sources</label>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {['Operating Cash Flows', 'Gross Receipts / POS Split', 'Project Milestone Receipts', 'Property Lease / Rent', 'Refinancing / Strategic Exit'].map((src) => {
                     const active = expectedPaymentSources.includes(src);
@@ -2476,8 +2629,8 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                         style={{
                           padding: '5px 10px',
                           fontSize: '12px',
-                          borderRadius: '14px',
-                          border: active ? '1.5px solid #0f172a' : '1px solid #cbd5e1',
+                          borderRadius: '999px',
+                          border: active ? '1.5px solid #1d4ed8' : '1px solid #cbd5e1',
                           background: active ? '#0f172a' : '#f8fafc',
                           color: active ? '#ffffff' : '#334155',
                           cursor: 'pointer',
@@ -2494,7 +2647,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
                 {!visibleArrangementBlocks.has('equity') && (
                   <div>
-                    <label style={labelStyle}>Current Founder Ownership % (#4)</label>
+                    <label style={labelStyle}>Current Founder Ownership % (Post-Approval)</label>
                     <input
                       type="number"
                       min={0}
@@ -2508,7 +2661,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   </div>
                 )}
                 <div>
-                  <label style={labelStyle}>Proposed Investor Exit / Settlement Route (#71)</label>
+                  <label style={labelStyle}>Proposed Investor Exit / Settlement Route</label>
                   <input
                     type="text"
                     value={equityExitRoute}
@@ -2518,7 +2671,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   />
                 </div>
                 <div>
-                  <label style={labelStyle}>Underlying Return Assumptions (#61)</label>
+                  <label style={labelStyle}>Underlying Return Assumptions</label>
                   <input
                     type="text"
                     value={returnAssumptions}
@@ -2530,7 +2683,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               </div>
 
               <div>
-                <label style={labelStyle}>Exit Conditions, Lock-Ins &amp; Dependencies (#72)</label>
+                <label style={labelStyle}>Exit Conditions, Lock-Ins &amp; Dependencies (Post-Approval)</label>
                 <input
                   type="text"
                   value={exitConditionsAndDeps}
@@ -2542,10 +2695,12 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             </div>
 
             {/* Hybrid Multi-Tranche Composer */}
-            <div style={{ marginTop: '18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Optional Hybrid / Multi-Tranche Components</strong>
-                <button
+            <div style={{ marginTop: '16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Optional Blended / Multi-Tranche Components</strong>
+                <FounderButton
+                  variant="subtle"
+                  size="sm"
                   type="button"
                   onClick={() =>
                     setArrangementComponents((prev) => [
@@ -2553,39 +2708,57 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                       { id: `cmp-${prev.length + 1}`, type: 'SECURED_DEBT', amount_inr: null, rate_or_share_pct: null, tenure_months: null },
                     ])
                   }
-                  style={{ padding: '6px 12px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12px', fontWeight: 600, borderRadius: '6px', cursor: 'pointer' }}
                 >
                   + Add Tranche
-                </button>
+                </FounderButton>
               </div>
-              {arrangementComponents.map((c, idx) => (
-                <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 0.8fr 0.8fr auto', gap: '8px', marginBottom: '8px' }}>
-                  <select
-                    value={c.type}
-                    onChange={(e) => {
-                      const next = [...arrangementComponents];
-                      next[idx] = { ...next[idx], type: e.target.value as ArrangementComponentType };
-                      setArrangementComponents(next);
-                    }}
-                    style={inputStyle}
-                  >
-                    {ARRANGEMENT_COMPONENT_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>{o.label}</option>
-                    ))}
-                  </select>
-                  <input type="number" placeholder="Amount INR" value={c.amount_inr ?? ''} onChange={(e) => { const n = [...arrangementComponents]; n[idx] = { ...n[idx], amount_inr: numOrNull(e.target.value) }; setArrangementComponents(n); }} style={inputStyle} />
-                  <input type="number" placeholder="Rate/Share %" value={c.rate_or_share_pct ?? ''} onChange={(e) => { const n = [...arrangementComponents]; n[idx] = { ...n[idx], rate_or_share_pct: numOrNull(e.target.value) }; setArrangementComponents(n); }} style={inputStyle} />
-                  <input type="number" placeholder="Tenure (m)" value={c.tenure_months ?? ''} onChange={(e) => { const n = [...arrangementComponents]; n[idx] = { ...n[idx], tenure_months: numOrNull(e.target.value) }; setArrangementComponents(n); }} style={inputStyle} />
-                  <button type="button" onClick={() => setArrangementComponents((p) => p.filter((_, i) => i !== idx))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
+              {arrangementComponents.length > 0 && (
+                <div className="nv-fnd-table-scroll">
+                  <table className="nv-fnd-table">
+                    <thead>
+                      <tr>
+                        <th>Component Type</th>
+                        <th>Amount (INR)</th>
+                        <th>Rate / Share %</th>
+                        <th>Tenure (Months)</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {arrangementComponents.map((c, idx) => (
+                        <tr key={c.id}>
+                          <td>
+                            <select
+                              value={c.type}
+                              onChange={(e) => {
+                                const next = [...arrangementComponents];
+                                next[idx] = { ...next[idx], type: e.target.value as ArrangementComponentType };
+                                setArrangementComponents(next);
+                              }}
+                              style={inputStyle}
+                            >
+                              {ARRANGEMENT_COMPONENT_OPTIONS.map((o) => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td><input type="number" placeholder="Amount INR" value={c.amount_inr ?? ''} onChange={(e) => { const n = [...arrangementComponents]; n[idx] = { ...n[idx], amount_inr: numOrNull(e.target.value) }; setArrangementComponents(n); }} style={inputStyle} /></td>
+                          <td><input type="number" placeholder="Rate/Share %" value={c.rate_or_share_pct ?? ''} onChange={(e) => { const n = [...arrangementComponents]; n[idx] = { ...n[idx], rate_or_share_pct: numOrNull(e.target.value) }; setArrangementComponents(n); }} style={inputStyle} /></td>
+                          <td><input type="number" placeholder="Months" value={c.tenure_months ?? ''} onChange={(e) => { const n = [...arrangementComponents]; n[idx] = { ...n[idx], tenure_months: numOrNull(e.target.value) }; setArrangementComponents(n); }} style={inputStyle} /></td>
+                          <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setArrangementComponents((p) => p.filter((_, i) => i !== idx))}>✕</FounderButton></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              ))}
+              )}
             </div>
           </div>
 
           {/* Conditional Debt Block */}
           {visibleArrangementBlocks.has('debt') && (
             <div style={cardBox}>
-              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Secured / Term Debt Details</h4>
+              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Secured / Term Debt Terms</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '12px' }}>
                 <div>
                   <label style={labelStyle}>Target Interest Rate (% p.a.)</label>
@@ -2600,14 +2773,14 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   <input type="number" step="0.1" value={debtSecurityCoverRatio ?? ''} onChange={(e) => setDebtSecurityCoverRatio(numOrNull(e.target.value))} placeholder="e.g. 1.5" style={inputStyle} />
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div className="nv-fnd-two-col">
                 <div>
-                  <label style={labelStyle}>Offered Security / Lien Asset Description</label>
+                  <label style={labelStyle}>Offered Security / Asset Description</label>
                   <textarea rows={2} value={debtSecurityDescription} onChange={(e) => setDebtSecurityDescription(e.target.value)} placeholder="Type of immovable/movable security and valuation basis" style={inputStyle} />
                 </div>
                 <div>
-                  <label style={labelStyle}>Repayment Schedule &amp; Covenants</label>
-                  <textarea rows={2} value={debtRepaymentSchedule} onChange={(e) => setDebtRepaymentSchedule(e.target.value)} placeholder="Moratorium, principal amortization & protective covenants" style={inputStyle} />
+                  <label style={labelStyle}>Repayment Schedule &amp; Protective Covenants</label>
+                  <textarea rows={2} value={debtRepaymentSchedule} onChange={(e) => setDebtRepaymentSchedule(e.target.value)} placeholder="Moratorium, principal amortization & covenants" style={inputStyle} />
                 </div>
               </div>
             </div>
@@ -2616,7 +2789,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           {/* Conditional Equity Block */}
           {visibleArrangementBlocks.has('equity') && (
             <div style={cardBox}>
-              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Growth Equity &amp; Cap Table Alignment</h4>
+              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Growth Equity &amp; Ownership Table</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '14px' }}>
                 <FounderMoneyInput label="Pre-Money Valuation" value={preMoneyValuation.value} status={preMoneyValuation.status} confidentiality="AUTHORIZED_INVESTOR" onChangeValue={(v) => setPreMoneyValuation((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setPreMoneyValuation((p) => ({ ...p, status: s }))} />
                 <div>
@@ -2629,27 +2802,44 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                 </div>
               </div>
 
-              {/* Cap Table rows deriving Founder Pre/Post */}
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>Pre-Money Cap Table</span>
-                  <button type="button" onClick={() => setCapTable((p) => [...p, { holder_name: '', role: 'FOUNDER', pre_pct: 0 }])} style={{ padding: '5px 10px', fontSize: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '6px', cursor: 'pointer' }}>+ Add Shareholder</button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#0f172a' }}>Pre-Money Cap Table (Disclosed After Approval)</span>
+                  <FounderButton variant="subtle" size="sm" type="button" onClick={() => setCapTable((p) => [...p, { holder_name: '', role: 'FOUNDER', pre_pct: 0 }])}>+ Add Shareholder</FounderButton>
                 </div>
-                {capTable.map((sh, i) => (
-                  <div key={i} style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr auto', gap: '8px', marginBottom: '8px' }}>
-                    <input type="text" value={sh.holder_name} placeholder="Shareholder Name" onChange={(e) => { const n = [...capTable]; n[i] = { ...n[i], holder_name: e.target.value }; setCapTable(n); }} style={inputStyle} />
-                    <select value={sh.role} onChange={(e) => { const n = [...capTable]; n[i] = { ...n[i], role: e.target.value as 'FOUNDER' | 'OTHER' }; setCapTable(n); }} style={inputStyle}>
-                      <option value="FOUNDER">FOUNDER</option>
-                      <option value="OTHER">OTHER</option>
-                    </select>
-                    <input type="number" step="0.1" value={sh.pre_pct} placeholder="Pre %" onChange={(e) => { const n = [...capTable]; n[i] = { ...n[i], pre_pct: Number(e.target.value || 0) }; setCapTable(n); }} style={inputStyle} />
-                    <button type="button" onClick={() => setCapTable((p) => p.filter((_, idx) => idx !== i))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
+                {capTable.length > 0 && (
+                  <div className="nv-fnd-table-scroll" style={{ marginBottom: '10px' }}>
+                    <table className="nv-fnd-table">
+                      <thead>
+                        <tr>
+                          <th>Shareholder</th>
+                          <th>Role</th>
+                          <th>Pre-Round %</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {capTable.map((sh, i) => (
+                          <tr key={i}>
+                            <td><input type="text" value={sh.holder_name} placeholder="Shareholder Name" onChange={(e) => { const n = [...capTable]; n[i] = { ...n[i], holder_name: e.target.value }; setCapTable(n); }} style={inputStyle} /></td>
+                            <td>
+                              <select value={sh.role} onChange={(e) => { const n = [...capTable]; n[i] = { ...n[i], role: e.target.value as 'FOUNDER' | 'OTHER' }; setCapTable(n); }} style={inputStyle}>
+                                <option value="FOUNDER">Founder / Promoter</option>
+                                <option value="OTHER">Other Shareholder</option>
+                              </select>
+                            </td>
+                            <td><input type="number" step="0.1" value={sh.pre_pct} placeholder="Pre %" onChange={(e) => { const n = [...capTable]; n[i] = { ...n[i], pre_pct: Number(e.target.value || 0) }; setCapTable(n); }} style={inputStyle} /></td>
+                            <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setCapTable((p) => p.filter((_, idx) => idx !== i))}>✕</FounderButton></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                ))}
+                )}
                 {capTableSummary.founderPrePct !== null && (
-                  <div style={{ fontSize: '12.5px', color: '#1e40af', background: '#eff6ff', padding: '8px 12px', borderRadius: '6px' }}>
-                    Derived Founder Ownership: <strong>{capTableSummary.founderPrePct}% Pre</strong> &rarr; <strong>{capTableSummary.founderPostPct}% Post</strong> ({primaryDilutionPct || 0}% dilution)
-                  </div>
+                  <FounderNoticeBanner tone="info">
+                    Calculated Founder Ownership: <strong>{capTableSummary.founderPrePct}% Pre</strong> &rarr; <strong>{capTableSummary.founderPostPct}% Post</strong> ({primaryDilutionPct || 0}% dilution)
+                  </FounderNoticeBanner>
                 )}
               </div>
             </div>
@@ -2658,7 +2848,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           {/* Conditional Revenue Share Block */}
           {visibleArrangementBlocks.has('revenue_share') && (
             <div style={cardBox}>
-              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Revenue Share / Royalty Parameters</h4>
+              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Revenue Share Parameters</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
                 <div>
                   <label style={labelStyle}>Collection Royalty Share (%)</label>
@@ -2678,7 +2868,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   <input type="number" step="0.1" value={revShareCapMultiple ?? ''} onChange={(e) => setRevShareCapMultiple(numOrNull(e.target.value))} placeholder="e.g. 1.6" style={inputStyle} />
                 </div>
                 <div>
-                  <label style={labelStyle}>Step-Down / Cap Sunset Rule</label>
+                  <label style={labelStyle}>Step-Down / Cap Rule</label>
                   <input type="text" value={revShareStepDown} onChange={(e) => setRevShareStepDown(e.target.value)} placeholder="e.g. Halves to 2.5% after 1.0x recoupment" style={inputStyle} />
                 </div>
               </div>
@@ -2688,7 +2878,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           {/* Conditional Partial Buyout Block */}
           {visibleArrangementBlocks.has('partial_buyout') && (
             <div style={cardBox}>
-              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Partial Equity Buyout Details</h4>
+              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Partial Equity Buyout Terms</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
                 <div>
                   <label style={labelStyle}>Exiting Shareholder Role</label>
@@ -2712,12 +2902,12 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
 
           {visibleArrangementBlocks.has('hybrid') && (
             <div style={cardBox}>
-              <h4 style={{ margin: '0 0 10px', fontSize: '15.5px', color: '#0f172a' }}>Hybrid Cash-Flow Waterfall &amp; Conversion Summary</h4>
+              <h4 style={{ margin: '0 0 10px', fontSize: '15.5px', color: '#0f172a' }}>Blended Structure Repayment &amp; Conversion Summary</h4>
               <textarea
                 rows={2}
                 value={hybridWaterfallSummary}
                 onChange={(e) => setHybridWaterfallSummary(e.target.value)}
-                placeholder="Explain seniority between debt coupon, revenue share, and equity conversion milestones..."
+                placeholder="Explain priority between debt interest, revenue share, and equity conversion milestones..."
                 style={inputStyle}
               />
             </div>
@@ -2725,95 +2915,105 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         </div>
       )}
 
-      {/* STEP 4: GROWTH DRIVERS (#37-#47, SUPP-01..04) & INDUSTRY BLOCK */}
+      {/* STEP 4: GROWTH PLANS & INDUSTRY METRICS */}
       {step === 4 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 12px', fontSize: '17px', color: '#0f172a' }}>Unit Economics &amp; Growth Drivers (#37–#47, SUPP-01)</h3>
+            <h3 style={{ margin: '0 0 6px', fontSize: '16.5px', color: '#0f172a' }}>Unit Economics &amp; Growth Projections</h3>
+            <p style={{ margin: '0 0 14px', fontSize: '12.5px', color: '#475569' }}>
+              Enter your volume, pricing, and capacity expectations. Leave unknown figures blank instead of estimating.
+            </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
               <div>
-                <label style={labelStyle}>Forecast Horizon (Months · SUPP-01)</label>
-                <input type="number" value={forecastHorizonMonths ?? ''} onChange={(e) => setForecastHorizonMonths(numOrNull(e.target.value))} placeholder="e.g. 12" style={inputStyle} />
+                <label style={labelStyle}>Forecast Horizon (Months)</label>
+                <input type="number" value={forecastHorizonMonths ?? ''} onChange={(e) => setForecastHorizonMonths(numOrNull(e.target.value))} placeholder="Enter months (e.g. 24)" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Comparable Baseline Annual Rev (INR)</label>
-                <input type="number" value={baselineAnnualRev ?? ''} onChange={(e) => setBaselineAnnualRev(numOrNull(e.target.value))} placeholder="Required if latest FY is YTD/Project" style={inputStyle} />
+                <label style={labelStyle}>Comparable Baseline Annual Revenue (INR)</label>
+                <input type="number" value={baselineAnnualRev ?? ''} onChange={(e) => setBaselineAnnualRev(numOrNull(e.target.value))} placeholder="If latest period is partial/project" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Volume Unit Label</label>
                 <input type="text" value={volumeUnitLabel} onChange={(e) => setVolumeUnitLabel(e.target.value)} placeholder="orders, tons, beds, shows" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Current Volume (#37)</label>
-                <input type="number" value={currentVolume ?? ''} onChange={(e) => setCurrentVolume(numOrNull(e.target.value))} style={inputStyle} />
+                <label style={labelStyle}>Current Volume</label>
+                <input type="number" value={currentVolume ?? ''} onChange={(e) => setCurrentVolume(numOrNull(e.target.value))} placeholder="Current volume" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Projected Volume (#38)</label>
-                <input type="number" value={projectedVolume ?? ''} onChange={(e) => setProjectedVolume(numOrNull(e.target.value))} style={inputStyle} />
+                <label style={labelStyle}>Projected Volume</label>
+                <input type="number" value={projectedVolume ?? ''} onChange={(e) => setProjectedVolume(numOrNull(e.target.value))} placeholder="Projected volume" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Current ARPU / Avg Ticket INR (#39)</label>
-                <input type="number" value={currentArpu ?? ''} onChange={(e) => setCurrentArpu(numOrNull(e.target.value))} style={inputStyle} />
+                <label style={labelStyle}>Current Avg Revenue per Unit (INR)</label>
+                <input type="number" value={currentArpu ?? ''} onChange={(e) => setCurrentArpu(numOrNull(e.target.value))} placeholder="Current ARPU" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Projected ARPU INR (#40)</label>
-                <input type="number" value={projectedArpu ?? ''} onChange={(e) => setProjectedArpu(numOrNull(e.target.value))} style={inputStyle} />
+                <label style={labelStyle}>Projected Avg Revenue per Unit (INR)</label>
+                <input type="number" value={projectedArpu ?? ''} onChange={(e) => setProjectedArpu(numOrNull(e.target.value))} placeholder="Projected ARPU" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Variable Cost per Unit INR (#42)</label>
-                <input type="number" value={variableCostPerUnit ?? ''} onChange={(e) => setVariableCostPerUnit(numOrNull(e.target.value))} style={inputStyle} />
+                <label style={labelStyle}>Variable Cost per Unit (INR)</label>
+                <input type="number" value={variableCostPerUnit ?? ''} onChange={(e) => setVariableCostPerUnit(numOrNull(e.target.value))} placeholder="Unit variable cost" style={inputStyle} />
               </div>
               <div>
                 <label style={labelStyle}>Returns / Allowance Buffer (%)</label>
-                <input type="number" step="0.5" min={0} max={100} value={returnsAllowancePct ?? ''} onChange={(e) => setReturnsAllowancePct(numOrNull(e.target.value))} style={inputStyle} />
+                <input type="number" step="0.5" min={0} max={100} value={returnsAllowancePct ?? ''} onChange={(e) => setReturnsAllowancePct(numOrNull(e.target.value))} placeholder="Enter % (0 if none)" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Current Installed Capacity (#41)</label>
-                <input type="number" value={currentCapacity ?? ''} onChange={(e) => setCurrentCapacity(numOrNull(e.target.value))} style={inputStyle} />
+                <label style={labelStyle}>Current Installed Capacity</label>
+                <input type="number" value={currentCapacity ?? ''} onChange={(e) => setCurrentCapacity(numOrNull(e.target.value))} placeholder="Installed capacity" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Projected Expanded Capacity (#41)</label>
-                <input type="number" value={projectedCapacity ?? ''} onChange={(e) => setProjectedCapacity(numOrNull(e.target.value))} style={inputStyle} />
+                <label style={labelStyle}>Projected Expanded Capacity</label>
+                <input type="number" value={projectedCapacity ?? ''} onChange={(e) => setProjectedCapacity(numOrNull(e.target.value))} placeholder="Expanded capacity" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Additional Fixed OPEX INR (#43)</label>
+                <label style={labelStyle}>Additional Fixed OPEX (INR)</label>
                 <input type="number" value={additionalFixedOpex ?? ''} onChange={(e) => setAdditionalFixedOpex(numOrNull(e.target.value))} style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Additional Working Capital INR (#44)</label>
+                <label style={labelStyle}>Additional Working Capital (INR)</label>
                 <input type="number" value={additionalWorkingCapital ?? ''} onChange={(e) => setAdditionalWorkingCapital(numOrNull(e.target.value))} style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Implementation Timeline (Mo · #45)</label>
+                <label style={labelStyle}>Implementation Timeline (Months)</label>
                 <input type="number" value={implementationMonths ?? ''} onChange={(e) => setImplementationMonths(numOrNull(e.target.value))} style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Expected Ramp-up Period (Mo · #46)</label>
+                <label style={labelStyle}>Expected Ramp-up Period (Months)</label>
                 <input type="number" value={rampUpMonths ?? ''} onChange={(e) => setRampUpMonths(numOrNull(e.target.value))} style={inputStyle} />
               </div>
             </div>
 
-            {(contributionMargin !== null || utilizationPct !== null) && (
-              <div style={{ marginTop: '14px', padding: '10px 14px', background: '#eff6ff', borderRadius: '8px', fontSize: '12.5px', color: '#1e40af', display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
-                {contributionMargin !== null && (
-                  <span>Derived Net Unit Contribution Margin: <strong>{formatINR(contributionMargin)}</strong></span>
-                )}
-                {utilizationPct !== null && (
-                  <span>Derived Current Capacity Utilization: <strong>{utilizationPct}%</strong></span>
-                )}
+            {(contributionMargin !== null || utilizationPct !== null || (currentArpu !== null && variableCostPerUnit !== null && returnsAllowancePct === null)) && (
+              <div style={{ marginTop: '14px' }}>
+                <FounderNoticeBanner tone="info">
+                  <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+                    {contributionMargin !== null && (
+                      <span>Net Unit Contribution Margin: <strong>{formatINR(contributionMargin)}</strong></span>
+                    )}
+                    {contributionMargin === null && currentArpu !== null && variableCostPerUnit !== null && returnsAllowancePct === null && (
+                      <span>Enter Returns / Allowance Buffer (%) above (e.g. 0 if none) to compute Net Unit Contribution Margin.</span>
+                    )}
+                    {utilizationPct !== null && (
+                      <span>Current Capacity Utilization: <strong>{utilizationPct}%</strong></span>
+                    )}
+                  </div>
+                </FounderNoticeBanner>
               </div>
             )}
 
             <div style={{ marginTop: '14px' }}>
-              <label style={labelStyle}>Key Growth Assumptions (#47)</label>
+              <label style={labelStyle}>Key Growth Assumptions</label>
               <textarea rows={2} value={growthAssumptions} onChange={(e) => setGrowthAssumptions(e.target.value)} placeholder="Pricing power, customer acquisition funnel, signed LOIs, or capacity bottlenecks unlocked" style={inputStyle} />
             </div>
 
             {/* 3 Scenarios */}
             <h4 style={{ margin: '18px 0 10px', fontSize: '14.5px', color: '#0f172a' }}>Three Incremental Growth Scenarios</h4>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+            <div className="nv-fnd-three-col">
               <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
-                <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>Base Case (Used for Growth Potential %)</strong>
+                <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>Base Case (Drives Growth Potential %)</strong>
                 <input type="number" placeholder="Incremental Rev INR" value={baseIncRev ?? ''} onChange={(e) => setBaseIncRev(numOrNull(e.target.value))} style={{ ...inputStyle, marginTop: '8px', marginBottom: '8px' }} />
                 <input type="number" placeholder="Expected EBITDA Margin %" value={baseMarginPct ?? ''} onChange={(e) => setBaseMarginPct(numOrNull(e.target.value))} style={inputStyle} />
               </div>
@@ -2829,72 +3029,95 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               </div>
             </div>
             {scenariosValidation && !scenariosValidation.valid && scenariosValidation.error && (
-              <div style={{ marginTop: '8px', color: '#991b1b', fontSize: '12.5px' }}>{scenariosValidation.error}</div>
+              <div style={{ marginTop: '10px' }}>
+                <FounderNoticeBanner tone="danger">{scenariosValidation.error}</FounderNoticeBanner>
+              </div>
             )}
           </div>
 
-          {/* Return & Dated Cash-Flow Model (SUPP-02..04) */}
+          {/* Investor Return & Dated Cash-Flow Model */}
           <div style={cardBox}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '17px', color: '#0f172a' }}>Dated Cash Flows &amp; Return Inputs (SUPP-02 to SUPP-04)</h3>
-                <div style={{ fontSize: '12.5px', color: '#4c5262' }}>Powers ROI, exact XIRR, Payback Period, and NPV (using your analytical hurdle discount rate, distinct from offered return rate).</div>
+                <h3 style={{ margin: 0, fontSize: '16.5px', color: '#0f172a' }}>Projected Cash Flows &amp; Return Modeling</h3>
+                <div style={{ fontSize: '12.5px', color: '#475569' }}>Supports ROI, XIRR, Payback Period, and NPV (using your analytical discount rate, separate from offered deal rate).</div>
               </div>
-              <button
+              <FounderButton
+                variant="primary"
+                size="sm"
                 type="button"
                 onClick={() => setCashFlowInflows((p) => [...p, { label: `Year ${p.length + 1}`, date: '', amount_inr: 0, cash_flow_type: 'INFLOW' }])}
-                style={{ padding: '7px 14px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
               >
                 + Add Inflow Period
-              </button>
+              </FounderButton>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '14px' }}>
               <div>
-                <label style={labelStyle}>Reference Initial Outlay INR (SUPP-02)</label>
+                <label style={labelStyle}>Initial Capital Outlay (INR)</label>
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <input type="number" value={initialInvestmentInr ?? ''} onChange={(e) => setInitialInvestmentInr(numOrNull(e.target.value))} placeholder="e.g. Capital target" style={inputStyle} />
                   {capitalTarget && (
-                    <button type="button" onClick={() => setInitialInvestmentInr(capitalTarget)} style={{ padding: '0 10px', fontSize: '11.5px', background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    <FounderButton variant="subtle" size="sm" type="button" onClick={() => setInitialInvestmentInr(capitalTarget)}>
                       Match Target
-                    </button>
+                    </FounderButton>
                   )}
                 </div>
               </div>
               <div>
-                <label style={labelStyle}>Valuation Anchor Date (SUPP-03)</label>
+                <label style={labelStyle}>Outlay / Valuation Date</label>
                 <input type="date" value={valuationDate} onChange={(e) => setValuationDate(e.target.value)} style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Discount / Hurdle Rate % (SUPP-04)</label>
+                <label style={labelStyle}>Analytical Discount / Hurdle Rate (%)</label>
                 <input type="number" step="0.5" value={discountRatePct ?? ''} onChange={(e) => setDiscountRatePct(numOrNull(e.target.value))} placeholder="e.g. 12" style={inputStyle} />
               </div>
             </div>
 
-            {cashFlowInflows.map((cf, i) => (
-              <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr auto', gap: '8px', marginBottom: '8px' }}>
-                <input type="text" value={cf.label || ''} placeholder="Milestone / Year" onChange={(e) => { const n = [...cashFlowInflows]; n[i] = { ...n[i], label: e.target.value }; setCashFlowInflows(n); }} style={inputStyle} />
-                <input type="date" value={cf.date} onChange={(e) => { const n = [...cashFlowInflows]; n[i] = { ...n[i], date: e.target.value }; setCashFlowInflows(n); }} style={inputStyle} />
-                <input type="number" value={cf.amount_inr || ''} placeholder="Positive Cash Inflow INR" onChange={(e) => { const n = [...cashFlowInflows]; n[i] = { ...n[i], amount_inr: Number(e.target.value || 0) }; setCashFlowInflows(n); }} style={inputStyle} />
-                <button type="button" onClick={() => setCashFlowInflows((p) => p.filter((_, idx) => idx !== i))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
+            {cashFlowInflows.length > 0 && (
+              <div className="nv-fnd-table-scroll" style={{ marginBottom: '12px' }}>
+                <table className="nv-fnd-table">
+                  <thead>
+                    <tr>
+                      <th>Period / Milestone</th>
+                      <th>Date</th>
+                      <th>Cash Inflow (INR)</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cashFlowInflows.map((cf, i) => (
+                      <tr key={i}>
+                        <td><input type="text" value={cf.label || ''} placeholder="Milestone / Year" onChange={(e) => { const n = [...cashFlowInflows]; n[i] = { ...n[i], label: e.target.value }; setCashFlowInflows(n); }} style={inputStyle} /></td>
+                        <td><input type="date" value={cf.date} onChange={(e) => { const n = [...cashFlowInflows]; n[i] = { ...n[i], date: e.target.value }; setCashFlowInflows(n); }} style={inputStyle} /></td>
+                        <td><input type="number" value={cf.amount_inr || ''} placeholder="Positive Cash Inflow INR" onChange={(e) => { const n = [...cashFlowInflows]; n[i] = { ...n[i], amount_inr: Number(e.target.value || 0) }; setCashFlowInflows(n); }} style={inputStyle} /></td>
+                        <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setCashFlowInflows((p) => p.filter((_, idx) => idx !== i))}>✕</FounderButton></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ))}
+            )}
 
-            {/* Follow-On Capital Obligations (#60) */}
+            {/* Follow-On Capital Obligations (Tri-State) */}
             <div style={{ marginTop: '14px', padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-              <label style={labelStyle}>Additional Follow-On Capital Obligations Required From Investors (#60)</label>
+              <label style={labelStyle}>Future Follow-On Capital Required From Investors</label>
               <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', marginBottom: '8px' }}>
                 <label style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                  <input type="radio" name="followOnObl" checked={hasFollowOnObligations === null} onChange={() => setHasFollowOnObligations(null)} />
+                  Not specified yet
+                </label>
+                <label style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                   <input type="radio" name="followOnObl" checked={hasFollowOnObligations === false} onChange={() => setHasFollowOnObligations(false)} />
-                  None confirmed (single-round commitment)
+                  Confirmed: Single-round only (no follow-on obligation)
                 </label>
                 <label style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                   <input type="radio" name="followOnObl" checked={hasFollowOnObligations === true} onChange={() => setHasFollowOnObligations(true)} />
-                  Yes — scheduled follow-on commitment expected
+                  Yes — scheduled follow-on tranche expected
                 </label>
               </div>
               {hasFollowOnObligations === true && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.8fr 1.4fr', gap: '10px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
                   <FounderMoneyInput
                     label="Follow-On Amount (INR)"
                     value={followOnAmount.value}
@@ -2904,7 +3127,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                     onChangeStatus={(s) => setFollowOnAmount((p) => ({ ...p, status: s }))}
                   />
                   <div>
-                    <label style={labelStyle}>Scheduled Date (feeds XIRR/NPV)</label>
+                    <label style={labelStyle}>Scheduled Date</label>
                     <input type="date" value={followOnDate} onChange={(e) => setFollowOnDate(e.target.value)} style={inputStyle} />
                   </div>
                   <div>
@@ -2916,14 +3139,14 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             </div>
           </div>
 
-          {/* 6 + 1 Sector-Specific Industry Block */}
+          {/* Sector-Specific Operational Metrics */}
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 12px', fontSize: '17px', color: '#0f172a' }}>
-              Industry-Specific Intelligence Block ({sector.replace(/_/g, ' ')})
+            <h3 style={{ margin: '0 0 12px', fontSize: '16.5px', color: '#0f172a' }}>
+              Industry Operating Metrics ({CANONICAL_SECTOR_OPTIONS.find((s) => s.value === sector)?.label || 'Sector'})
             </h3>
             {sector === 'FILM_PRODUCTION' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div className="nv-fnd-two-col">
                   <div>
                     <label style={labelStyle}>Certified Total Project Budget (INR)</label>
                     <input type="number" value={filmTotalBudget ?? ''} onChange={(e) => setFilmTotalBudget(numOrNull(e.target.value))} style={inputStyle} />
@@ -2934,11 +3157,11 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                   </div>
                 </div>
                 {filmUnits !== null && filmUnitTicket && (
-                  <div style={{ padding: '12px 14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '13px', color: '#0f172a' }}>
+                  <FounderNoticeBanner tone="info">
                     {formatINR(capitalTarget || 0)} requested &divide; {formatINR(filmUnitTicket)}/unit = <strong>{filmUnits} Participation Units</strong> (indicative ratio only; legal rights governed by agreement).
-                  </div>
+                  </FounderNoticeBanner>
                 )}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div className="nv-fnd-two-col">
                   <input type="text" placeholder="OTT / Theatrical pre-sales INR or status" value={industryFields.ott_theatrical_presales_inr || ''} onChange={(e) => setIndustryFields((p) => ({ ...p, ott_theatrical_presales_inr: e.target.value }))} style={inputStyle} />
                   <input type="text" placeholder="Completion bond or escrow bank status" value={industryFields.completion_bond_or_escrow || ''} onChange={(e) => setIndustryFields((p) => ({ ...p, completion_bond_or_escrow: e.target.value }))} style={inputStyle} />
                 </div>
@@ -2991,7 +3214,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             )}
 
             {sector === 'OTHER' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div className="nv-fnd-two-col">
                 <input type="text" placeholder="Primary Operating KPI Name & Value" value={industryFields.primary_unit_kpi_value || ''} onChange={(e) => setIndustryFields((p) => ({ ...p, primary_unit_kpi_value: e.target.value }))} style={inputStyle} />
                 <input type="text" placeholder="Key Regulatory / Competitive Moat" value={industryFields.key_operating_moat || ''} onChange={(e) => setIndustryFields((p) => ({ ...p, key_operating_moat: e.target.value }))} style={inputStyle} />
               </div>
@@ -3000,11 +3223,11 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         </div>
       )}
 
-      {/* STEP 5: CAPITAL TARGET, ALLOCATION & MILESTONES (#48-#58) */}
+      {/* STEP 5: FUNDING REQUIREMENT */}
       {step === 5 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 12px', fontSize: '17px', color: '#0f172a' }}>Round Sizing, Secured Capital &amp; Partial Funding (#48–#53, #58)</h3>
+            <h3 style={{ margin: '0 0 12px', fontSize: '16.5px', color: '#0f172a' }}>Funding Goal, Ticket Range &amp; Committed Capital</h3>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '14px' }}>
               <div>
                 <label style={labelStyle}>Total Capital Target (INR) *</label>
@@ -3019,91 +3242,129 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                 <input type="number" value={ticketMax ?? ''} onChange={(e) => setTicketMax(numOrNull(e.target.value))} style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Expected Holding Period (Months · #58)</label>
+                <label style={labelStyle}>Expected Holding Period (Months)</label>
                 <input type="number" value={holdingPeriodMonths ?? ''} onChange={(e) => setHoldingPeriodMonths(numOrNull(e.target.value))} placeholder="e.g. 36" style={inputStyle} />
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '12px' }}>
-              <FounderMoneyInput label="Capital Already Secured (#51)" value={capitalSecured.value} status={capitalSecured.status} confidentiality="AUTHORIZED_INVESTOR" onChangeValue={(v) => setCapitalSecured((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCapitalSecured((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Promoter Personal Capital Invested (#3 · ₹0 Allowed)" value={personalCapitalInvested.value} status={personalCapitalInvested.status} confidentiality="AUTHORIZED_INVESTOR" allowNotApplicable={false} onChangeValue={(v) => setPersonalCapitalInvested((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setPersonalCapitalInvested((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Minimum Viable Funding (#52)" value={minViableFunding.value} status={minViableFunding.status} confidentiality="AUTHORIZED_INVESTOR" onChangeValue={(v) => setMinViableFunding((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setMinViableFunding((p) => ({ ...p, status: s }))} />
-              <FounderMoneyInput label="Dedicated Contingency Allocation (#57)" value={contingencyAllocation.value} status={contingencyAllocation.status} confidentiality="AUTHORIZED_INVESTOR" onChangeValue={(v) => setContingencyAllocation((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setContingencyAllocation((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Capital Already Secured" value={capitalSecured.value} status={capitalSecured.status} confidentiality="AUTHORIZED_INVESTOR" onChangeValue={(v) => setCapitalSecured((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCapitalSecured((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Founder Personal Capital Invested (₹0 allowed)" value={personalCapitalInvested.value} status={personalCapitalInvested.status} confidentiality="AUTHORIZED_INVESTOR" allowNotApplicable={false} onChangeValue={(v) => setPersonalCapitalInvested((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setPersonalCapitalInvested((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Minimum Viable Funding" value={minViableFunding.value} status={minViableFunding.status} confidentiality="AUTHORIZED_INVESTOR" onChangeValue={(v) => setMinViableFunding((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setMinViableFunding((p) => ({ ...p, status: s }))} />
+              <FounderMoneyInput label="Dedicated Contingency Reserve" value={contingencyAllocation.value} status={contingencyAllocation.status} confidentiality="AUTHORIZED_INVESTOR" onChangeValue={(v) => setContingencyAllocation((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setContingencyAllocation((p) => ({ ...p, status: s }))} />
             </div>
 
             {remainingCap.status === 'COMPUTED' && remainingCap.value !== null && (
-              <div style={{ padding: '10px 14px', background: '#eff6ff', borderRadius: '8px', fontSize: '13px', color: '#1e40af', marginBottom: '12px' }}>
-                Derived Remaining Capital Requirement (Metric #14): <strong>{formatINR(remainingCap.value)}</strong>
+              <div style={{ marginBottom: '12px' }}>
+                <FounderNoticeBanner tone="info">
+                  Remaining Capital Needed: <strong>{formatINR(remainingCap.value)}</strong>
+                </FounderNoticeBanner>
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div className="nv-fnd-two-col">
               <div>
-                <label style={labelStyle}>Partial Funding Strategy (#53)</label>
-                <input type="text" value={partialFundingStrategy} onChange={(e) => setPartialFundingStrategy(e.target.value)} placeholder="What executes if only MVF closes initially?" style={inputStyle} />
+                <label style={labelStyle}>Partial Funding Plan</label>
+                <input type="text" value={partialFundingStrategy} onChange={(e) => setPartialFundingStrategy(e.target.value)} placeholder="What executes if only minimum viable funding closes?" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Capital Deployment Window (Months · #55)</label>
+                <label style={labelStyle}>Capital Deployment Window (Months)</label>
                 <input type="number" value={deploymentTimelineMonths ?? ''} onChange={(e) => setDeploymentTimelineMonths(numOrNull(e.target.value))} placeholder="e.g. 6" style={inputStyle} />
               </div>
             </div>
           </div>
 
-          {/* Itemized Capital Allocation (#54) */}
+          {/* Itemized Capital Allocation */}
           <div style={cardBox}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '17px', color: '#0f172a' }}>Item-Wise Capital Allocation (#54)</h3>
-                <div style={{ fontSize: '12.5px', color: '#4c5262' }}>Enter contingency only in the dedicated #57 field above — never inside #54 line items.</div>
+                <h3 style={{ margin: 0, fontSize: '16.5px', color: '#0f172a' }}>Planned Use of Funds</h3>
+                <div style={{ fontSize: '12.5px', color: '#475569' }}>Record your contingency buffer only in the Dedicated Contingency Reserve field above so amounts never double-count.</div>
               </div>
-              <button
+              <FounderButton
+                variant="primary"
+                size="sm"
                 type="button"
                 onClick={() => setAllocationItems((p) => [...p, { category: 'Equipment', item: '', amount_inr: null, timing_month: 'Month 1-3' }])}
-                style={{ padding: '7px 14px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
               >
                 + Add Line Item
-              </button>
+              </FounderButton>
             </div>
 
-            {allocationItems.map((row, idx) => (
-              <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 1fr 0.8fr auto', gap: '8px', marginBottom: '8px' }}>
-                <input type="text" placeholder="Category" value={row.category} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], category: e.target.value }; setAllocationItems(n); }} style={inputStyle} />
-                <input type="text" placeholder="Specific line item" value={row.item} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], item: e.target.value }; setAllocationItems(n); }} style={inputStyle} />
-                <input type="number" placeholder="Amount INR" value={row.amount_inr ?? ''} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], amount_inr: numOrNull(e.target.value) }; setAllocationItems(n); }} style={inputStyle} />
-                <input type="text" placeholder="Month" value={row.timing_month || ''} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], timing_month: e.target.value }; setAllocationItems(n); }} style={inputStyle} />
-                <button type="button" onClick={() => setAllocationItems((p) => p.filter((_, i) => i !== idx))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
-              </div>
-            ))}
-
-            {allocationValidation && (
-              <div style={{ marginTop: '10px', padding: '10px 14px', borderRadius: '8px', background: allocationValidation.valid ? '#ecfdf5' : '#fef2f2', color: allocationValidation.valid ? '#065f46' : '#991b1b', fontSize: '12.5px', fontWeight: 600 }}>
-                {allocationValidation.valid
-                  ? 'Allocation items + #57 Contingency reconcile cleanly with Capital Target.'
-                  : allocationValidation.error}
+            {allocationItems.length > 0 && (
+              <div className="nv-fnd-table-scroll" style={{ marginBottom: '10px' }}>
+                <table className="nv-fnd-table">
+                  <thead>
+                    <tr>
+                      <th>Category</th>
+                      <th>Item / Purpose</th>
+                      <th>Amount (INR)</th>
+                      <th>Timing</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allocationItems.map((row, idx) => (
+                      <tr key={idx}>
+                        <td><input type="text" placeholder="Category" value={row.category} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], category: e.target.value }; setAllocationItems(n); }} style={inputStyle} /></td>
+                        <td><input type="text" placeholder="Specific line item" value={row.item} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], item: e.target.value }; setAllocationItems(n); }} style={inputStyle} /></td>
+                        <td><input type="number" placeholder="Amount INR" value={row.amount_inr ?? ''} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], amount_inr: numOrNull(e.target.value) }; setAllocationItems(n); }} style={inputStyle} /></td>
+                        <td><input type="text" placeholder="Month" value={row.timing_month || ''} onChange={(e) => { const n = [...allocationItems]; n[idx] = { ...n[idx], timing_month: e.target.value }; setAllocationItems(n); }} style={inputStyle} /></td>
+                        <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setAllocationItems((p) => p.filter((_, i) => i !== idx))}>✕</FounderButton></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
 
-            {/* Milestones (#56) & Visual Image URL */}
-            <div style={{ marginTop: '18px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Capital Deployment Milestones (#56)</strong>
-                <button
+            {allocationValidation && (
+              <FounderNoticeBanner tone={allocationValidation.valid ? 'success' : 'danger'}>
+                {allocationValidation.valid
+                  ? 'Allocation items and contingency reserve reconcile cleanly with your total capital target.'
+                  : allocationValidation.error}
+              </FounderNoticeBanner>
+            )}
+
+            {/* Milestones & Visual Image URL */}
+            <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Capital Deployment Milestones</strong>
+                <FounderButton
+                  variant="subtle"
+                  size="sm"
                   type="button"
                   onClick={() => setDeploymentMilestones((p) => [...p, { milestone: '', month_target: '', amount_inr: null, unlock_condition: '' }])}
-                  style={{ padding: '5px 10px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}
                 >
                   + Add Milestone
-                </button>
+                </FounderButton>
               </div>
-              {deploymentMilestones.map((m, idx) => (
-                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1.2fr auto', gap: '8px', marginBottom: '8px' }}>
-                  <input type="text" placeholder="Milestone" value={m.milestone} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], milestone: e.target.value }; setDeploymentMilestones(n); }} style={inputStyle} />
-                  <input type="text" placeholder="Month" value={m.month_target} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], month_target: e.target.value }; setDeploymentMilestones(n); }} style={inputStyle} />
-                  <input type="number" placeholder="Tranche INR" value={m.amount_inr ?? ''} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], amount_inr: numOrNull(e.target.value) }; setDeploymentMilestones(n); }} style={inputStyle} />
-                  <input type="text" placeholder="Verification gate" value={m.unlock_condition} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], unlock_condition: e.target.value }; setDeploymentMilestones(n); }} style={inputStyle} />
-                  <button type="button" onClick={() => setDeploymentMilestones((p) => p.filter((_, i) => i !== idx))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
+              {deploymentMilestones.length > 0 && (
+                <div className="nv-fnd-table-scroll">
+                  <table className="nv-fnd-table">
+                    <thead>
+                      <tr>
+                        <th>Milestone</th>
+                        <th>Target Month</th>
+                        <th>Tranche (INR)</th>
+                        <th>Verification Gate</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {deploymentMilestones.map((m, idx) => (
+                        <tr key={idx}>
+                          <td><input type="text" placeholder="Milestone" value={m.milestone} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], milestone: e.target.value }; setDeploymentMilestones(n); }} style={inputStyle} /></td>
+                          <td><input type="text" placeholder="Month" value={m.month_target} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], month_target: e.target.value }; setDeploymentMilestones(n); }} style={inputStyle} /></td>
+                          <td><input type="number" placeholder="Tranche INR" value={m.amount_inr ?? ''} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], amount_inr: numOrNull(e.target.value) }; setDeploymentMilestones(n); }} style={inputStyle} /></td>
+                          <td><input type="text" placeholder="Verification gate" value={m.unlock_condition} onChange={(e) => { const n = [...deploymentMilestones]; n[idx] = { ...n[idx], unlock_condition: e.target.value }; setDeploymentMilestones(n); }} style={inputStyle} /></td>
+                          <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setDeploymentMilestones((p) => p.filter((_, i) => i !== idx))}>✕</FounderButton></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              ))}
+              )}
             </div>
 
             <div style={{ marginTop: '14px' }}>
@@ -3114,33 +3375,38 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         </div>
       )}
 
-      {/* STEP 6: GOVERNANCE, RISK REGISTER & DEP-04 EVIDENCE CLAIMS */}
+      {/* STEP 6: RISKS & SUPPORTING DOCUMENTS */}
       {step === 6 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={cardBox}>
-            <h3 style={{ margin: '0 0 12px', fontSize: '17px', color: '#0f172a' }}>Governance, Controls &amp; Key-Person Continuity</h3>
+            <h3 style={{ margin: '0 0 12px', fontSize: '16.5px', color: '#0f172a' }}>Governance, Controls &amp; Continuity Planning</h3>
             {continuityRiskEval.needsRiskRegisterEntry && (
-              <div style={{ padding: '12px 14px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', borderRadius: '8px', marginBottom: '14px', fontSize: '13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <span>
-                  <strong>Operational Risk Flag:</strong> You marked "No backup yet" in Onboarding. Add a mitigation plan in your Risk Register below (not treated as missing evidence).
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRiskRows((p) => [
-                      ...p,
-                      {
-                        category: 'Key-Person Continuity',
-                        description: 'Single-founder dependency over a 3-6 month absence window',
-                        mitigation: '',
-                        severity: 'HIGH',
-                      },
-                    ])
-                  }
-                  style={{ padding: '6px 12px', background: '#92400e', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Add Mitigation Row
-                </button>
+              <div style={{ marginBottom: '14px' }}>
+                <FounderNoticeBanner tone="warning" title="Continuity Risk Reminder">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <span>
+                      You indicated &ldquo;No backup yet&rdquo; during onboarding. Add a mitigation entry in the Risk Register below.
+                    </span>
+                    <FounderButton
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      onClick={() =>
+                        setRiskRows((p) => [
+                          ...p,
+                          {
+                            category: 'Key-Person Continuity',
+                            description: 'Single-founder dependency over a 3-6 month absence window',
+                            mitigation: '',
+                            severity: 'HIGH',
+                          },
+                        ])
+                      }
+                    >
+                      + Add Mitigation Row
+                    </FounderButton>
+                  </div>
+                </FounderNoticeBanner>
               </div>
             )}
 
@@ -3149,9 +3415,9 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                 <label style={labelStyle}>Key-Person Dependency Level</label>
                 <select value={keyPersonDependency} onChange={(e) => setKeyPersonDependency(e.target.value)} style={inputStyle}>
                   <option value="">Select level...</option>
-                  <option value="LOW">LOW (Delegated leadership team)</option>
-                  <option value="MEDIUM">MEDIUM (Shared department heads)</option>
-                  <option value="HIGH">HIGH (Founder-led execution)</option>
+                  <option value="LOW">Low (Delegated leadership team)</option>
+                  <option value="MEDIUM">Medium (Shared department heads)</option>
+                  <option value="HIGH">High (Founder-led execution)</option>
                 </select>
               </div>
               <div>
@@ -3168,12 +3434,12 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               </div>
             </div>
 
-            {/* #6 Progressive Continuity & Succession Protocol Expansion */}
+            {/* Succession & Continuity Protocol */}
             <div style={{ padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '14px' }}>
               <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', marginBottom: '8px' }}>
-                Succession &amp; Continuity Protocol (#6 · Onboarding Backup: {reusedDiscovery.continuity_backup_plan || 'Pending'})
+                Succession &amp; Continuity Protocol (Onboarding Backup: {reusedDiscovery.continuity_backup_plan || 'Pending'})
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.7fr 1.5fr', gap: '10px' }}>
+              <div className="nv-fnd-three-col">
                 <div>
                   <label style={labelStyle}>Named Interim Operator / Delegate</label>
                   <input type="text" value={interimOperator} onChange={(e) => setInterimOperator(e.target.value)} placeholder="e.g. COO / Co-Director / Plant Head" style={inputStyle} />
@@ -3189,58 +3455,98 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               </div>
             </div>
 
-            {/* #67 Structured Regulatory Approvals & Industry Permits */}
+            {/* Structured Regulatory Approvals & Industry Permits */}
             <div style={{ marginBottom: '14px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <strong style={{ fontSize: '13px', color: '#0f172a' }}>Regulatory Permits, Licenses &amp; Pending Approvals (#67)</strong>
-                <button
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                <strong style={{ fontSize: '13px', color: '#0f172a' }}>Regulatory Permits, Licenses &amp; Approvals</strong>
+                <FounderButton
+                  variant="subtle"
+                  size="sm"
                   type="button"
                   onClick={() => setRegulatoryApprovals((p) => [...p, { permit_name: '', authority: '', status: 'PENDING', expected_date: '' }])}
-                  style={{ padding: '5px 10px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}
                 >
                   + Add Permit / Approval
-                </button>
+                </FounderButton>
               </div>
-              {regulatoryApprovals.map((pm, idx) => (
-                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.9fr 0.8fr auto', gap: '8px', marginBottom: '8px' }}>
-                  <input type="text" value={pm.permit_name} placeholder="Permit (e.g. RERA / NABH / FSSAI / CTO)" onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], permit_name: e.target.value }; setRegulatoryApprovals(n); }} style={inputStyle} />
-                  <input type="text" value={pm.authority} placeholder="Issuing Authority" onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], authority: e.target.value }; setRegulatoryApprovals(n); }} style={inputStyle} />
-                  <select value={pm.status} onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], status: e.target.value as RegulatoryApprovalRow['status'] }; setRegulatoryApprovals(n); }} style={inputStyle}>
-                    <option value="ACTIVE">ACTIVE</option>
-                    <option value="APPLIED">APPLIED</option>
-                    <option value="PENDING">PENDING</option>
-                    <option value="NOT_APPLICABLE">NOT APPLICABLE</option>
-                  </select>
-                  <input type="date" value={pm.expected_date || ''} onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], expected_date: e.target.value }; setRegulatoryApprovals(n); }} style={inputStyle} />
-                  <button type="button" onClick={() => setRegulatoryApprovals((p) => p.filter((_, i) => i !== idx))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
+              {regulatoryApprovals.length > 0 && (
+                <div className="nv-fnd-table-scroll">
+                  <table className="nv-fnd-table">
+                    <thead>
+                      <tr>
+                        <th>Permit / License</th>
+                        <th>Issuing Authority</th>
+                        <th>Status</th>
+                        <th>Expected Date</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {regulatoryApprovals.map((pm, idx) => (
+                        <tr key={idx}>
+                          <td><input type="text" value={pm.permit_name} placeholder="Permit (e.g. RERA / NABH / FSSAI)" onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], permit_name: e.target.value }; setRegulatoryApprovals(n); }} style={inputStyle} /></td>
+                          <td><input type="text" value={pm.authority} placeholder="Issuing Authority" onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], authority: e.target.value }; setRegulatoryApprovals(n); }} style={inputStyle} /></td>
+                          <td>
+                            <select value={pm.status} onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], status: e.target.value as RegulatoryApprovalRow['status'] }; setRegulatoryApprovals(n); }} style={inputStyle}>
+                              <option value="ACTIVE">Active</option>
+                              <option value="APPLIED">Applied</option>
+                              <option value="PENDING">Pending</option>
+                              <option value="NOT_APPLICABLE">Not Applicable</option>
+                            </select>
+                          </td>
+                          <td><input type="date" value={pm.expected_date || ''} onChange={(e) => { const n = [...regulatoryApprovals]; n[idx] = { ...n[idx], expected_date: e.target.value }; setRegulatoryApprovals(n); }} style={inputStyle} /></td>
+                          <td><FounderButton variant="danger" size="sm" type="button" onClick={() => setRegulatoryApprovals((p) => p.filter((_, i) => i !== idx))}>✕</FounderButton></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              ))}
-            </div>
-
-            <div style={{ marginBottom: '14px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: '#0f172a', marginBottom: '6px', flexWrap: 'wrap' }}>
-                <input type="checkbox" checked={pendingLitigationFlag} onChange={(e) => setPendingLitigationFlag(e.target.checked)} />
-                <span>Disclose any pending legal disputes, tax notices, or material litigation (#66)</span>
-                <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '4px', background: '#fef3c7', color: '#92400e' }}>
-                  POST_CONSENT (Masked in Public Summary)
-                </span>
-              </label>
-              {pendingLitigationFlag && (
-                <input type="text" value={pendingLitigationNote} onChange={(e) => setPendingLitigationNote(e.target.value)} placeholder="Provide case nature and estimated financial impact (restricted until mutual consent)" style={inputStyle} />
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+            {/* Tri-State Legal Disputes Declaration (never defaults unanswered to false) */}
+            <div style={{ marginBottom: '14px', padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>
+                  Pending Legal Disputes, Tax Notices, or Material Litigation
+                </span>
+                <FounderStatusBadge tone="amber">Details Hidden Until Approval</FounderStatusBadge>
+              </div>
+              <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', marginBottom: pendingLitigationFlag === true ? '10px' : 0 }}>
+                <label style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#334155' }}>
+                  <input type="radio" name="pendingLitigationChoice" checked={pendingLitigationFlag === null} onChange={() => setPendingLitigationFlag(null)} />
+                  Not yet answered
+                </label>
+                <label style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#166534', fontWeight: 600 }}>
+                  <input type="radio" name="pendingLitigationChoice" checked={pendingLitigationFlag === false} onChange={() => setPendingLitigationFlag(false)} />
+                  Confirmed: No pending disputes or notices
+                </label>
+                <label style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#991b1b', fontWeight: 600 }}>
+                  <input type="radio" name="pendingLitigationChoice" checked={pendingLitigationFlag === true} onChange={() => setPendingLitigationFlag(true)} />
+                  Yes — disclose dispute or notice
+                </label>
+              </div>
+              {pendingLitigationFlag === true && (
+                <input
+                  type="text"
+                  value={pendingLitigationNote}
+                  onChange={(e) => setPendingLitigationNote(e.target.value)}
+                  placeholder="Provide case nature and estimated financial impact (shared only after mutual consent and approval)"
+                  style={inputStyle}
+                />
+              )}
+            </div>
+
+            <div className="nv-fnd-three-col" style={{ marginBottom: '16px' }}>
               <div>
-                <label style={labelStyle}>Investor Governance / Veto Boundaries (#69)</label>
+                <label style={labelStyle}>Investor Governance / Veto Rights</label>
                 <input type="text" value={decisionVetoBoundaries} onChange={(e) => setDecisionVetoBoundaries(e.target.value)} placeholder="e.g. Quarterly MIS + capex > ₹10L requires partner consent" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Investor Information &amp; Audit Access Rights (#69)</label>
+                <label style={labelStyle}>Investor Information &amp; Audit Access</label>
                 <input type="text" value={auditRightsDetail} onChange={(e) => setAuditRightsDetail(e.target.value)} placeholder="e.g. Quarterly bank reconciliation & annual statutory audit review" style={inputStyle} />
               </div>
               <div>
-                <label style={labelStyle}>Dispute Resolution Mechanism &amp; Jurisdiction (#70)</label>
+                <label style={labelStyle}>Dispute Resolution &amp; Jurisdiction</label>
                 <select value={disputeResolutionMechanism} onChange={(e) => setDisputeResolutionMechanism(e.target.value)} style={inputStyle}>
                   <option value="">Select dispute mechanism...</option>
                   <option value="Mediation followed by Sole Arbitrator (Arbitration Act)">Mediation followed by Arbitration</option>
@@ -3251,80 +3557,83 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             </div>
 
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Risk Register, Likelihood, Impact (INR) &amp; Mitigations (#63–#65)</strong>
-                <button type="button" onClick={() => setRiskRows((p) => [...p, { category: 'Operational', description: '', mitigation: '', severity: 'MEDIUM', likelihood: 'MEDIUM', financial_impact_inr: null, assessment_basis: '' }])} style={{ padding: '5px 10px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>+ Add Risk Item</button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Risk Register, Estimated Impact &amp; Mitigations</strong>
+                <FounderButton variant="subtle" size="sm" type="button" onClick={() => setRiskRows((p) => [...p, { category: 'Operational', description: '', mitigation: '', severity: 'MEDIUM', likelihood: 'MEDIUM', financial_impact_inr: null, assessment_basis: '' }])}>+ Add Risk Item</FounderButton>
               </div>
               {riskRows.map((rk, i) => (
-                <div key={i} style={{ padding: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '10px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '0.9fr 1.3fr 1.3fr 0.7fr 0.7fr auto', gap: '8px', marginBottom: '8px' }}>
+                <div key={i} style={{ padding: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '10px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginBottom: '8px' }}>
                     <input type="text" value={rk.category} placeholder="Category" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], category: e.target.value }; setRiskRows(n); }} style={inputStyle} />
                     <input type="text" value={rk.description} placeholder="Risk description" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], description: e.target.value }; setRiskRows(n); }} style={inputStyle} />
                     <input type="text" value={rk.mitigation} placeholder="Mitigation plan" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], mitigation: e.target.value }; setRiskRows(n); }} style={inputStyle} />
                     <select value={rk.severity} aria-label="Severity" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], severity: e.target.value as RiskItemRow['severity'] }; setRiskRows(n); }} style={inputStyle}>
-                      <option value="LOW">Sev: LOW</option>
-                      <option value="MEDIUM">Sev: MED</option>
-                      <option value="HIGH">Sev: HIGH</option>
+                      <option value="LOW">Severity: Low</option>
+                      <option value="MEDIUM">Severity: Medium</option>
+                      <option value="HIGH">Severity: High</option>
                     </select>
                     <select value={rk.likelihood || 'MEDIUM'} aria-label="Likelihood" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], likelihood: e.target.value as RiskItemRow['likelihood'] }; setRiskRows(n); }} style={inputStyle}>
-                      <option value="LOW">Lik: LOW</option>
-                      <option value="MEDIUM">Lik: MED</option>
-                      <option value="HIGH">Lik: HIGH</option>
+                      <option value="LOW">Likelihood: Low</option>
+                      <option value="MEDIUM">Likelihood: Medium</option>
+                      <option value="HIGH">Likelihood: High</option>
                     </select>
-                    <button type="button" onClick={() => setRiskRows((p) => p.filter((_, idx) => idx !== i))} style={{ padding: '6px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', borderRadius: '6px', cursor: 'pointer' }}>✕</button>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '0.7fr 1.6fr', gap: '8px' }}>
-                    <input type="number" value={rk.financial_impact_inr ?? ''} placeholder="Est. Financial Impact (INR · #63)" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], financial_impact_inr: numOrNull(e.target.value) }; setRiskRows(n); }} style={inputStyle} />
-                    <input type="text" value={rk.assessment_basis || ''} placeholder="Assessment Basis / Historical Frequency (#64)" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], assessment_basis: e.target.value }; setRiskRows(n); }} style={inputStyle} />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr auto', gap: '8px', alignItems: 'center' }}>
+                    <input type="number" value={rk.financial_impact_inr ?? ''} placeholder="Est. Financial Impact (INR)" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], financial_impact_inr: numOrNull(e.target.value) }; setRiskRows(n); }} style={inputStyle} />
+                    <input type="text" value={rk.assessment_basis || ''} placeholder="Assessment basis / historical frequency" onChange={(e) => { const n = [...riskRows]; n[i] = { ...n[i], assessment_basis: e.target.value }; setRiskRows(n); }} style={inputStyle} />
+                    <FounderButton variant="danger" size="sm" type="button" onClick={() => setRiskRows((p) => p.filter((_, idx) => idx !== i))}>Remove</FounderButton>
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Evidence Claims (DEP-04 Separated) */}
+          {/* Evidence Claims */}
           <div style={cardBox}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '17px', color: '#0f172a' }}>Founder Evidence Claims (Pre-Diligence Submission)</h3>
-                <div style={{ fontSize: '12.5px', color: '#4c5262' }}>
-                  Claims are tagged as Submitted or Pending Proof. Independent platform verification occurs later under Reviewer Diligence.
+                <h3 style={{ margin: 0, fontSize: '16.5px', color: '#0f172a' }}>Supporting Documents &amp; Evidence Claims</h3>
+                <div style={{ fontSize: '12.5px', color: '#475569' }}>
+                  Claims are tagged as Submitted or Pending Proof. Independent platform verification occurs separately during Reviewer diligence.
                 </div>
               </div>
-              <button
+              <FounderButton
+                variant="primary"
+                size="sm"
                 type="button"
                 onClick={() => setShowAddEvidence(!showAddEvidence)}
-                style={{ padding: '7px 14px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
               >
                 + Add Evidence Claim
-              </button>
+              </FounderButton>
             </div>
 
             {showAddEvidence && (
               <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', marginBottom: '14px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '8px', marginBottom: '8px' }}>
+                <div className="nv-fnd-three-col" style={{ marginBottom: '8px' }}>
                   <input type="text" placeholder="Evidence claim title (e.g. FY24 Audited P&L)" value={newEvidenceLabel} onChange={(e) => setNewEvidenceLabel(e.target.value)} style={inputStyle} />
                   <input type="text" placeholder="Reporting period (e.g. FY24-25)" value={newEvidencePeriod} onChange={(e) => setNewEvidencePeriod(e.target.value)} style={inputStyle} />
                   <select value={newEvidenceStatus} onChange={(e) => setNewEvidenceStatus(e.target.value as 'SUPPORTED' | 'UNRESOLVED_CHECK')} style={inputStyle}>
-                    <option value="SUPPORTED">SUBMITTED (Proof Ready)</option>
-                    <option value="UNRESOLVED_CHECK">PENDING EVIDENCE</option>
+                    <option value="SUPPORTED">Submitted (Proof Ready)</option>
+                    <option value="UNRESOLVED_CHECK">Pending Proof</option>
                   </select>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr', gap: '8px', marginBottom: '10px' }}>
+                <div className="nv-fnd-three-col" style={{ marginBottom: '10px' }}>
                   <select value={newEvidenceClass} onChange={(e) => setNewEvidenceClass(e.target.value as 'HISTORICAL' | 'ESTIMATE' | 'PROJECTION')} style={inputStyle}>
-                    <option value="HISTORICAL">HISTORICAL</option>
-                    <option value="ESTIMATE">ESTIMATE</option>
-                    <option value="PROJECTION">PROJECTION</option>
+                    <option value="HISTORICAL">Historical Record</option>
+                    <option value="ESTIMATE">Management Estimate</option>
+                    <option value="PROJECTION">Forward Projection</option>
                   </select>
                   <select value={newEvidenceConf} onChange={(e) => setNewEvidenceConf(e.target.value as any)} style={inputStyle}>
-                    <option value="AUTHORIZED_INVESTOR">AUTHORIZED INVESTOR</option>
-                    <option value="POST_CONSENT">POST CONSENT</option>
-                    <option value="RESTRICTED_REVIEWER">RESTRICTED REVIEWER</option>
-                    <option value="PUBLIC_SUMMARY">PUBLIC SUMMARY</option>
+                    <option value="AUTHORIZED_INVESTOR">Visible to Matched Investors</option>
+                    <option value="POST_CONSENT">Disclosed After Approval</option>
+                    <option value="RESTRICTED_REVIEWER">Reviewer Confidential</option>
+                    <option value="PUBLIC_SUMMARY">Public Discovery Summary</option>
                   </select>
                   <input type="text" placeholder="Source reference or documentary note" value={newEvidenceNote} onChange={(e) => setNewEvidenceNote(e.target.value)} style={inputStyle} />
                 </div>
-                <button
+                <FounderButton
+                  variant="accent"
+                  size="sm"
                   type="button"
                   onClick={() => {
                     if (!newEvidenceLabel.trim()) return;
@@ -3345,31 +3654,32 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                     setNewEvidencePeriod('');
                     setShowAddEvidence(false);
                   }}
-                  style={{ padding: '7px 14px', background: '#15803d', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
                 >
                   Save Claim to Submission List
-                </button>
+                </FounderButton>
               </div>
             )}
 
             {evidenceItems.length === 0 ? (
-              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '8px', fontSize: '13px', color: '#475569' }}>
-                No documentary claims added yet. Click "+ Add Evidence Claim" to list financials, bank statements, or commercial agreements ready for review.
+              <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '13px', color: '#475569' }}>
+                No supporting documents or claims added yet. Add audited accounts, GST filings, or contracts ready for review.
               </div>
             ) : (
               evidenceItems.map((item, i) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px', marginBottom: '8px', gap: '10px', flexWrap: 'wrap' }}>
+                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '8px', gap: '10px', flexWrap: 'wrap' }}>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: '13.5px', color: '#0f172a' }}>{item.label}</div>
                     <div style={{ fontSize: '12px', color: '#475569' }}>
-                      {item.note || 'No source note'} · {item.data_classification || 'HISTORICAL'} · {item.confidentiality_level || 'AUTHORIZED_INVESTOR'}
+                      {item.note || 'No source note'} · {item.data_classification || 'HISTORICAL'} · {CONFIDENTIALITY_FRIENDLY_LABELS[item.confidentiality_level || 'AUTHORIZED_INVESTOR'] || 'Visible to Investors'}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '11px', fontWeight: 700, background: item.status === 'UNRESOLVED_CHECK' ? '#fffbeb' : '#eff6ff', color: item.status === 'UNRESOLVED_CHECK' ? '#92400e' : '#1e40af' }}>
-                      {item.status === 'UNRESOLVED_CHECK' ? 'PENDING PROOF' : 'SUBMITTED CLAIM'}
-                    </span>
-                    <button type="button" onClick={() => setEvidenceItems((p) => p.filter((_, idx) => idx !== i))} style={{ padding: '4px 8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '11.5px', borderRadius: '4px', cursor: 'pointer' }}>Remove</button>
+                    <FounderStatusBadge tone={item.status === 'UNRESOLVED_CHECK' ? 'amber' : 'blue'}>
+                      {item.status === 'UNRESOLVED_CHECK' ? 'Pending Proof' : 'Submitted Claim'}
+                    </FounderStatusBadge>
+                    <FounderButton variant="danger" size="sm" type="button" onClick={() => setEvidenceItems((p) => p.filter((_, idx) => idx !== i))}>
+                      Remove
+                    </FounderButton>
                   </div>
                 </div>
               ))
@@ -3378,70 +3688,58 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
         </div>
       )}
 
-      {/* STEP 7: REVIEW 10 SECTIONS, 14 METRICS, 5 READINESS INDICATORS & PREVIEW */}
+      {/* STEP 7: REVIEW YOUR VENTURE */}
       {step === 7 && (
         <div style={cardBox}>
-          {/* 5 Separate Readiness Indicators Strip */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '10px', marginBottom: '20px' }}>
-            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
-              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>1. Applicable Profile</div>
+          <div className="nv-fnd-readiness-grid" style={{ marginBottom: '18px' }}>
+            <div style={{ padding: '11px 13px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>1. Profile Completeness</div>
               <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '3px' }}>
                 {readiness.applicable_profile_completeness.completed_applicable}/{readiness.applicable_profile_completeness.total_applicable} blocks
               </div>
-              <div style={{ fontSize: '11.5px', color: '#64748b' }}>{readiness.applicable_profile_completeness.status_label}</div>
+              <div style={{ fontSize: '11.5px', color: '#475569' }}>{readiness.applicable_profile_completeness.status_label}</div>
             </div>
-            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
-              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>2. Financial Consistency</div>
+            <div style={{ padding: '11px 13px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>2. Financial Checks</div>
               <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '3px' }}>{readiness.financial_consistency.status}</div>
-              <div style={{ fontSize: '11.5px', color: '#64748b' }}>{readiness.financial_consistency.checks_passed}/{readiness.financial_consistency.total_checks} checks passed</div>
+              <div style={{ fontSize: '11.5px', color: '#475569' }}>{readiness.financial_consistency.checks_passed}/{readiness.financial_consistency.total_checks} checks passed</div>
             </div>
-            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
-              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>3. Evidence Claims</div>
+            <div style={{ padding: '11px 13px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>3. Supporting Docs</div>
               <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '3px' }}>{readiness.evidence_readiness.submitted_count} submitted</div>
-              <div style={{ fontSize: '11.5px', color: '#64748b' }}>{readiness.evidence_readiness.pending_count} pending proof</div>
+              <div style={{ fontSize: '11.5px', color: '#475569' }}>{readiness.evidence_readiness.pending_count} pending proof</div>
             </div>
-            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
-              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>4. Reviewer Status</div>
+            <div style={{ padding: '11px 13px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>4. Reviewer Status</div>
               <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '3px' }}>{readiness.independent_reviewer_verification.status_label}</div>
-              <div style={{ fontSize: '11.5px', color: '#64748b' }}>Platform-controlled</div>
+              <div style={{ fontSize: '11.5px', color: '#475569' }}>Assigned by Nivesha</div>
             </div>
-            <div style={{ padding: '10px 12px', background: readiness.submission_readiness.ready_for_review ? '#ecfdf5' : '#fffbeb', border: `1px solid ${readiness.submission_readiness.ready_for_review ? '#86efac' : '#fcd34d'}`, borderRadius: '8px' }}>
-              <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>5. Submission Readiness</div>
-              <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '3px' }}>
-                {readiness.submission_readiness.ready_for_review ? 'READY' : `${readiness.submission_readiness.blockers.length} blocker(s)`}
+            <div style={{ padding: '11px 13px', background: readiness.submission_readiness.ready_for_review ? '#f0fdf4' : '#fffbeb', border: `1px solid ${readiness.submission_readiness.ready_for_review ? '#bbf7d0' : '#fde68a'}`, borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>5. Review Readiness</div>
+              <div style={{ fontSize: '15px', fontWeight: 700, color: readiness.submission_readiness.ready_for_review ? '#15803d' : '#b45309', marginTop: '3px' }}>
+                {readiness.submission_readiness.ready_for_review ? 'Ready' : `${readiness.submission_readiness.blockers.length} item(s) to finish`}
               </div>
-              <div style={{ fontSize: '11.5px', color: '#64748b' }}>{readiness.submission_readiness.blockers[0] || 'Ready to save & submit'}</div>
+              <div style={{ fontSize: '11.5px', color: '#475569' }}>{readiness.submission_readiness.blockers[0] || 'Ready to save & submit'}</div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', flexWrap: 'wrap', gap: '10px' }}>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               {(['SECTIONS', 'METRICS', 'LIVE_CARD'] as const).map((t) => (
-                <button
+                <FounderButton
                   key={t}
+                  variant={step7ActiveTab === t ? 'primary' : 'secondary'}
+                  size="sm"
                   type="button"
                   onClick={() => setStep7ActiveTab(t)}
-                  style={{
-                    padding: '8px 15px',
-                    backgroundColor: step7ActiveTab === t ? '#0f172a' : '#ffffff',
-                    color: step7ActiveTab === t ? '#f5f5f7' : '#0f172a',
-                    border: '1px solid #0f172a',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
                 >
                   {t === 'SECTIONS' ? '10 Dossier Sections' : t === 'METRICS' ? '14 Financial Calculations' : 'Investor Card Preview'}
-                </button>
+                </FounderButton>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => setPreviewModalOpen(true)}
-              style={{ padding: '8px 16px', backgroundColor: '#f5f5f7', border: '1px solid #0066cc', color: '#0066cc', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
-            >
-              Open Full Investor Dossier Preview
-            </button>
+            <FounderButton variant="subtle" size="sm" type="button" onClick={() => setPreviewModalOpen(true)}>
+              Open Live Dossier Preview
+            </FounderButton>
           </div>
 
           {step7ActiveTab === 'LIVE_CARD' && (
@@ -3452,13 +3750,17 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
 
           {step7ActiveTab === 'METRICS' && (
             <div>
-              <div style={{ fontSize: '12.5px', color: '#475569', marginBottom: '12px' }}>
-                Computed client-side via Decimal-equivalent logic (<strong>CLIENT_MIRROR_PENDING_BACKEND</strong>) — locked metrics show explicit <code>INSUFFICIENT_INPUTS</code> or <code>INVALID_INPUTS</code> rather than hidden guesses.
+              <div style={{ marginBottom: '12px' }}>
+                <FounderNoticeBanner tone="info">
+                  Preview calculated client-side using your current entries (authoritative numbers are computed by the backend when saved). Metrics without required data display as missing inputs rather than guessed values.
+                </FounderNoticeBanner>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' }}>
                 {Object.entries(calculatedBundle.metrics).map(([key, item]) => (
-                  <div key={key} style={{ padding: '12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#334155', textTransform: 'uppercase' }}>{key.replace(/_/g, ' ')}</div>
+                  <div key={key} style={{ padding: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#334155' }}>
+                      {METRIC_FRIENDLY_NAMES[key] || key.replace(/_/g, ' ')}
+                    </div>
                     <div style={{ fontSize: '18px', fontWeight: 700, color: item.status === 'COMPUTED' ? '#0f172a' : '#64748b', margin: '4px 0' }}>
                       {item.status === 'COMPUTED' && item.value !== null
                         ? item.unit === 'INR'
@@ -3468,10 +3770,14 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                             : item.unit === 'YEARS'
                               ? `${item.value} yrs`
                               : `${item.value}x`
-                        : item.status}
+                        : item.status === 'INSUFFICIENT_INPUTS'
+                          ? 'Needs inputs'
+                          : item.status === 'NOT_APPLICABLE'
+                            ? 'Not applicable'
+                            : 'Check inputs'}
                     </div>
-                    <div style={{ fontSize: '10.5px', color: '#64748b' }}>
-                      {item.confidentiality} · {item.measurement_period}
+                    <div style={{ fontSize: '11px', color: '#64748b' }}>
+                      {CONFIDENTIALITY_FRIENDLY_LABELS[item.confidentiality] || item.confidentiality} · {item.measurement_period}
                     </div>
                   </div>
                 ))}
@@ -3480,22 +3786,22 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
           )}
 
           {step7ActiveTab === 'SECTIONS' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ padding: '10px 14px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', fontSize: '12.5px', color: '#1e40af' }}>
-                Auto-synchronized directly from authoritative structured inputs above. Confidential fields (`POST_CONSENT` / `RESTRICTED_REVIEWER`) stay automatically masked in shared summaries while optional Founder context below is preserved without silent overwrite.
-              </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <FounderNoticeBanner tone="info">
+                All 10 dossier sections stay synchronized with your inputs above. Confidential fields remain automatically masked before investor approval while your optional Founder notes below stay preserved separately.
+              </FounderNoticeBanner>
               {STANDARD_SECTION_META.map((sec) => {
                 const maskedList = dossierSync.masked_fields_by_section[sec.key] || [];
                 return (
-                  <div key={sec.key} style={{ padding: '14px 18px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px' }}>
+                  <div key={sec.key} style={{ padding: '14px 16px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '8px' }}>
                       <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a' }}>
                         {sec.num}. {sec.title}
                       </div>
                       {maskedList.length > 0 && (
-                        <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', background: '#fef3c7', color: '#92400e' }}>
-                          Confidential Masked: {maskedList.join(', ')}
-                        </span>
+                        <FounderStatusBadge tone="amber">
+                          Protected Before Approval ({maskedList.length})
+                        </FounderStatusBadge>
                       )}
                     </div>
                     <div style={{ fontSize: '13px', color: '#334155', lineHeight: 1.55, marginBottom: '8px' }}>
@@ -3504,7 +3810,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
                     <input
                       type="text"
                       value={founderNarratives[sec.key] || ''}
-                      placeholder="Optional Founder Additional Narrative (preserved separately without overwriting structured values)..."
+                      placeholder="Optional Founder Additional Narrative (saved separately from numeric figures)..."
                       onChange={(e) => setFounderNarratives((p) => ({ ...p, [sec.key]: e.target.value }))}
                       style={{ ...inputStyle, fontSize: '12.5px', background: '#ffffff' }}
                     />
@@ -3514,27 +3820,24 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             </div>
           )}
 
-          <div style={{ marginTop: '28px', display: 'flex', justifyContent: 'center', gap: '14px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setPreviewModalOpen(true)}
-              style={{ padding: '11px 24px', backgroundColor: '#ffffff', border: '1px solid #0066cc', color: '#0066cc', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}
-            >
+          <div style={{ marginTop: '24px', display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <FounderButton variant="secondary" type="button" onClick={() => setPreviewModalOpen(true)}>
               Preview Investor Dossier
-            </button>
-            <button
+            </FounderButton>
+            <FounderButton
+              variant="primary"
               type="button"
               onClick={handleSaveAndSubmit}
               disabled={saving}
-              style={{ padding: '11px 30px', backgroundColor: '#0f172a', color: '#ffffff', border: 'none', fontSize: '14.5px', fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer' }}
+              style={{ minHeight: '40px', padding: '0 24px', fontSize: '14px' }}
             >
               {saving ? 'Saving...' : dbDisconnected ? 'Save Dossier to Session Draft' : 'Save & Open Venture Dashboard'}
-            </button>
+            </FounderButton>
           </div>
         </div>
       )}
 
-      {/* Full-Screen Preview Modal (Contrast-Fixed Banner) */}
+      {/* Full-Screen Preview Modal */}
       {previewModalOpen && (
         <div style={{ position: 'relative', zIndex: 1100 }}>
           <div
@@ -3546,7 +3849,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
               zIndex: 1200,
               backgroundColor: '#0f172a',
               color: '#ffffff',
-              padding: '8px 22px',
+              padding: '8px 20px',
               borderRadius: '24px',
               boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
               fontSize: '13px',
@@ -3559,7 +3862,7 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             <span>Live Investor Preview Mode</span>
             <span style={{ color: '#64748b' }}>|</span>
             <span style={{ fontSize: '12px', color: '#cbd5e1' }}>
-              Reflects your real inputs — verification status stays {verificationStatus}.
+              Reflects your real inputs — status remains {verificationStatus}.
             </span>
             <button
               type="button"
@@ -3575,7 +3878,8 @@ export const FounderGuidedJourney: React.FC<FounderGuidedJourneyProps> = ({
             isOpen={previewModalOpen}
             onClose={() => setPreviewModalOpen(false)}
             onRequestConnection={() => {
-              alert('Preview Mode: Authenticated investors use this action to request a moderated introduction.');
+              setPreviewModalOpen(false);
+              setStatusBanner('Preview Mode: Authenticated investors use this button to request an introduction.');
             }}
           />
         </div>

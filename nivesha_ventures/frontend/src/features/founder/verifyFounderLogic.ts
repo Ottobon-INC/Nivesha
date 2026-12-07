@@ -34,12 +34,16 @@ import {
 } from './founderIntelligence.ts';
 import {
   clearFounderSessionState,
+  consumeFounderBuilderIntent,
   getFounderSessionState,
   listVentureSessionDrafts,
+  peekFounderBuilderIntent,
   saveOnboardingSessionDraft,
   saveVentureSessionDraft,
+  setFounderBuilderIntent,
   syncFounderSessionAccount,
 } from './founderSessionStore.ts';
+import { buildOfflinePreviewProjection } from './founderPreviewVisibility.ts';
 
 function assertEqual<T>(actual: T, expected: T, label: string): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -382,6 +386,62 @@ export function runFounderPureLogicChecks(): void {
   assertTrue(!dossier.structured_summaries.risks_and_dependencies.includes('CONFIDENTIAL SUIT #8812'), 'litigation details masked');
   assertTrue(!dossier.structured_summaries.evidence_and_next_steps.includes('Confidential Tax Audit 3CD'), 'POST_CONSENT evidence title masked');
   assertTrue(dossier.composed_sections.venture_overview.includes('Founder bespoke factory lineage paragraph preserved verbatim.'), 'Founder narrative preserved');
+
+  // Builder intent & multi-venture session isolation
+  syncFounderSessionAccount('fnd-multi');
+  setFounderBuilderIntent('fnd-multi', { mode: 'NEW_VENTURE', ventureId: null, initialStep: 1 });
+  assertEqual(peekFounderBuilderIntent('fnd-multi')?.mode, 'NEW_VENTURE', 'builder intent targets NEW_VENTURE');
+  const consumed = consumeFounderBuilderIntent('fnd-multi');
+  assertEqual(consumed?.ventureId, null, 'NEW_VENTURE never selects existing venture');
+  assertEqual(peekFounderBuilderIntent('fnd-multi'), null, 'intent cleared after consumption');
+  saveVentureSessionDraft('fnd-multi', { id: 'v-a' } as any, true);
+  saveVentureSessionDraft('fnd-multi', { id: 'v-b' } as any, true);
+  const stateMulti = getFounderSessionState('fnd-multi');
+  assertEqual(Object.keys(stateMulti?.venturesById || {}).length, 2, 'multiple drafts stay isolated in session');
+
+  // Offline preview projection enforces Level A/B/C visibility faithfully
+  const samplePreviewSource: any = {
+    id: 'v-prev-1',
+    company_name: 'Kaveri Foundry',
+    verification_status: 'DRAFT',
+    operating_track_record: {
+      annual_financials: [
+        {
+          period: 'FY25',
+          revenue_inr: { status: 'PROVIDED', value: 10000000, confidentiality: 'AUTHORIZED_INVESTOR' },
+          net_profit_inr: { status: 'PROVIDED', value: 1200000, confidentiality: 'POST_CONSENT' },
+        },
+      ],
+    },
+    growth_plan: { growth_drivers: { scenarios: { base: { projected_incremental_revenue_inr: 3000000 } } } },
+    arrangement_details: { capital_and_valuation: { cap_table: [{ holder: 'Founder', pct: 80 }] } },
+    continuity_plan: { founder_governance: { founder_ownership_pct: 80 } },
+    due_diligence_findings: { operational_reality: { status: 'VERIFIED', internal_notes: 'SECRET NOTE' } },
+    custom_answers: {
+      entity_metadata: { cin_llpin: 'U12345PN2020', gstin: '27AAAAA1234A1Z5' },
+      founder_evidence: {
+        claims: [
+          { claim_id: 'c1', label: 'Public Deck', confidentiality_level: 'AUTHORIZED_INVESTOR', submission_status: 'SUBMITTED' },
+          { claim_id: 'c2', label: 'Bank Log', confidentiality_level: 'POST_CONSENT', submission_status: 'SUBMITTED' },
+          { claim_id: 'c3', label: 'Reviewer Working Memo', confidentiality_level: 'RESTRICTED_REVIEWER', submission_status: 'SUBMITTED' },
+        ],
+      },
+    },
+  };
+  const preSim = buildOfflinePreviewProjection(samplePreviewSource, 'INVESTOR_PRE_CONSENT');
+  assertEqual(preSim.operating_track_record?.annual_financials?.[0]?.net_profit_inr?.value, null, 'pre-consent redacts net_profit');
+  assertEqual((preSim.growth_plan?.growth_drivers?.scenarios as any)?.redacted, true, 'pre-consent redacts growth scenarios');
+  assertEqual((preSim.arrangement_details?.capital_and_valuation?.cap_table || []).length, 0, 'pre-consent redacts cap table');
+  assertEqual(preSim.continuity_plan?.founder_governance?.founder_ownership_pct, null, 'pre-consent redacts founder_ownership_pct');
+  assertEqual((preSim.due_diligence_findings as any)?.operational_reality?.internal_notes, undefined, 'Level C internal_notes stripped');
+
+  const postSim = buildOfflinePreviewProjection(samplePreviewSource, 'INVESTOR_POST_CONSENT');
+  assertEqual(postSim.operating_track_record?.annual_financials?.[0]?.net_profit_inr?.value, 1200000, 'post-consent unlocks net_profit');
+  assertEqual(postSim.custom_answers?.founder_evidence?.claims?.[2]?.submission_status, 'REDACTED_PRE_CONSENT', 'post-consent keeps RESTRICTED_REVIEWER redacted');
+
+  const fullSim = buildOfflinePreviewProjection(samplePreviewSource, 'FOUNDER_FULL');
+  assertEqual(fullSim.continuity_plan?.founder_governance?.founder_ownership_pct, 80, 'founder full view preserves ownership');
+  assertEqual((fullSim.due_diligence_findings as any)?.operational_reality?.internal_notes, undefined, 'founder full view strips private reviewer notes');
 
   clearFounderSessionState();
 }

@@ -7,6 +7,13 @@ import {
 } from '../../shared/types';
 import { Api } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
+import './founderDesignSystem.css';
+import {
+  FounderButton,
+  FounderCard,
+  FounderNoticeBanner,
+  FounderStatusBadge,
+} from './components/FounderUI';
 import {
   CANONICAL_ONBOARDING_QUESTIONS,
   analyzeOnboardingClient,
@@ -14,11 +21,15 @@ import {
   normalizeCanonicalArrangement,
   CanonicalArrangement,
 } from './founderIntelligence';
+import { submitFounderOnboardingForVenture } from './founderApi';
 import {
+  consumeFounderBuilderIntent,
   getFounderSessionState,
   saveOnboardingSessionDraft,
   saveFounderProfileSessionDraft,
   isLikelyConnectionError,
+  setActiveVentureSelection,
+  setFounderBuilderIntent,
   syncFounderSessionAccount,
 } from './founderSessionStore';
 
@@ -532,10 +543,6 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
     if (!analysis) return;
 
     const resolved = resolveAnswersForSubmission(answers);
-    const derivedExpBucket =
-      resolved.experience_years !== undefined && resolved.experience_years !== null
-        ? deriveExperienceRangeBucket(Number(resolved.experience_years))
-        : null;
 
     saveOnboardingSessionDraft(currentUser.id, resolved, analysis, dbDisconnected);
     saveFounderProfileSessionDraft(
@@ -550,10 +557,12 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
         bio: currentUser.bio || null,
         role_archetype: resolved.role_archetype || null,
         experience_years:
-          resolved.experience_years !== undefined ? String(resolved.experience_years) : null,
+          resolved.experience_years !== undefined && resolved.experience_years !== null
+            ? String(resolved.experience_years)
+            : null,
         core_expertise: Array.isArray(resolved.core_expertise) ? resolved.core_expertise : [],
         continuity_backup_plan: resolved.continuity_backup_plan || null,
-        past_resilience_verified: derivedExpBucket === '3-5 yrs' || derivedExpBucket === '6-10 yrs' || derivedExpBucket === '10+ yrs',
+        past_resilience_verified: false,
         three_year_goal: resolved.three_year_goal || null,
         biggest_bottleneck: resolved.biggest_bottleneck || null,
         investor_involvement_pref: resolved.investor_involvement_pref || null,
@@ -578,7 +587,25 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
     try {
       setSubmitting(true);
       setError(null);
-      const res = await Api.submitOnboardingAnswers(resolved, analysis.founder_summary);
+      const intent = consumeFounderBuilderIntent(currentUser.id);
+      const targetVentureId = intent?.mode === 'EDIT_VENTURE' ? intent.ventureId : null;
+      const submitAnswers =
+        intent?.mode === 'NEW_VENTURE'
+          ? { ...resolved, create_new_venture: true }
+          : resolved;
+      const res = await submitFounderOnboardingForVenture(
+        submitAnswers,
+        analysis.founder_summary,
+        targetVentureId
+      );
+      if (res.venture_id) {
+        setActiveVentureSelection(currentUser.id, res.venture_id);
+        setFounderBuilderIntent(currentUser.id, {
+          mode: 'EDIT_VENTURE',
+          ventureId: res.venture_id,
+          initialStep: 1,
+        });
+      }
       onComplete({
         answers: resolved,
         analysis: res.analysis || analysis,
@@ -610,41 +637,36 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
 
   if (!currentUser) {
     return (
-      <div style={{ maxWidth: '640px', margin: '80px auto', textAlign: 'center', padding: '0 20px' }}>
-        <div className="eyebrow" style={{ marginBottom: '8px' }}>FOUNDER DISCOVERY</div>
-        <h2 style={{ fontSize: '32px', color: 'var(--bg-dark)', marginBottom: '12px' }}>
-          Structured Founder Onboarding
-        </h2>
-        <p style={{ fontSize: '15px', color: 'var(--text-muted)', marginBottom: '28px', lineHeight: 1.6 }}>
-          Sign in as a Founder to complete the 12-question discovery flow. Your registration name and
-          company are reused automatically, with zero duplicate forms.
-        </p>
-        <button
-          onClick={onOpenLogin}
-          style={{
-            padding: '13px 28px',
-            borderRadius: '8px',
-            background: 'var(--bg-dark)',
-            color: '#ffffff',
-            fontWeight: 600,
-            fontSize: '15px',
-            border: 'none',
-            cursor: 'pointer',
-          }}
+      <div className="nv-fnd-workspace" style={{ maxWidth: '700px', paddingTop: '56px' }}>
+        <FounderCard
+          title="Founder Discovery Onboarding"
+          subtitle="Sign in as a Founder to answer 12 quick questions. Your registration details are reused automatically."
         >
-          Sign In as Founder to Continue
-        </button>
+          <div style={{ marginTop: '8px' }}>
+            <FounderButton variant="primary" onClick={onOpenLogin}>
+              Sign In as Founder to Continue
+            </FounderButton>
+          </div>
+        </FounderCard>
       </div>
     );
   }
 
   if (loading || analyzing) {
     return (
-      <div style={{ minHeight: '65vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-        <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--bg-dark)', marginBottom: '6px' }}>
-          {analyzing ? 'Synthesizing your structured founder profile...' : 'Loading 12-Step Founder Discovery...'}
-        </div>
-        <div style={{ fontSize: '13px' }}>Preparing canonical inputs, ₹10L baseline check &amp; continuity insights</div>
+      <div className="nv-fnd-workspace" style={{ maxWidth: '700px', paddingTop: '64px' }}>
+        <FounderCard>
+          <div style={{ textAlign: 'center', padding: '24px 8px' }}>
+            <div style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a', marginBottom: '6px' }}>
+              {analyzing ? 'Preparing your onboarding summary...' : 'Loading Founder Onboarding...'}
+            </div>
+            <div style={{ fontSize: '13px', color: '#475569' }}>
+              {analyzing
+                ? 'Organizing your answers for the 7-step Story Builder.'
+                : 'Loading canonical questions and reusing existing profile inputs.'}
+            </div>
+          </div>
+        </FounderCard>
       </div>
     );
   }
@@ -659,48 +681,58 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
     ? withOtherOption((activeQuestion.options || []).map(normalizeOption))
     : [];
 
+  const categoryLabels: Record<string, string> = {
+    background: 'Founder Background',
+    experience: 'Execution & Continuity',
+    vision: 'Business Goals',
+    funding_intent: 'Capital & Structure',
+    expectations: 'Working Style & Reporting',
+  };
+
+  const activeCategoryLabel = activeQuestion
+    ? categoryLabels[activeQuestion.category] || 'Founder Discovery'
+    : 'Review & Confirm';
+
   return (
-    <div style={{ minHeight: 'calc(100vh - 80px)', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '32px 20px 64px', maxWidth: '800px', margin: '0 auto' }}>
-      {/* Reused Registration Identity Pill */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '10px',
-          padding: '10px 14px',
-          background: '#f8fafc',
-          border: '1px solid var(--border-light)',
-          borderRadius: '10px',
-          marginBottom: '18px',
-          fontSize: '12.5px',
-          color: 'var(--text-muted)',
-        }}
-      >
-        <div>
-          Account: <strong style={{ color: 'var(--bg-dark)' }}>{currentUser.full_name}</strong>
-          {currentUser.firm_or_company ? ` · ${currentUser.firm_or_company}` : ''}
-        </div>
-        <span
+    <div className="nv-fnd-workspace" style={{ maxWidth: '820px' }}>
+      {/* Reused Registration Identity Bar */}
+      <FounderCard compact style={{ marginBottom: '14px', background: '#f8fafc' }}>
+        <div
           style={{
-            padding: '2px 9px',
-            borderRadius: '999px',
-            fontWeight: 700,
-            fontSize: '11px',
-            background: dbDisconnected ? '#fffbeb' : '#f1f5f9',
-            color: dbDisconnected ? '#92400e' : '#334155',
-            border: `1px solid ${dbDisconnected ? '#fcd34d' : '#cbd5e1'}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '8px',
+            fontSize: '12.5px',
+            color: '#475569',
           }}
         >
-          {dbDisconnected ? 'Session Draft Mode (DB Disconnected)' : 'Canonical Reused Identity'}
-        </span>
-      </div>
+          <div>
+            Account: <strong style={{ color: '#0f172a' }}>{currentUser.full_name}</strong>
+            {currentUser.firm_or_company ? ` · ${currentUser.firm_or_company}` : ''}
+          </div>
+          <FounderStatusBadge tone={dbDisconnected ? 'amber' : 'blue'}>
+            {dbDisconnected ? 'Session Draft Mode (Offline)' : 'Profile Details Reused'}
+          </FounderStatusBadge>
+        </div>
+      </FounderCard>
 
-      {/* Top Progress Bar & Back Navigation */}
-      <div style={{ marginBottom: '22px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-          <button
+      {/* Top Navigation & Progress */}
+      <div style={{ marginBottom: '18px' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '10px',
+            marginBottom: '10px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <FounderButton
+            variant="subtle"
+            size="sm"
             type="button"
             onClick={() => {
               setValidationError(null);
@@ -711,81 +743,142 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                 onCancel();
               }
             }}
-            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '13.5px', cursor: 'pointer', padding: 0 }}
           >
             &larr; {currentStep > 0 ? 'Previous Question' : 'Back to Dashboard'}
-          </button>
-          <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--bg-dark)', letterSpacing: '0.04em' }}>
-            {isReviewStep ? 'STEP 13 OF 13 · PROFILE SYNTHESIS' : `STEP ${currentStep + 1} OF ${totalQuestions}`}
-          </span>
+          </FounderButton>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a' }}>
+              {isReviewStep
+                ? 'Final Review (Step 13 of 13)'
+                : `Question ${currentStep + 1} of ${totalQuestions}`}
+            </span>
+            <span style={{ fontSize: '12px', color: '#64748b' }}>({progressPct}%)</span>
+          </div>
         </div>
-        <div style={{ height: '6px', background: '#e5e7eb', borderRadius: '999px', overflow: 'hidden' }}>
-          <div style={{ width: `${progressPct}%`, height: '100%', background: 'var(--accent-gold)', transition: 'width 0.25s ease' }} />
+        <div
+          role="progressbar"
+          aria-valuenow={progressPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          style={{ height: '6px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}
+        >
+          <div
+            style={{
+              width: `${progressPct}%`,
+              height: '100%',
+              background: '#1d4ed8',
+              transition: 'width 220ms ease',
+            }}
+          />
         </div>
+        {totalQuestions > 0 && (
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '10px' }}>
+            {questions.map((q, idx) => {
+              const isCurrent = !isReviewStep && idx === currentStep;
+              const hasValue =
+                q.question_key === 'collateral_and_return'
+                  ? Boolean(answers.collateral_type || answers.equity_dilution_willingness)
+                  : answers[q.question_key] !== undefined &&
+                    answers[q.question_key] !== '' &&
+                    (!Array.isArray(answers[q.question_key]) || answers[q.question_key].length > 0);
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  title={`Jump to Question ${idx + 1}: ${q.label}`}
+                  onClick={() => {
+                    setValidationError(null);
+                    setShowFloorModal(false);
+                    setCurrentStep(idx);
+                  }}
+                  style={{
+                    minWidth: '28px',
+                    height: '24px',
+                    padding: '0 7px',
+                    borderRadius: '999px',
+                    border: isCurrent
+                      ? '1px solid #1d4ed8'
+                      : hasValue
+                        ? '1px solid #bfdbfe'
+                        : '1px solid #e2e8f0',
+                    background: isCurrent ? '#1d4ed8' : hasValue ? '#eff6ff' : '#ffffff',
+                    color: isCurrent ? '#ffffff' : hasValue ? '#1e40af' : '#64748b',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {statusNotice && (
-        <div style={{ padding: '10px 14px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', borderRadius: '8px', marginBottom: '16px', fontSize: '12.5px' }}>
-          {statusNotice}
+        <div style={{ marginBottom: '14px' }}>
+          <FounderNoticeBanner tone="warning">{statusNotice}</FounderNoticeBanner>
         </div>
       )}
 
       {error && (
-        <div style={{ padding: '12px 16px', background: '#fef2f2', border: '1px solid #fecaca', color: 'var(--accent-red)', borderRadius: '8px', marginBottom: '16px', fontSize: '13.5px' }}>
-          {error}
+        <div style={{ marginBottom: '14px' }}>
+          <FounderNoticeBanner tone="danger">{error}</FounderNoticeBanner>
         </div>
       )}
 
       {/* Non-blocking ₹10 Lakh Floor Notice */}
       {showFloorModal && (
-        <div style={{ padding: '24px', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '12px', marginBottom: '24px' }}>
-          <div style={{ fontSize: '15px', fontWeight: 700, color: '#92400e', marginBottom: '8px' }}>
-            ₹10 Lakh Platform Baseline Notice
-          </div>
-          <p style={{ fontSize: '14px', color: '#78350f', lineHeight: 1.55, marginBottom: '16px' }}>
-            You entered {formatINR(Number(answers.capital_target || 0))}. Nivesha Ventures specializes in
-            high-ticket opportunities starting at <strong>₹10,00,000 (₹10 Lakhs)</strong>. Would you like to
-            adjust your expansion scope to ₹10L+ or continue with this amount?
-          </p>
-          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => {
-                const updated = { ...answers, capital_target: 1000000 };
-                setAnswers(updated);
-                setShowFloorModal(false);
-                goNext(updated);
-              }}
-              style={{ padding: '10px 18px', borderRadius: '6px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, fontSize: '13.5px', border: 'none', cursor: 'pointer' }}
-            >
-              Adjust Scope to ₹10 Lakhs &amp; Continue
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowFloorModal(false);
-                if (currentStep + 1 < totalQuestions) setCurrentStep((s) => s + 1);
-                else runAnalysisAndGoToReview(answers);
-              }}
-              style={{ padding: '10px 18px', borderRadius: '6px', background: '#ffffff', color: '#92400e', border: '1px solid #f59e0b', fontWeight: 600, fontSize: '13.5px', cursor: 'pointer' }}
-            >
-              Keep Entered Amount &amp; Continue
-            </button>
-          </div>
+        <div style={{ marginBottom: '18px' }}>
+          <FounderCard title="₹10 Lakh Platform Baseline Notice" style={{ borderColor: '#fde68a', background: '#fffbeb' }}>
+            <p style={{ fontSize: '13.5px', color: '#78350f', lineHeight: 1.55, margin: '0 0 14px' }}>
+              You entered <strong>{formatINR(Number(answers.capital_target || 0))}</strong>. Nivesha Ventures
+              typically focuses on opportunities starting at <strong>₹10,00,000 (₹10 Lakhs)</strong>. You can adjust
+              to ₹10 Lakhs or continue with your entered amount.
+            </p>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <FounderButton
+                variant="primary"
+                type="button"
+                onClick={() => {
+                  const updated = { ...answers, capital_target: 1000000 };
+                  setAnswers(updated);
+                  setShowFloorModal(false);
+                  goNext(updated);
+                }}
+              >
+                Adjust Scope to ₹10 Lakhs &amp; Continue
+              </FounderButton>
+              <FounderButton
+                variant="secondary"
+                type="button"
+                onClick={() => {
+                  setShowFloorModal(false);
+                  if (currentStep + 1 < totalQuestions) setCurrentStep((s) => s + 1);
+                  else runAnalysisAndGoToReview(answers);
+                }}
+              >
+                Keep Entered Amount &amp; Continue
+              </FounderButton>
+            </div>
+          </FounderCard>
         </div>
       )}
 
-      {/* Active Question Card (Steps 1-12) */}
+      {/* Active Question Card (Questions 1–12) */}
       {activeQuestion && (
-        <div style={{ background: '#ffffff', border: '1px solid var(--border-light)', borderRadius: '16px', padding: '34px', boxShadow: 'var(--shadow-md)' }}>
-          <div className="eyebrow" style={{ marginBottom: '8px' }}>
-            {activeQuestion.category.replace(/_/g, ' ').toUpperCase()}
-            {activeQuestion.question_key === 'update_cadence' ? ' · MIS REPORTING ONLY (NOT CASH PAYOUTS)' : ''}
+        <FounderCard style={{ padding: '26px 28px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+            <FounderStatusBadge tone="blue">{activeCategoryLabel}</FounderStatusBadge>
+            {activeQuestion.question_key === 'update_cadence' && (
+              <FounderStatusBadge tone="neutral">Reporting schedule only (separate from investor payouts)</FounderStatusBadge>
+            )}
           </div>
-          <h1 style={{ fontSize: '26px', color: 'var(--bg-dark)', marginBottom: '10px', lineHeight: 1.25 }}>
+          <h1 style={{ fontSize: '23px', fontWeight: 700, color: '#0f172a', margin: '0 0 8px', lineHeight: 1.25 }}>
             {activeQuestion.question_key === 'collateral_and_return' ? q10Config.title : activeQuestion.label}
           </h1>
-          <p style={{ fontSize: '14.5px', color: 'var(--text-muted)', marginBottom: '26px', lineHeight: 1.55 }}>
+          <p style={{ fontSize: '13.5px', color: '#475569', margin: '0 0 22px', lineHeight: 1.55 }}>
             {activeQuestion.question_key === 'collateral_and_return' ? q10Config.subtitle : activeQuestion.description}
           </p>
 
@@ -797,9 +890,9 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                   display: 'grid',
                   gridTemplateColumns:
                     activeQuestion.ui_control_type === 'ab_binary'
-                      ? 'repeat(auto-fit, minmax(260px, 1fr))'
-                      : 'repeat(auto-fit, minmax(220px, 1fr))',
-                  gap: '14px',
+                      ? 'repeat(auto-fit, minmax(240px, 1fr))'
+                      : 'repeat(auto-fit, minmax(215px, 1fr))',
+                  gap: '10px',
                 }}
               >
                 {activeOptions.map((opt, idx) => {
@@ -811,37 +904,50 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                       onClick={() => handleSingleSelect(activeQuestion.question_key, opt.value, opt.value !== 'Other')}
                       style={{
                         textAlign: 'left',
-                        padding: '18px 20px',
-                        borderRadius: '12px',
-                        border: selected ? '2px solid var(--bg-dark)' : '1px solid var(--border-light)',
-                        background: selected ? '#f8fafc' : '#ffffff',
+                        padding: '14px 16px',
+                        borderRadius: '9px',
+                        border: selected ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                        background: selected ? '#eff6ff' : '#ffffff',
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
+                        transition: 'border-color 140ms ease, background-color 140ms ease',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '6px',
+                        gap: '4px',
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: '15.5px', fontWeight: 600, color: 'var(--bg-dark)' }}>{opt.label}</span>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', background: '#f1f5f9', padding: '2px 7px', borderRadius: '4px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '14.5px', fontWeight: 700, color: selected ? '#1e3a8a' : '#0f172a' }}>
+                          {opt.label}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            color: selected ? '#1d4ed8' : '#64748b',
+                            background: selected ? '#dbeafe' : '#f1f5f9',
+                            padding: '2px 7px',
+                            borderRadius: '4px',
+                          }}
+                        >
                           {idx + 1}
                         </span>
                       </div>
-                      {opt.hint && <span style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.4 }}>{opt.hint}</span>}
+                      {opt.hint && <span style={{ fontSize: '12.5px', color: '#475569', lineHeight: 1.4 }}>{opt.hint}</span>}
                     </button>
                   );
                 })}
               </div>
 
               {answers[activeQuestion.question_key] === 'Other' && (
-                <div style={{ marginTop: '20px', padding: '16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid var(--border-light)' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-                    Please specify your answer:
+                <div style={{ marginTop: '16px', padding: '14px', background: '#f8fafc', borderRadius: '9px', border: '1px solid #e2e8f0' }}>
+                  <label className="nv-fnd-label" htmlFor="onboarding-other-input">
+                    Please specify your answer
                   </label>
                   <input
+                    id="onboarding-other-input"
                     ref={otherInputRef}
                     type="text"
+                    className="nv-fnd-input"
                     value={answers[`${activeQuestion.question_key}_other`] || ''}
                     onChange={(e) => {
                       setValidationError(null);
@@ -851,23 +957,11 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                       }));
                     }}
                     placeholder="Type your custom answer here..."
-                    style={{
-                      width: '100%',
-                      padding: '12px 14px',
-                      fontSize: '14.5px',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      marginBottom: '14px',
-                      boxSizing: 'border-box',
-                    }}
+                    style={{ marginBottom: '12px' }}
                   />
-                  <button
-                    type="button"
-                    onClick={() => goNext()}
-                    style={{ padding: '11px 24px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, fontSize: '14px', border: 'none', cursor: 'pointer' }}
-                  >
+                  <FounderButton variant="primary" type="button" onClick={() => goNext()}>
                     Continue &rarr;
-                  </button>
+                  </FounderButton>
                 </div>
               )}
             </div>
@@ -876,7 +970,7 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
           {/* 2. Multi-Select Tap Cards */}
           {activeQuestion.ui_control_type === 'multi_tap_cards' && (
             <div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '18px' }}>
                 {activeOptions.map((opt, idx) => {
                   const current: string[] = Array.isArray(answers[activeQuestion.question_key])
                     ? answers[activeQuestion.question_key]
@@ -888,17 +982,17 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                       type="button"
                       onClick={() => handleMultiToggle(activeQuestion.question_key, opt.value)}
                       style={{
-                        padding: '13px 18px',
-                        borderRadius: '10px',
-                        border: selected ? '2px solid var(--bg-dark)' : '1px solid var(--border-light)',
-                        background: selected ? 'var(--bg-dark)' : '#ffffff',
-                        color: selected ? '#ffffff' : 'var(--bg-dark)',
+                        padding: '10px 15px',
+                        borderRadius: '8px',
+                        border: selected ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                        background: selected ? '#0f172a' : '#ffffff',
+                        color: selected ? '#ffffff' : '#0f172a',
                         fontWeight: 600,
-                        fontSize: '14px',
+                        fontSize: '13.5px',
                         cursor: 'pointer',
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '8px',
+                        gap: '7px',
                       }}
                     >
                       <span>{selected ? '✓' : `${idx + 1}.`}</span>
@@ -910,13 +1004,15 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
 
               {Array.isArray(answers[activeQuestion.question_key]) &&
                 answers[activeQuestion.question_key].includes('Other') && (
-                  <div style={{ marginBottom: '20px', padding: '16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid var(--border-light)' }}>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-                      Specify your other capability / use of funds:
+                  <div style={{ marginBottom: '16px', padding: '14px', background: '#f8fafc', borderRadius: '9px', border: '1px solid #e2e8f0' }}>
+                    <label className="nv-fnd-label" htmlFor="onboarding-multi-other">
+                      Specify your other choice
                     </label>
                     <input
+                      id="onboarding-multi-other"
                       ref={otherInputRef}
                       type="text"
+                      className="nv-fnd-input"
                       value={answers[`${activeQuestion.question_key}_other`] || ''}
                       onChange={(e) => {
                         setValidationError(null);
@@ -926,29 +1022,17 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                         }));
                       }}
                       placeholder="Type your custom answer here..."
-                      style={{
-                        width: '100%',
-                        padding: '12px 14px',
-                        fontSize: '14.5px',
-                        borderRadius: '8px',
-                        border: '1px solid #cbd5e1',
-                        boxSizing: 'border-box',
-                      }}
                     />
                   </div>
                 )}
 
-              <button
-                type="button"
-                onClick={() => goNext()}
-                style={{ padding: '12px 26px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, fontSize: '14.5px', border: 'none', cursor: 'pointer' }}
-              >
+              <FounderButton variant="primary" type="button" onClick={() => goNext()}>
                 Continue &rarr;
-              </button>
+              </FounderButton>
             </div>
           )}
 
-          {/* 3. Numeric Presets + Exact Entry (supports both Q2 Experience Years & Q7 Capital Target with ZERO defaults) */}
+          {/* 3. Numeric Presets + Exact Entry (Q2 Experience Years & Q7 Capital Target) */}
           {activeQuestion.ui_control_type === 'numeric_presets' && (() => {
             const key = activeQuestion.question_key;
             const isExperience = key === 'experience_years';
@@ -965,7 +1049,7 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
 
             return (
               <div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '20px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
                   {activeOptions
                     .filter((opt) => (isExperience ? opt.value !== 'Other' : true))
                     .map((opt) => {
@@ -988,13 +1072,13 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                             }
                           }}
                           style={{
-                            padding: '11px 18px',
+                            padding: '9px 15px',
                             borderRadius: '999px',
-                            border: selected ? '2px solid var(--bg-dark)' : '1px solid var(--border-light)',
-                            background: selected ? 'var(--bg-dark)' : '#f8fafc',
-                            color: selected ? '#ffffff' : 'var(--bg-dark)',
+                            border: selected ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                            background: selected ? '#0f172a' : '#f8fafc',
+                            color: selected ? '#ffffff' : '#0f172a',
                             fontWeight: 700,
-                            fontSize: '14px',
+                            fontSize: '13.5px',
                             cursor: 'pointer',
                           }}
                         >
@@ -1005,35 +1089,38 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                 </div>
 
                 {!isExperience && answers[modeKey] === 'Other' && (
-                  <div style={{ marginBottom: '18px', padding: '14px 16px', background: '#f8fafc', borderRadius: '10px', border: '1px solid var(--border-light)' }}>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-                      Custom Capital Note / Tranche Details:
+                  <div style={{ marginBottom: '16px', padding: '14px', background: '#f8fafc', borderRadius: '9px', border: '1px solid #e2e8f0' }}>
+                    <label className="nv-fnd-label" htmlFor="onboarding-capital-note">
+                      Custom Capital Note / Tranche Details
                     </label>
                     <input
+                      id="onboarding-capital-note"
                       ref={otherInputRef}
                       type="text"
+                      className="nv-fnd-input"
                       value={answers.capital_target_other || ''}
                       onChange={(e) => {
                         setValidationError(null);
                         setAnswers((prev) => ({ ...prev, capital_target_other: e.target.value }));
                       }}
                       placeholder="e.g., ₹75L in 2 tranches (₹40L upfront + ₹35L milestone)"
-                      style={{ width: '100%', padding: '11px 14px', fontSize: '14px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
                     />
                   </div>
                 )}
 
-                <div style={{ marginBottom: '24px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '8px' }}>
-                    {isExperience ? 'Exact Years of Experience (Integer)' : 'Exact Capital Amount (INR)'}
+                <div style={{ marginBottom: '20px' }}>
+                  <label className="nv-fnd-label" htmlFor="onboarding-numeric-input">
+                    {isExperience ? 'Exact Years of Experience (enter 0 if starting fresh)' : 'Exact Capital Amount (INR)'}
                   </label>
                   <input
+                    id="onboarding-numeric-input"
                     type="number"
+                    className="nv-fnd-input"
                     min={isExperience ? 0 : 100000}
                     max={isExperience ? 75 : undefined}
                     step={isExperience ? 1 : 50000}
                     value={numericVal}
-                    placeholder={activeQuestion.placeholder || (isExperience ? 'Enter exact integer years (e.g. 6)' : 'Enter exact INR amount')}
+                    placeholder={activeQuestion.placeholder || (isExperience ? 'e.g. 6' : 'Enter exact INR amount')}
                     onChange={(e) => {
                       setValidationError(null);
                       const v = e.target.value;
@@ -1042,34 +1129,34 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                         [key]: v === '' ? undefined : Number(v),
                       }));
                     }}
-                    style={{ width: '100%', padding: '14px 16px', fontSize: '18px', fontWeight: 700, borderRadius: '10px', border: '1px solid var(--border-light)', boxSizing: 'border-box' }}
+                    style={{ fontSize: '17px', fontWeight: 700, padding: '12px 14px' }}
                   />
-                  <div style={{ marginTop: '8px', fontSize: '13px', color: 'var(--text-muted)' }}>
+                  <div style={{ marginTop: '7px', fontSize: '12.5px', color: '#475569' }}>
                     {isExperience ? (
                       derivedBucket ? (
-                        <span>Derived experience bracket: <strong style={{ color: 'var(--bg-dark)' }}>{derivedBucket}</strong></span>
+                        <span>
+                          Experience bracket (self-reported): <strong style={{ color: '#0f172a' }}>{derivedBucket}</strong>
+                        </span>
                       ) : (
-                        <span>Enter exact years — never estimated from midpoint ranges.</span>
+                        <span>Enter your actual years in this field; zero (0) is completely valid.</span>
                       )
                     ) : numericVal !== '' ? (
-                      <span>Formatted: <strong style={{ color: 'var(--bg-dark)' }}>{formatINR(Number(numericVal))}</strong></span>
+                      <span>
+                        Formatted: <strong style={{ color: '#0f172a' }}>{formatINR(Number(numericVal))}</strong>
+                      </span>
                     ) : (
-                      <span>No pre-filled capital amount — enter your authentic capital need.</span>
+                      <span>Enter your exact funding target in INR.</span>
                     )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => goNext()}
-                  style={{ padding: '12px 26px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, fontSize: '14.5px', border: 'none', cursor: 'pointer' }}
-                >
+                <FounderButton variant="primary" type="button" onClick={() => goNext()}>
                   Continue &rarr;
-                </button>
+                </FounderButton>
               </div>
             );
           })()}
 
-          {/* 4. Arrangement-Adaptive Q10 (Zero pre-filled 14% / Clean-Title Land) */}
+          {/* 4. Arrangement-Adaptive Q10 */}
           {activeQuestion.ui_control_type === 'conditional_collateral_slider' && (() => {
             const adaptiveOpts = withOtherOption(q10Config.options);
             const selectedPrimary = answers[q10Config.primaryField];
@@ -1079,10 +1166,10 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
 
             return (
               <div>
-                <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '10px' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', marginBottom: '10px' }}>
                   {q10Config.primaryLabel} ({chosenArrangement.replace(/_/g, ' ')})
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: '12px', marginBottom: '20px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: '10px', marginBottom: '18px' }}>
                   {adaptiveOpts.map((opt) => {
                     const selected = selectedPrimary === opt.value;
                     return (
@@ -1098,28 +1185,32 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                         }}
                         style={{
                           textAlign: 'left',
-                          padding: '15px',
-                          borderRadius: '10px',
-                          border: selected ? '2px solid var(--bg-dark)' : '1px solid var(--border-light)',
-                          background: selected ? '#f8fafc' : '#ffffff',
+                          padding: '13px 15px',
+                          borderRadius: '9px',
+                          border: selected ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                          background: selected ? '#eff6ff' : '#ffffff',
                           cursor: 'pointer',
                         }}
                       >
-                        <div style={{ fontWeight: 600, fontSize: '14px', color: 'var(--bg-dark)', marginBottom: '4px' }}>{opt.label}</div>
-                        {opt.hint && <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{opt.hint}</div>}
+                        <div style={{ fontWeight: 700, fontSize: '13.5px', color: selected ? '#1e3a8a' : '#0f172a', marginBottom: '3px' }}>
+                          {opt.label}
+                        </div>
+                        {opt.hint && <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.4 }}>{opt.hint}</div>}
                       </button>
                     );
                   })}
                 </div>
 
                 {selectedPrimary === 'Other' && (
-                  <div style={{ marginBottom: '20px', padding: '16px', background: '#f8fafc', borderRadius: '10px', border: '1px solid var(--border-light)' }}>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-                      Describe your preferred {q10Config.primaryLabel.toLowerCase()}:
+                  <div style={{ marginBottom: '16px', padding: '14px', background: '#f8fafc', borderRadius: '9px', border: '1px solid #e2e8f0' }}>
+                    <label className="nv-fnd-label" htmlFor="onboarding-q10-other">
+                      Describe your preferred {q10Config.primaryLabel.toLowerCase()}
                     </label>
                     <input
+                      id="onboarding-q10-other"
                       ref={otherInputRef}
                       type="text"
+                      className="nv-fnd-input"
                       value={answers[`${q10Config.primaryField}_other`] || ''}
                       onChange={(e) => {
                         setValidationError(null);
@@ -1129,17 +1220,14 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                         }));
                       }}
                       placeholder="Specify custom security, royalty terms, or dilution preference..."
-                      style={{ width: '100%', padding: '12px 14px', fontSize: '14px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
                     />
                   </div>
                 )}
 
                 {q10Config.showDilutionStance && (
-                  <div style={{ marginBottom: '22px' }}>
-                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-                      Equity Kicker / Conversion Stance (Optional)
-                    </div>
-                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <div style={{ marginBottom: '18px' }}>
+                    <div className="nv-fnd-label">Equity Kicker / Conversion Stance (Optional)</div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       {['Open to Minority Kicker', 'Warrant / Milestone Conversion', 'Zero Permanent Dilution'].map((stance) => {
                         const active = answers.equity_dilution_willingness === stance;
                         return (
@@ -1148,12 +1236,12 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                             type="button"
                             onClick={() => setAnswers((prev) => ({ ...prev, equity_dilution_willingness: stance }))}
                             style={{
-                              padding: '9px 15px',
-                              borderRadius: '8px',
-                              border: active ? '2px solid var(--bg-dark)' : '1px solid var(--border-light)',
-                              background: active ? 'var(--bg-dark)' : '#fff',
-                              color: active ? '#fff' : 'var(--bg-dark)',
-                              fontSize: '13px',
+                              padding: '8px 13px',
+                              borderRadius: '7px',
+                              border: active ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                              background: active ? '#0f172a' : '#ffffff',
+                              color: active ? '#ffffff' : '#0f172a',
+                              fontSize: '12.5px',
                               fontWeight: 600,
                               cursor: 'pointer',
                             }}
@@ -1167,13 +1255,13 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                 )}
 
                 {q10Config.showReturnRate && (
-                  <div style={{ marginBottom: '26px', padding: '18px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '10px', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--bg-dark)' }}>
+                  <div style={{ marginBottom: '20px', padding: '14px 16px', background: '#f8fafc', borderRadius: '9px', border: '1px solid #e2e8f0' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
+                      <label className="nv-fnd-label" htmlFor="onboarding-return-rate" style={{ margin: 0 }}>
                         {q10Config.returnLabel}
-                      </span>
-                      <span style={{ fontSize: '16px', fontWeight: 700, color: 'var(--bg-dark)' }}>
-                        {hasRate ? `${rawRate}% p.a.` : 'Not set yet'}
+                      </label>
+                      <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+                        {hasRate ? `${rawRate}% p.a.` : 'Optional'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
@@ -1185,12 +1273,12 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                             type="button"
                             onClick={() => setAnswers((prev) => ({ ...prev, offered_return_rate: pct }))}
                             style={{
-                              padding: '6px 12px',
+                              padding: '5px 11px',
                               borderRadius: '999px',
-                              border: active ? '2px solid var(--bg-dark)' : '1px solid #cbd5e1',
-                              background: active ? 'var(--bg-dark)' : '#ffffff',
-                              color: active ? '#ffffff' : 'var(--bg-dark)',
-                              fontSize: '12.5px',
+                              border: active ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                              background: active ? '#0f172a' : '#ffffff',
+                              color: active ? '#ffffff' : '#0f172a',
+                              fontSize: '12px',
                               fontWeight: 600,
                               cursor: 'pointer',
                             }}
@@ -1200,30 +1288,25 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                         );
                       })}
                       {hasRate && (
-                        <button
+                        <FounderButton
+                          variant="subtle"
+                          size="sm"
                           type="button"
                           onClick={() => setAnswers((prev) => ({ ...prev, offered_return_rate: undefined }))}
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: '999px',
-                            border: '1px solid #e2e8f0',
-                            background: '#ffffff',
-                            color: 'var(--text-muted)',
-                            fontSize: '12px',
-                            cursor: 'pointer',
-                          }}
                         >
                           Clear
-                        </button>
+                        </FounderButton>
                       )}
                     </div>
                     <input
+                      id="onboarding-return-rate"
                       type="number"
+                      className="nv-fnd-input"
                       min={q10Config.returnMin || 6}
                       max={q10Config.returnMax || 36}
                       step={0.5}
                       value={hasRate ? Number(rawRate) : ''}
-                      placeholder="Leave blank if to be structured in Step 3"
+                      placeholder="Leave blank if to be finalized in Story Builder Step 3"
                       onChange={(e) => {
                         const v = e.target.value;
                         setAnswers((prev) => ({
@@ -1231,106 +1314,100 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                           offered_return_rate: v === '' ? undefined : Number(v),
                         }));
                       }}
-                      style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box' }}
                     />
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => goNext()}
-                  style={{ padding: '12px 26px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, fontSize: '14.5px', border: 'none', cursor: 'pointer' }}
-                >
+                <FounderButton variant="primary" type="button" onClick={() => goNext()}>
                   Continue &rarr;
-                </button>
+                </FounderButton>
               </div>
             );
           })()}
 
           {validationError && (
-            <div style={{ marginTop: '16px', padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', color: '#991b1b', fontSize: '13px', fontWeight: 500 }}>
-              {validationError}
+            <div style={{ marginTop: '14px' }}>
+              <FounderNoticeBanner tone="danger">{validationError}</FounderNoticeBanner>
             </div>
           )}
 
-          <div style={{ marginTop: '20px', fontSize: '12px', color: 'var(--text-muted)' }}>
-            Tip: Use number keys <strong>1–{activeOptions.length}</strong> for quick selection, or press <strong>Enter</strong> to advance.
+          <div style={{ marginTop: '16px', fontSize: '12px', color: '#64748b' }}>
+            Tip: Press keys <strong>1–{activeOptions.length}</strong> for quick selection, or <strong>Enter</strong> to continue.
           </div>
-        </div>
+        </FounderCard>
       )}
 
-      {/* Step 13: Structured Founder Profile Synthesis */}
+      {/* Step 13: Compact Review & Submit */}
       {isReviewStep && analysis && (
-        <div style={{ background: '#ffffff', border: '1px solid var(--border-light)', borderRadius: '16px', padding: '34px', boxShadow: 'var(--shadow-md)' }}>
-          <div className="eyebrow" style={{ marginBottom: '6px' }}>STRUCTURED PROFILE SYNTHESIS · STEP 13</div>
-          <h1 style={{ fontSize: '26px', color: 'var(--bg-dark)', marginBottom: '14px' }}>
-            Review Your Founder Discovery Answers
-          </h1>
-
-          <div style={{ padding: '18px 20px', background: '#f8fafc', borderRadius: '10px', borderLeft: '4px solid var(--accent-gold)', fontSize: '14.5px', lineHeight: 1.6, color: 'var(--bg-dark)', marginBottom: '22px' }}>
-            {analysis.founder_summary}
+        <FounderCard
+          title="Review Your Onboarding Answers"
+          subtitle="Check your responses before moving to the 7-step Venture Story Builder. Tap any answer chip to edit."
+          style={{ padding: '26px 28px' }}
+        >
+          <div style={{ marginBottom: '16px' }}>
+            <FounderNoticeBanner tone="info" title="Summary Preview">
+              {analysis.founder_summary}
+            </FounderNoticeBanner>
           </div>
 
           {analysis.value_discovery_tips.length > 0 && (
-            <div style={{ padding: '16px 18px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', marginBottom: '16px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: '#1e40af', marginBottom: '6px' }}>
-                Structuring &amp; Value-Protection Notes
-              </div>
-              {analysis.value_discovery_tips.map((tip, i) => (
-                <p key={i} style={{ fontSize: '13.5px', color: '#1e3a8a', margin: '4px 0', lineHeight: 1.5 }}>
-                  {tip}
-                </p>
-              ))}
+            <div style={{ marginBottom: '14px' }}>
+              <FounderNoticeBanner tone="info" title="Structuring Notes">
+                {analysis.value_discovery_tips.map((tip, i) => (
+                  <div key={i} style={{ marginTop: i > 0 ? '4px' : 0 }}>
+                    {tip}
+                  </div>
+                ))}
+              </FounderNoticeBanner>
             </div>
           )}
 
           {analysis.detected_conflicts.length > 0 && (
-            <div style={{ padding: '16px 18px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', marginBottom: '16px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: '#991b1b', marginBottom: '6px' }}>
-                Risk &amp; Trade-Off Checks
-              </div>
-              {analysis.detected_conflicts.map((conflict, i) => (
-                <p key={i} style={{ fontSize: '13.5px', color: '#7f1d1d', margin: '4px 0', lineHeight: 1.5 }}>
-                  • {conflict}
-                </p>
-              ))}
+            <div style={{ marginBottom: '14px' }}>
+              <FounderNoticeBanner tone="warning" title="Points to Address in Story Builder">
+                {analysis.detected_conflicts.map((conflict, i) => (
+                  <div key={i} style={{ marginTop: i > 0 ? '4px' : 0 }}>
+                    • {conflict}
+                  </div>
+                ))}
+              </FounderNoticeBanner>
             </div>
           )}
 
           {analysis.reality_check_chips.length > 0 && (
-            <div style={{ marginBottom: '22px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-                Budget Items to Account For in Your Story Builder
+            <div style={{ marginBottom: '18px' }}>
+              <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a', marginBottom: '8px' }}>
+                Budget Reminders for Step 5
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                 {analysis.reality_check_chips.map((chip, i) => (
-                  <span key={i} style={{ padding: '7px 12px', borderRadius: '999px', background: '#fef3c7', color: '#92400e', fontSize: '12.5px', fontWeight: 600 }}>
+                  <FounderStatusBadge key={i} tone="amber">
                     {chip}
-                  </span>
+                  </FounderStatusBadge>
                 ))}
               </div>
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px', marginBottom: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px', marginBottom: '18px' }}>
             <div style={{ padding: '12px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '12.5px' }}>
-              <div style={{ fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '4px' }}>Authoritative Storage: Founder Profile</div>
-              <div style={{ color: 'var(--text-muted)' }}>
-                Role, Exact Experience ({answers.experience_years ?? '—'} yrs), Capabilities, Continuity Plan, 3-Year Goal, Bottleneck, Investor Style &amp; MIS Cadence.
+              <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>Saved to Founder Profile (Self-Reported)</div>
+              <div style={{ color: '#475569' }}>
+                Role, Exact Experience ({answers.experience_years ?? 'Not set'} yrs), Capabilities, Continuity Backup, 3-Year Goal, Bottleneck, Investor Style &amp; Reporting Cadence. Independent checks remain Reviewer-controlled.
               </div>
             </div>
             <div style={{ padding: '12px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '12.5px' }}>
-              <div style={{ fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '4px' }}>Pre-Filled into Story Builder</div>
-              <div style={{ color: 'var(--text-muted)' }}>
-                Capital Target, Capital Uses, Proposed Arrangement &amp; Arrangement Terms — shared cleanly without duplicate questions.
+              <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>Pre-Filled into Story Builder</div>
+              <div style={{ color: '#475569' }}>
+                Capital Target, Use of Funds, Proposed Arrangement &amp; Terms carry directly into your venture setup without repeating questions.
               </div>
             </div>
           </div>
 
-          {/* Tap-to-Edit Pills */}
-          <div style={{ marginBottom: '28px' }}>
-            <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '10px' }}>
-              Tap any pill to jump back and edit:
+          {/* Compact Tap-to-Edit Answer Chips */}
+          <div style={{ marginBottom: '22px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 600, color: '#64748b', marginBottom: '8px' }}>
+              Tap any answer to edit:
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
               {questions.map((q, idx) => {
@@ -1338,7 +1415,7 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                 let displayVal: any = resolved[q.question_key];
                 if (q.question_key === 'experience_years') {
                   displayVal =
-                    resolved.experience_years !== undefined
+                    resolved.experience_years !== undefined && resolved.experience_years !== null
                       ? `${resolved.experience_years} yrs (${resolved.experience_bucket || 'exact'})`
                       : 'Not set';
                 } else if (q.question_key === 'capital_target') {
@@ -1363,45 +1440,36 @@ export const FounderOnboarding: React.FC<FounderOnboardingProps> = ({
                     type="button"
                     onClick={() => setCurrentStep(idx)}
                     style={{
-                      padding: '6px 12px',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border-light)',
+                      padding: '6px 11px',
+                      borderRadius: '7px',
+                      border: '1px solid #cbd5e1',
                       background: '#ffffff',
-                      fontSize: '12.5px',
-                      color: 'var(--bg-dark)',
+                      fontSize: '12px',
+                      color: '#0f172a',
                       cursor: 'pointer',
                     }}
                   >
-                    <strong>{idx + 1}.</strong> {String(displayVal || 'Not set')}
+                    <strong>Q{idx + 1}:</strong> {String(displayVal || 'Not set')}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <button
+          <FounderButton
+            variant="primary"
             type="button"
             disabled={submitting}
             onClick={handleConfirmAndContinue}
-            style={{
-              width: '100%',
-              padding: '14px 24px',
-              borderRadius: '10px',
-              background: 'var(--bg-dark)',
-              color: '#ffffff',
-              fontWeight: 700,
-              fontSize: '15px',
-              border: 'none',
-              cursor: submitting ? 'not-allowed' : 'pointer',
-            }}
+            style={{ width: '100%', minHeight: '42px', fontSize: '14px' }}
           >
             {submitting
               ? 'Saving Discovery...'
               : dbDisconnected
-                ? 'Save Session Draft & Continue to 7-Step Story Builder →'
+                ? 'Save Session Draft & Continue to Story Builder →'
                 : 'Confirm & Continue to 7-Step Story Builder →'}
-          </button>
-        </div>
+          </FounderButton>
+        </FounderCard>
       )}
     </div>
   );

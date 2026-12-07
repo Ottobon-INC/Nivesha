@@ -1,9 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.models.database import get_db
-from app.models.models import OnboardingQuestion, FounderProfile, Venture, User, UserRole
+from app.models.models import (
+    OnboardingQuestion,
+    FounderProfile,
+    Venture,
+    VerificationStatus,
+    User,
+    UserRole,
+)
 from app.schemas.schemas import (
     OnboardingQuestionResponse,
     OnboardingAnswerSubmission,
@@ -15,10 +22,12 @@ from app.schemas.schemas import (
 from app.services.ai_service import AIAssistantService
 from app.api.auth import get_current_user
 from app.api.ventures import (
+    _normalize_sector,
     _validate_and_sanitize_founder_payload,
     invalidate_stale_venture_approvals,
 )
-from app.services.financial_metrics_service import derive_experience_range, to_decimal
+from app.services.financial_metrics_service import derive_experience_range
+from app.services.matching_service import recompute_matches_for_venture
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 
@@ -119,6 +128,108 @@ def _canonical_founder_discovery_fallback() -> List[OnboardingQuestionResponse]:
     ]
 
 
+_LEGACY_EXPERIENCE_BUCKETS = {
+    "0-2 yrs": "0-2 yrs",
+    "0–2 yrs": "0-2 yrs",
+    "3-5 yrs": "3-5 yrs",
+    "3–5 yrs": "3-5 yrs",
+    "6-10 yrs": "6-10 yrs",
+    "6–10 yrs": "6-10 yrs",
+    "10+ yrs": "10+ yrs",
+    "12+ yrs": "10+ yrs",
+}
+
+
+def _parse_experience_years_input(raw_exp: Any) -> Tuple[Optional[str], Optional[str]]:
+    """Validate exact non-negative integer years (including 0) or legacy range strings without fabricating years."""
+    if raw_exp is None:
+        return None, None
+    if isinstance(raw_exp, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="experience_years must be an integer between 0 and 75 or a valid experience range.",
+        )
+    if isinstance(raw_exp, str):
+        stripped = raw_exp.strip()
+        if not stripped:
+            return None, None
+        legacy_key = stripped.lower()
+        for legacy_label, canonical_bucket in _LEGACY_EXPERIENCE_BUCKETS.items():
+            if legacy_key == legacy_label.lower():
+                return stripped, canonical_bucket
+        try:
+            numeric_val = float(stripped)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail="experience_years must be an integer between 0 and 75 or a valid legacy range.",
+            )
+    elif isinstance(raw_exp, (int, float)):
+        numeric_val = float(raw_exp)
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="experience_years must be an integer between 0 and 75 or a valid legacy range.",
+        )
+
+    if numeric_val < 0 or numeric_val > 75 or not numeric_val.is_integer():
+        raise HTTPException(
+            status_code=422,
+            detail="experience_years must be a whole non-negative integer between 0 and 75.",
+        )
+    exact_int = int(numeric_val)
+    return str(exact_int), derive_experience_range(exact_int)
+
+
+def _reconcile_onboarding_questions(
+    db_questions: List[OnboardingQuestion],
+    *,
+    v1_only: bool,
+    stage: Optional[str],
+) -> List[OnboardingQuestionResponse]:
+    """Ensure outdated seeded Founder rows never override canonical Founder question definitions."""
+    canonical_list = _canonical_founder_discovery_fallback()
+    canonical_by_key = {q.question_key: q for q in canonical_list}
+    reconciled: List[OnboardingQuestionResponse] = []
+    seen_founder_keys = set()
+
+    for q in db_questions:
+        serialized = OnboardingQuestionResponse.model_validate(q)
+        if serialized.stage == "founder_discovery" and serialized.question_key in canonical_by_key:
+            canon = canonical_by_key[serialized.question_key]
+            seen_founder_keys.add(serialized.question_key)
+            reconciled.append(
+                OnboardingQuestionResponse(
+                    id=serialized.id,
+                    section=canon.section,
+                    stage=canon.stage,
+                    category=canon.category,
+                    ui_control_type=canon.ui_control_type,
+                    is_v1_essential=canon.is_v1_essential,
+                    question_key=canon.question_key,
+                    label=canon.label,
+                    description=canon.description,
+                    question_type=canon.question_type,
+                    options=canon.options,
+                    placeholder=canon.placeholder,
+                    is_mandatory=canon.is_mandatory,
+                    order=canon.order,
+                )
+            )
+        else:
+            if serialized.stage == "founder_discovery":
+                seen_founder_keys.add(serialized.question_key)
+            reconciled.append(serialized)
+
+    if stage is None or stage == "founder_discovery":
+        for canon in canonical_list:
+            if canon.question_key not in seen_founder_keys and (not v1_only or canon.is_v1_essential):
+                reconciled.append(canon)
+
+    reconciled.sort(key=lambda item: item.order)
+    return reconciled
+
+
 @router.get("/questions", response_model=List[OnboardingQuestionResponse])
 def get_onboarding_questions(
     v1_only: bool = Query(default=False),
@@ -131,9 +242,9 @@ def get_onboarding_questions(
     if stage:
         query = query.filter(OnboardingQuestion.stage == stage)
     questions = query.order_by(OnboardingQuestion.order.asc()).all()
-    if not questions and (stage is None or stage == "founder_discovery"):
-        return _canonical_founder_discovery_fallback()
-    return [OnboardingQuestionResponse.model_validate(q) for q in questions]
+    if stage == "investor_discovery":
+        return [OnboardingQuestionResponse.model_validate(q) for q in questions]
+    return _reconcile_onboarding_questions(questions, v1_only=v1_only, stage=stage)
 
 
 def _serialize_founder_profile(user: User, profile: FounderProfile) -> FounderProfileResponse:
@@ -249,46 +360,81 @@ def submit_onboarding_answers(
     analysis = AIAssistantService.analyze_founder_onboarding(answers)
     prefilled = analysis["prefilled_story_blocks"]
 
-    # 1. Upsert Founder-level profile (reused across ventures)
+    # 1. Upsert Founder-level profile (reused across ventures; experience never auto-verifies resilience)
     profile = db.query(FounderProfile).filter(FounderProfile.founder_id == current_user.id).first()
-    expertise = answers.get("core_expertise") or []
-    if isinstance(expertise, str):
-        expertise = [expertise]
+    raw_expertise = answers.get("core_expertise")
+    if isinstance(raw_expertise, str):
+        expertise = [raw_expertise.strip()] if raw_expertise.strip() else []
+    elif isinstance(raw_expertise, list):
+        expertise = [str(item).strip() for item in raw_expertise if str(item).strip()]
+    else:
+        expertise = []
+
+    parsed_exp_str, derived_exp_bucket = _parse_experience_years_input(answers.get("experience_years"))
+    sanitized_answers: Dict[str, Any] = {k: v for k, v in answers.items() if v is not None}
+    if parsed_exp_str is not None:
+        sanitized_answers["experience_years"] = parsed_exp_str
+        if derived_exp_bucket and "experience_bucket" not in sanitized_answers:
+            sanitized_answers["experience_bucket"] = derived_exp_bucket
+
+    def _pick_str(key: str, existing: Optional[str] = None) -> Optional[str]:
+        val = answers.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        return existing
 
     if not profile:
         profile = FounderProfile(
             founder_id=current_user.id,
-            role_archetype=answers.get("role_archetype"),
-            experience_years=answers.get("experience_years"),
+            role_archetype=_pick_str("role_archetype"),
+            experience_years=parsed_exp_str,
             core_expertise=expertise,
-            continuity_backup_plan=answers.get("continuity_backup_plan"),
-            past_resilience_verified=answers.get("experience_years") in ("3-5 yrs", "6-10 yrs", "10+ yrs"),
-            three_year_goal=answers.get("three_year_goal"),
-            biggest_bottleneck=answers.get("biggest_bottleneck"),
-            investor_involvement_pref=answers.get("investor_involvement_pref"),
-            update_cadence=answers.get("update_cadence"),
-            ai_summary=payload.ai_summary or analysis["founder_summary"],
-            raw_discovery_answers=answers,
+            continuity_backup_plan=_pick_str("continuity_backup_plan"),
+            past_resilience_verified=False,
+            three_year_goal=_pick_str("three_year_goal"),
+            biggest_bottleneck=_pick_str("biggest_bottleneck"),
+            investor_involvement_pref=_pick_str("investor_involvement_pref"),
+            update_cadence=_pick_str("update_cadence"),
+            ai_summary=(payload.ai_summary.strip() if payload.ai_summary and payload.ai_summary.strip() else analysis["founder_summary"]),
+            raw_discovery_answers=sanitized_answers,
         )
         db.add(profile)
     else:
-        raw_exp = answers.get("experience_years")
-        parsed_exp = to_decimal(raw_exp)
-        derived_bucket = derive_experience_range(int(parsed_exp)) if parsed_exp is not None else raw_exp
-        profile.role_archetype = answers.get("role_archetype", profile.role_archetype)
-        profile.experience_years = str(raw_exp) if raw_exp is not None else profile.experience_years
-        profile.core_expertise = expertise or profile.core_expertise
-        profile.continuity_backup_plan = answers.get("continuity_backup_plan", profile.continuity_backup_plan)
-        profile.past_resilience_verified = derived_bucket in ("3-5 yrs", "6-10 yrs", "10+ yrs")
-        profile.three_year_goal = answers.get("three_year_goal", profile.three_year_goal)
-        profile.biggest_bottleneck = answers.get("biggest_bottleneck", profile.biggest_bottleneck)
-        profile.investor_involvement_pref = answers.get("investor_involvement_pref", profile.investor_involvement_pref)
-        profile.update_cadence = answers.get("update_cadence", profile.update_cadence)
-        profile.ai_summary = payload.ai_summary or analysis["founder_summary"]
-        profile.raw_discovery_answers = {**(profile.raw_discovery_answers or {}), **answers}
+        profile.role_archetype = _pick_str("role_archetype", profile.role_archetype)
+        if parsed_exp_str is not None:
+            profile.experience_years = parsed_exp_str
+        if expertise:
+            profile.core_expertise = expertise
+        profile.continuity_backup_plan = _pick_str("continuity_backup_plan", profile.continuity_backup_plan)
+        profile.three_year_goal = _pick_str("three_year_goal", profile.three_year_goal)
+        profile.biggest_bottleneck = _pick_str("biggest_bottleneck", profile.biggest_bottleneck)
+        profile.investor_involvement_pref = _pick_str("investor_involvement_pref", profile.investor_involvement_pref)
+        profile.update_cadence = _pick_str("update_cadence", profile.update_cadence)
+        if payload.ai_summary and payload.ai_summary.strip():
+            profile.ai_summary = payload.ai_summary.strip()
+        elif not profile.ai_summary:
+            profile.ai_summary = analysis["founder_summary"]
+        merged_raw = dict(profile.raw_discovery_answers or {})
+        merged_raw.update(sanitized_answers)
+        profile.raw_discovery_answers = merged_raw
 
-    # 2. Upsert Venture-level deal attributes only from authentic founder answers (no fake 14% / 10L / Quarterly defaults)
-    venture = db.query(Venture).filter(Venture.founder_id == current_user.id).first()
+    # 2. Target intended Venture cleanly (explicit venture_id, create_new_venture, or legacy primary venture)
+    target_venture_id = payload.venture_id or answers.get("venture_id")
+    if target_venture_id:
+        venture = db.query(Venture).filter(Venture.id == str(target_venture_id)).first()
+        if not venture:
+            raise HTTPException(status_code=404, detail="Target venture not found.")
+        if venture.founder_id != current_user.id:
+            raise HTTPException(status_code=403, detail="You can only submit discovery for your own venture.")
+    elif answers.get("create_new_venture") is True:
+        venture = None
+    else:
+        venture = (
+            db.query(Venture)
+            .filter(Venture.founder_id == current_user.id)
+            .order_by(Venture.created_at.desc())
+            .first()
+        )
     raw_capital = answers.get("capital_target") or prefilled.get("capital_target")
     if raw_capital is None or float(raw_capital) <= 0:
         raise HTTPException(status_code=422, detail="Explicit capital_target (> 0) is required when submitting onboarding.")
@@ -313,13 +459,20 @@ def submit_onboarding_answers(
         "use_of_funds": answers.get("capital_use", []),
     }
 
+    requested_sector = _normalize_sector(answers.get("sector")) if answers.get("sector") else "OTHER"
+    requested_status = (
+        VerificationStatus.DRAFT
+        if str(answers.get("verification_status") or "").upper() == "DRAFT"
+        else None
+    )
+
     if not venture:
         venture = Venture(
             founder_id=current_user.id,
             company_name=answers.get("company_name") or current_user.firm_or_company or f"{current_user.full_name}'s Venture",
             tag_line=answers.get("tag_line") or prefilled.get("use_of_funds_summary") or "",
             business_context=answers.get("business_context") or analysis["founder_summary"],
-            sector=answers.get("sector") or "OTHER",
+            sector=requested_sector or "OTHER",
             location=answers.get("location") or "",
             stage=answers.get("stage") or "OTHER",
             capital_target=capital_target,
@@ -332,19 +485,35 @@ def submit_onboarding_answers(
             continuity_plan=continuity_plan,
             growth_plan=growth_plan,
             custom_answers=answers,
+            verification_status=requested_status or VerificationStatus.UNDER_REVIEW,
         )
         db.add(venture)
     else:
         venture.custom_answers = {**(venture.custom_answers or {}), **answers}
+        if answers.get("sector"):
+            venture.sector = requested_sector or venture.sector
+        if answers.get("stage"):
+            venture.stage = answers.get("stage")
+        if answers.get("location"):
+            venture.location = answers.get("location")
         venture.capital_target = capital_target
         venture.proposed_arrangement = proposed_arrangement
+        venture.capital_structures = [proposed_arrangement]
         venture.arrangement_details = {**(venture.arrangement_details or {}), **arrangement_details}
         venture.continuity_plan = {**(venture.continuity_plan or {}), **continuity_plan}
         venture.growth_plan = {**(venture.growth_plan or {}), **growth_plan}
-        invalidate_stale_venture_approvals(venture, db)
+        if requested_status is not None:
+            venture.verification_status = requested_status
+        invalidate_stale_venture_approvals(venture, db, reconcile_match_cases=True)
         venture.version += 1
 
-    db.commit()
+    try:
+        db.flush()
+        recompute_matches_for_venture(db, venture)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(profile)
     db.refresh(venture)
 

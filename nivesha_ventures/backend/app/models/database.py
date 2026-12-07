@@ -22,14 +22,20 @@ DB_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(DB_DIR, "..", "..", "nivesha.db")
 
 _env_mode = os.environ.get("ENVIRONMENT", "development").strip().lower()
+_allow_local_sqlite = os.environ.get("ALLOW_LOCAL_SQLITE", "false").strip().lower() == "true"
 raw_db_url = os.environ.get("DATABASE_URL")
 if raw_db_url:
     # Ensure standard postgresql prefix for SQLAlchemy
     if raw_db_url.startswith("postgres://"):
         raw_db_url = raw_db_url.replace("postgres://", "postgresql://", 1)
     DATABASE_URL = raw_db_url
-elif _env_mode == "production" and "pytest" not in sys.modules:
-    raise RuntimeError("DATABASE_URL is required when ENVIRONMENT=production; silent SQLite fallback is disabled.")
+elif "pytest" in sys.modules:
+    DATABASE_URL = "sqlite:///:memory:"
+elif _env_mode == "production" or not _allow_local_sqlite:
+    raise RuntimeError(
+        "DATABASE_URL is required; local SQLite (nivesha.db) is disabled. "
+        "Set ALLOW_LOCAL_SQLITE=true (in non-production) to re-enable local SQLite."
+    )
 else:
     DATABASE_URL = f"sqlite:///{os.path.abspath(DB_PATH)}"
 

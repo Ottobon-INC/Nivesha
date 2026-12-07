@@ -1,0 +1,398 @@
+/* Nivesha Ventures — Founder Workspace Design System (Sprint V1)
+ * Institutional financial-services palette: Deep Navy + Clean White + Subtle Slate + Restrained Blue
+ */
+
+.nv-fnd-workspace {
+  --fnd-navy: #0f172a;
+  --fnd-navy-soft: #1e293b;
+  --fnd-bg: #f5f6f8;
+  --fnd-surface: #ffffff;
+  --fnd-surface-muted: #f8fafc;
+  --fnd-border: #e2e8f0;
+  --fnd-border-strong: #cbd5e1;
+  --fnd-blue: #1d4ed8;
+  --fnd-blue-bg: #eff6ff;
+  --fnd-blue-border: #bfdbfe;
+  --fnd-green: #15803d;
+  --fnd-green-bg: #f0fdf4;
+  --fnd-green-border: #bbf7d0;
+  --fnd-amber: #b45309;
+  --fnd-amber-bg: #fffbeb;
+  --fnd-amber-border: #fde68a;
+  --fnd-red: #b91c1c;
+  --fnd-red-bg: #fef2f2;
+  --fnd-red-border: #fecaca;
+  --fnd-text: #0f172a;
+  --fnd-text-muted: #475569;
+  --fnd-text-subtle: #64748b;
+  --fnd-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 24px 20px 104px;
+  color: var(--fnd-text);
+  font-family: var(--font-sans, 'Inter', -apple-system, BlinkMacSystemFont, sans-serif);
+}
+
+.nv-fnd-card {
+  background: var(--fnd-surface);
+  border: 1px solid var(--fnd-border);
+  border-radius: 10px;
+  box-shadow: var(--fnd-shadow);
+  padding: 20px 24px;
+}
+
+.nv-fnd-card--compact {
+  padding: 14px 18px;
+}
+
+.nv-fnd-header-grid {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.nv-fnd-actions-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.nv-fnd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  min-height: 36px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  white-space: nowrap;
+}
+
+.nv-fnd-btn:focus-visible,
+.nv-fnd-input:focus-visible,
+.nv-fnd-select:focus-visible,
+.nv-fnd-textarea:focus-visible,
+.nv-fnd-tab:focus-visible,
+.nv-fnd-accordion-trigger:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.nv-fnd-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.nv-fnd-btn--primary {
+  background: var(--fnd-navy);
+  color: #ffffff;
+}
+
+.nv-fnd-btn--primary:hover:not(:disabled) {
+  background: var(--fnd-navy-soft);
+}
+
+.nv-fnd-btn--accent {
+  background: var(--fnd-blue);
+  color: #ffffff;
+}
+
+.nv-fnd-btn--accent:hover:not(:disabled) {
+  background: #1e40af;
+}
+
+.nv-fnd-btn--secondary {
+  background: #ffffff;
+  color: var(--fnd-text);
+  border-color: var(--fnd-border-strong);
+}
+
+.nv-fnd-btn--secondary:hover:not(:disabled) {
+  background: var(--fnd-surface-muted);
+}
+
+.nv-fnd-btn--subtle {
+  background: var(--fnd-surface-muted);
+  color: var(--fnd-text-muted);
+  border-color: var(--fnd-border);
+}
+
+.nv-fnd-btn--subtle:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: var(--fnd-text);
+}
+
+.nv-fnd-btn--danger {
+  background: var(--fnd-red-bg);
+  color: var(--fnd-red);
+  border-color: var(--fnd-red-border);
+}
+
+.nv-fnd-btn--sm {
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.nv-fnd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+}
+
+.nv-fnd-badge--green {
+  background: var(--fnd-green-bg);
+  color: var(--fnd-green);
+  border-color: var(--fnd-green-border);
+}
+
+.nv-fnd-badge--blue {
+  background: var(--fnd-blue-bg);
+  color: var(--fnd-blue);
+  border-color: var(--fnd-blue-border);
+}
+
+.nv-fnd-badge--amber {
+  background: var(--fnd-amber-bg);
+  color: var(--fnd-amber);
+  border-color: var(--fnd-amber-border);
+}
+
+.nv-fnd-badge--red {
+  background: var(--fnd-red-bg);
+  color: var(--fnd-red);
+  border-color: var(--fnd-red-border);
+}
+
+.nv-fnd-badge--neutral {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+.nv-fnd-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nv-fnd-readiness-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nv-fnd-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--fnd-border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.nv-fnd-tab {
+  padding: 10px 14px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fnd-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.nv-fnd-tab[aria-selected='true'] {
+  color: var(--fnd-navy);
+  font-weight: 700;
+  border-bottom-color: var(--fnd-blue);
+}
+
+.nv-fnd-tab:hover:not([aria-selected='true']) {
+  color: var(--fnd-text);
+  background: var(--fnd-surface-muted);
+}
+
+.nv-fnd-input,
+.nv-fnd-select,
+.nv-fnd-textarea {
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--fnd-border-strong);
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 13.5px;
+  color: var(--fnd-text);
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+.nv-fnd-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 5px;
+}
+
+.nv-fnd-accordion {
+  background: #ffffff;
+  border: 1px solid var(--fnd-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.nv-fnd-accordion-trigger {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  background: #ffffff;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nv-fnd-accordion-trigger:hover {
+  background: var(--fnd-surface-muted);
+}
+
+.nv-fnd-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--fnd-border);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.nv-fnd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 560px;
+}
+
+.nv-fnd-table th {
+  text-align: left;
+  padding: 9px 12px;
+  background: var(--fnd-surface-muted);
+  border-bottom: 1px solid var(--fnd-border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fnd-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.nv-fnd-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  color: var(--fnd-text);
+  vertical-align: middle;
+}
+
+.nv-fnd-table tr:last-child td {
+  border-bottom: none;
+}
+
+.nv-fnd-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nv-fnd-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.nv-fnd-three-col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nv-fnd-step-tabs {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.nv-fnd-bar-track {
+  width: 100%;
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.nv-fnd-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+@media (max-width: 1024px) {
+  .nv-fnd-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nv-fnd-readiness-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .nv-fnd-step-tabs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .nv-fnd-workspace {
+    padding: 16px 12px 104px;
+  }
+  .nv-fnd-card {
+    padding: 16px;
+  }
+  .nv-fnd-kpi-grid,
+  .nv-fnd-readiness-grid,
+  .nv-fnd-two-col,
+  .nv-fnd-three-col {
+    grid-template-columns: 1fr;
+  }
+  .nv-fnd-step-tabs {
+    display: flex;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nv-fnd-step-tabs > button {
+    flex: 0 0 auto;
+    min-width: 110px;
+  }
+  .nv-fnd-actions-row {
+    width: 100%;
+  }
+  .nv-fnd-actions-row > .nv-fnd-btn {
+    flex: 1 1 auto;
+  }
+}

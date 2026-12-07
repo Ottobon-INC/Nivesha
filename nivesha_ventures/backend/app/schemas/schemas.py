@@ -504,6 +504,7 @@ class OnboardingQuestionResponse(BaseModel):
 class OnboardingAnswerSubmission(BaseModel):
     answers: Dict[str, Any]
     ai_summary: Optional[str] = None
+    venture_id: Optional[str] = None
 
 
 class FounderProfileResponse(BaseModel):
