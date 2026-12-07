@@ -25,15 +25,11 @@ from app.schemas.schemas import (
 )
 from app.api.auth import get_current_user
 from app.services.confidentiality_service import (
+    apply_level_visibility_envelopes,
     get_max_confidentiality_rank,
     has_valid_post_consent_access,
-    redact_arrangement_details,
     redact_calculated_metrics,
-    redact_continuity_plan,
-    redact_custom_answers,
-    redact_growth_plan,
-    redact_operating_track_record,
-    redact_venture_story,
+    strip_restricted_reviewer_subfields,
 )
 from app.services.financial_metrics_service import CONFIDENTIALITY_RANK, compute_all_financial_metrics
 from app.services.matching_service import (
@@ -79,15 +75,6 @@ _MATERIAL_VENTURE_FIELDS = {
     "custom_answers",
     "missing_information",
     "verification_status",
-}
-
-_RESTRICTED_REVIEWER_SUBKEYS = {
-    "internal_notes",
-    "reviewer_notes",
-    "working_papers",
-    "restricted_evidence",
-    "private_notes",
-    "internal_assessment",
 }
 
 _MATERIAL_STORY_STRUCTURED_KEYS = (
@@ -252,106 +239,6 @@ def _sanitize_founder_custom_answers(raw: Optional[Dict[str, Any]]) -> Dict[str,
     return cleaned
 
 
-def _strip_restricted_reviewer_subfields(obj: Any, caller_role: Optional[UserRole]) -> Any:
-    """Strip internal reviewer working notes/papers unless caller is a platform REVIEWER."""
-    if caller_role == UserRole.REVIEWER:
-        return deepcopy(obj or {})
-    if isinstance(obj, list):
-        return [_strip_restricted_reviewer_subfields(item, caller_role) for item in obj]
-    if isinstance(obj, dict):
-        return {
-            k: _strip_restricted_reviewer_subfields(v, caller_role)
-            for k, v in obj.items()
-            if str(k).strip().lower() not in _RESTRICTED_REVIEWER_SUBKEYS
-        }
-    return obj
-
-
-def _apply_level_visibility_envelopes(
-    *,
-    arrangement: Dict[str, Any],
-    operating: Dict[str, Any],
-    growth: Dict[str, Any],
-    continuity: Dict[str, Any],
-    story: Dict[str, Any],
-    custom: Dict[str, Any],
-    max_allowed_rank: int,
-) -> Dict[str, Dict[str, Any]]:
-    """Enforce Level A (pre-consent) vs Level B (post-consent) vs Level C boundaries cleanly."""
-    safe_arr = redact_arrangement_details(arrangement, max_allowed_rank)
-    safe_op = redact_operating_track_record(operating, max_allowed_rank)
-    safe_growth = redact_growth_plan(growth, max_allowed_rank)
-    safe_cont = redact_continuity_plan(continuity, max_allowed_rank)
-    safe_story = redact_venture_story(story, max_allowed_rank)
-    safe_custom = redact_custom_answers(custom, max_allowed_rank)
-
-    if max_allowed_rank < CONFIDENTIALITY_RANK["POST_CONSENT"]:
-        cap_val = safe_arr.get("capital_and_valuation")
-        if isinstance(cap_val, dict):
-            cap_copy = dict(cap_val)
-            if cap_copy.get("cap_table"):
-                cap_copy["cap_table"] = []
-                cap_copy["cap_table_redacted"] = True
-            if cap_copy.get("partial_funding_strategy"):
-                cap_copy["partial_funding_strategy"] = "Disclosed post-consent."
-                cap_copy["partial_funding_redacted"] = True
-            if cap_copy.get("deployment_milestones"):
-                cap_copy["deployment_milestones"] = []
-                cap_copy["deployment_milestones_redacted"] = True
-            safe_arr["capital_and_valuation"] = cap_copy
-
-        rets = safe_arr.get("returns")
-        if isinstance(rets, dict) and isinstance(rets.get("additional_capital_obligations"), dict):
-            aco = dict(rets["additional_capital_obligations"])
-            if aco.get("has_obligations"):
-                if isinstance(aco.get("amount_inr"), dict):
-                    aco["amount_inr"] = {
-                        **aco["amount_inr"],
-                        "status": "REDACTED_PRE_CONSENT",
-                        "value": None,
-                    }
-                if aco.get("note"):
-                    aco["note"] = "Disclosed post-consent."
-                aco["redacted"] = True
-            rets["additional_capital_obligations"] = aco
-            safe_arr["returns"] = rets
-
-        gd = safe_growth.get("growth_drivers")
-        if isinstance(gd, dict) and gd.get("scenarios"):
-            safe_growth["growth_drivers"] = {
-                **gd,
-                "scenarios": {
-                    "redacted": True,
-                    "note": "Base, optimistic, and downside scenarios are disclosed post-consent.",
-                },
-            }
-
-        fg = safe_cont.get("founder_governance")
-        if isinstance(fg, dict) and fg.get("founder_ownership_pct") is not None:
-            safe_cont["founder_governance"] = {
-                **fg,
-                "founder_ownership_pct": None,
-                "founder_ownership_redacted": True,
-            }
-
-        gre = safe_story.get("governance_risk_exit")
-        if isinstance(gre, dict) and gre.get("exit_conditions_and_dependencies"):
-            safe_story["governance_risk_exit"] = {
-                **gre,
-                "exit_conditions_and_dependencies": "Disclosed post-consent.",
-                "exit_conditions_redacted": True,
-            }
-
-    return {
-        "arrangement_details": safe_arr,
-        "operating_track_record": safe_op,
-        "growth_plan": safe_growth,
-        "continuity_plan": safe_cont,
-        "venture_story": safe_story,
-        "custom_answers": safe_custom,
-    }
-
-
 def invalidate_stale_venture_approvals(
     v: Venture,
     db: Session,
@@ -421,7 +308,7 @@ def _build_card_for_rank(
     conn_status: Optional[ConnectionStatus] = None,
     conn_id: Optional[str] = None,
 ) -> VentureCardResponse:
-    envelopes = _apply_level_visibility_envelopes(
+    envelopes = apply_level_visibility_envelopes(
         arrangement=v.arrangement_details or {},
         operating=v.operating_track_record or {},
         growth=v.growth_plan or {},
@@ -432,7 +319,7 @@ def _build_card_for_rank(
     )
     founder_name = v.founder.full_name if v.founder else "Founder"
     founder_title = v.founder.title if v.founder else "Co-founder & CEO"
-    safe_findings = _strip_restricted_reviewer_subfields(v.due_diligence_findings or {}, caller_role)
+    safe_findings = strip_restricted_reviewer_subfields(v.due_diligence_findings or {}, caller_role)
 
     return VentureCardResponse(
         id=v.id,
@@ -476,7 +363,7 @@ def _build_detail_for_rank(
     conn_status: Optional[ConnectionStatus] = None,
     conn_id: Optional[str] = None,
 ) -> VentureDetailResponse:
-    envelopes = _apply_level_visibility_envelopes(
+    envelopes = apply_level_visibility_envelopes(
         arrangement=v.arrangement_details or {},
         operating=v.operating_track_record or {},
         growth=v.growth_plan or {},
@@ -499,7 +386,7 @@ def _build_detail_for_rank(
         arrangement_details=v.arrangement_details or {},
     )
     safe_calcs = redact_calculated_metrics(raw_calcs, max_allowed_rank)
-    safe_brief = _strip_restricted_reviewer_subfields(v.diligence_brief or {}, caller_role)
+    safe_brief = strip_restricted_reviewer_subfields(v.diligence_brief or {}, caller_role)
     return VentureDetailResponse(
         **card.model_dump(),
         pitch_deck_url=v.pitch_deck_url,

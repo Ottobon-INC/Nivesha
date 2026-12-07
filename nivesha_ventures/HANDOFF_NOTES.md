@@ -37,3 +37,18 @@
 - `Connection` in `frontend/src/shared/types.ts` now requires `reviewer_approved: boolean` (matching `ConnectionResponse` in `backend/app/schemas/schemas.py`).
 - `DiligenceFinding.status` accepts both `PARTIALLY_VERIFIED` and `PARTLY_VERIFIED` defensively alongside `REVIEW_PENDING`, `SUPPORTED`, `CHECKED_AGAINST_SOURCE`, `OPEN_QUESTION`, `EVIDENCE_SUPPLIED`, and `DISCREPANCY_IDENTIFIED`.
 - `nivesha_ventures/backend/app/models/models.py` was left unmodified (matching `0001_baseline` and live Supabase); adding `UniqueConstraint("venture_id", "investor_id", name="uq_connections_venture_investor")` to `Connection.__table_args__` should be paired with applying `0002_dep08_unique`.
+
+---
+
+# Track J Handoff Notes (Joint Contract & Security Gate)
+
+## For Poorvisha
+1. **Agreed 6-Image Gallery Limit (`M-04`, replaces `<= 8` in Matrix):**
+   - Update `Founder_M01_M08_Implementation_Matrix.md:14` column 6 from `<= 8` to `<= 6`.
+   - Enforce `max 6` on `VentureCreateRequest.gallery_urls` / `VentureUpdateRequest.gallery_urls` (`backend/app/schemas/schemas.py:254, 281`) and `create_venture` / `update_venture` / `POST /api/ventures/{id}/images` (`backend/app/api/ventures.py:762, 843-845, 899-902`).
+   - Enforce the 6-image upload cap in `frontend/src/features/founder/FounderGuidedJourney.tsx` (Step 1, around `L1235`) and `frontend/src/features/founder/FounderDashboard.tsx` (Tab 2 media section) during Track P (`P-02` / `P-03`).
+   - *(Note for Track T / Teja: update `frontend/src/features/venture/film/ProductionReadiness.tsx:48` from `.slice(0, 4)` to `.slice(0, 6)` when unifying Universal PDP gallery.)*
+2. **Founder `POST /api/ventures` `due_diligence_findings={}` Parity (`DEP-04`):**
+   - `PATCH /api/ventures/{id}` (`ventures.py:807`) raises `403` whenever `"due_diligence_findings"` is present in the founder payload (even `{}`), while `POST /api/ventures` (`ventures.py:164, 737, 769`) only rejects non-empty truthy values. Consider checking `"due_diligence_findings" in payload.model_fields_set` (when `!= None`) on `POST` as well during `P-04`.
+3. **Shared Confidentiality Service Refactor (`J-2`):**
+   - `RESTRICTED_REVIEWER_SUBKEYS`, `strip_restricted_reviewer_subfields()`, and `apply_level_visibility_envelopes()` now live in `backend/app/services/confidentiality_service.py` and are shared identically between `backend/app/api/ventures.py` and `backend/app/services/ai_service.py` (`_serialize_venture_for_ai`). Notice `_serialize_venture_for_ai` intentionally keeps `business_context` and `continuity_plan` gated behind `include_private` until `test_investor_pdp_integration.py` / Track `T-05` aligns Level A AI summary behavior.
