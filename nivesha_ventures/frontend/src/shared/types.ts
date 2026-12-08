@@ -98,7 +98,8 @@ export type ApplicabilityStatus =
   | 'PROVIDED'
   | 'NOT_APPLICABLE'
   | 'NOT_AVAILABLE'
-  | 'PENDING_EVIDENCE';
+  | 'PENDING_EVIDENCE'
+  | 'REDACTED_PRE_CONSENT';
 
 export interface MoneyINRField {
   status: ApplicabilityStatus;
@@ -180,6 +181,14 @@ export interface CompetitorEntry {
   positioning: string;
 }
 
+export interface MarketComparableItem {
+  name: string;
+  metric_label: string;
+  metric_value: string;
+  source: string;
+  period: string;
+}
+
 export interface MarketModelData {
   revenue_breakdown?: ProductLineItem[];
   customer_concentration?: Record<string, any>;
@@ -191,6 +200,7 @@ export interface MarketModelData {
   };
   major_competitors?: CompetitorEntry[];
   competitive_advantages?: string[];
+  comparables?: MarketComparableItem[];
   research_sources_and_date?: {
     sources?: string | null;
     assessment_date?: string | null;
@@ -261,10 +271,26 @@ export interface ProjectedCashFlowRow {
   cash_flow_type: 'INFLOW' | 'OUTFLOW';
 }
 
+export interface PayoutDefinitionsData {
+  eligible_pool_definition?: string | null;
+  permitted_deductions?: string | null;
+  priority_order?: string | null;
+  [key: string]: any;
+}
+
+export interface PayoutTimelineData {
+  first_payout_expected?: string | null;
+  full_recovery_expected?: string | null;
+  is_exit_dependent?: boolean;
+  [key: string]: any;
+}
+
 export interface ArrangementReturnsData {
   payout_frequency?: string | null;
   expected_payment_sources?: string[];
   return_assumptions?: string | null;
+  payout_definitions?: PayoutDefinitionsData;
+  payout_timeline?: PayoutTimelineData;
   additional_capital_obligations?: {
     has_obligations?: boolean | null;
     amount_inr?: MoneyINRField;
@@ -279,24 +305,118 @@ export interface ArrangementReturnsData {
   [key: string]: any;
 }
 
+export interface FundingMixData {
+  cash_received_inr?: MoneyINRField;
+  signed_commitments_inr?: MoneyINRField;
+  verbal_commitments_inr?: MoneyINRField;
+  [key: string]: any;
+}
+
 export interface CapitalAndValuationData {
   capital_secured_inr?: MoneyINRField;
   minimum_viable_funding_inr?: MoneyINRField;
+  funding_mix?: FundingMixData;
   capital_allocation_items?: CapitalAllocationItem[];
   contingency_allocation_inr?: MoneyINRField;
   deployment_milestones?: DeploymentMilestoneItem[];
   deployment_timeline_months?: number | null;
   partial_funding_strategy?: string | null;
+  cap_table?: Array<Record<string, any>>;
+  cap_table_redacted?: boolean;
+  partial_funding_redacted?: boolean;
+  deployment_milestones_redacted?: boolean;
   [key: string]: any;
+}
+
+export interface FundingComponentItem {
+  component_name?: string;
+  instrument_type?: string;
+  amount_inr?: number | null;
+  weight_pct?: number | null;
+  rate_pct?: number | null;
+  tenure_months?: number | null;
+  payment_priority?: number | null;
+  summary?: string | null;
+  [key: string]: any;
+}
+
+export interface DebtArrangementTerms {
+  repayment_structure_type?:
+    | 'SIMPLE_MONTHLY_BULLET'
+    | 'EMI_REDUCING_BALANCE'
+    | 'INTEREST_ONLY_BALLOON'
+    | 'BULLET_MATURITY'
+    | 'CUSTOM'
+    | string
+    | null;
+  offered_interest_rate?: number | string | null;
+  interest_rate_pct?: number | null;
+  tenure_months?: number | null;
+  collateral_description?: string | null;
+  collateral_coverage_ratio?: number | string | null;
+  [key: string]: any;
+}
+
+export interface EquityArrangementTerms {
+  pre_money_valuation_inr?: number | null;
+  primary_dilution_pct?: number | null;
+  instrument?: string | null;
+  dividend_policy?: string | null;
+  [key: string]: any;
+}
+
+export interface RevenueShareArrangementTerms {
+  revenue_share_pct?: number | null;
+  pool_allocation_basis?: 'PRO_RATA_BY_COMMITMENT' | 'FIXED_POOL' | string | null;
+  gross_vs_net_basis?: 'GROSS' | 'NET' | string | null;
+  payout_cap_multiple?: number | null;
+  tenure_months?: number | null;
+  [key: string]: any;
+}
+
+export interface PartialBuyoutArrangementTerms {
+  primary_capex_inr?: number | null;
+  secondary_buyout_inr?: number | null;
+  buyout_stake_pct?: number | null;
+  seller_role_post_exit?: string | null;
+  [key: string]: any;
+}
+
+export interface ArrangementSpecificData {
+  debt?: DebtArrangementTerms;
+  equity?: EquityArrangementTerms;
+  revenue_share?: RevenueShareArrangementTerms;
+  partial_buyout?: PartialBuyoutArrangementTerms;
+  hybrid?: Record<string, any>;
+  [key: string]: any;
+}
+
+export interface InvestorBenefitItem {
+  tier_name: string;
+  min_investment_inr?: number | null;
+  benefit_summary: string;
 }
 
 export interface ArrangementDetails {
   returns?: ArrangementReturnsData;
   capital_and_valuation?: CapitalAndValuationData;
+  funding_components?: FundingComponentItem[];
+  arrangement_specific?: ArrangementSpecificData;
+  investor_benefits?: InvestorBenefitItem[];
   payout_frequency?: string | null;
   holding_period_months?: number | null;
+  tenure_months?: number | null;
+  unit_price?: number | null;
+  total_units?: number | null;
+  ip_ownership_retained_by_founder?: string | null;
   [key: string]: any;
 }
+
+export type ExecutionOutcomeBand =
+  | 'PROFITABLE'
+  | 'BREAK_EVEN'
+  | 'UNDERPERFORMED'
+  | 'ONGOING';
 
 export interface ExecutionHistoryItem {
   project_or_business: string;
@@ -304,6 +424,9 @@ export interface ExecutionHistoryItem {
   period: string;
   outcome_summary: string;
   similarity_to_current_venture: string;
+  outcome_band?: ExecutionOutcomeBand | string | null;
+  year_or_period?: string | null;
+  result_metric?: string | null;
 }
 
 export interface ManagementTeamMember {
@@ -378,10 +501,53 @@ export interface GovernanceRiskExitData {
 }
 
 export interface VentureStoryEnvelope extends Partial<TenSections> {
+  why_reasons?: string[];
   structured_summaries?: Partial<TenSections> | Record<string, string>;
   founder_narratives?: Partial<TenSections> | Record<string, string>;
   governance_risk_exit?: GovernanceRiskExitData;
   custom_sections?: Array<{ num?: string; title: string; content: string; source?: string }>;
+  [key: string]: any;
+}
+
+export type GalleryImageryType =
+  | 'ACTUAL_SITE'
+  | 'PRODUCT'
+  | 'EQUIPMENT'
+  | 'ILLUSTRATIVE_MOOD';
+
+export interface GalleryCaptionItem {
+  url: string;
+  caption?: string | null;
+  imagery_type?: GalleryImageryType | string;
+}
+
+export type ReadinessMilestoneStatus = 'done' | 'in_progress' | 'planned';
+
+export interface SectorReadinessItem {
+  key: string;
+  label: string;
+  status: ReadinessMilestoneStatus | string;
+  target_date?: string | null;
+  evidence_note?: string | null;
+}
+
+export interface SectorIndustryMetricsBlock {
+  readiness?: SectorReadinessItem[];
+  [key: string]: any;
+}
+
+export interface InvestorQAItem {
+  id: string;
+  question: string;
+  category?: string;
+  answer_source?: 'EXISTING_FIELD' | 'FOUNDER_RESPONSE' | 'MISSING' | string;
+  data_ref?: string | null;
+  founder_response?: string | null;
+  evidence_claim_ids?: string[];
+  risk?: string | null;
+  mitigation?: string | null;
+  confidentiality?: ConfidentialityLevel | string;
+  status?: 'ANSWERED' | 'PENDING_FOUNDER' | 'UNRESOLVED' | string;
   [key: string]: any;
 }
 
@@ -403,6 +569,10 @@ export interface FounderEvidenceClaimItem {
 }
 
 export interface VentureCustomAnswers {
+  schema_version?: string;
+  gallery_captions?: GalleryCaptionItem[];
+  industry_metrics?: Record<string, SectorIndustryMetricsBlock>;
+  investor_qa?: InvestorQAItem[];
   founder_evidence?: {
     claims?: FounderEvidenceClaimItem[];
     [key: string]: any;

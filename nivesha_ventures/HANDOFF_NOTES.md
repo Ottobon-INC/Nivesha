@@ -52,3 +52,19 @@
    - `PATCH /api/ventures/{id}` (`ventures.py:807`) raises `403` whenever `"due_diligence_findings"` is present in the founder payload (even `{}`), while `POST /api/ventures` (`ventures.py:164, 737, 769`) only rejects non-empty truthy values. Consider checking `"due_diligence_findings" in payload.model_fields_set` (when `!= None`) on `POST` as well during `P-04`.
 3. **Shared Confidentiality Service Refactor (`J-2`):**
    - `RESTRICTED_REVIEWER_SUBKEYS`, `strip_restricted_reviewer_subfields()`, and `apply_level_visibility_envelopes()` now live in `backend/app/services/confidentiality_service.py` and are shared identically between `backend/app/api/ventures.py` and `backend/app/services/ai_service.py` (`_serialize_venture_for_ai`). Notice `_serialize_venture_for_ai` intentionally keeps `business_context` and `continuity_plan` gated behind `include_private` until `test_investor_pdp_integration.py` / Track `T-05` aligns Level A AI summary behavior.
+
+---
+
+# Track T, Part 1 Handoff Notes (`T-01`, `T-02`, Matching Ticket Fix)
+
+## For Poorvisha (Track P Alignment)
+1. **Strict Ticket Range Requirement (`matching_service.py`):**
+   - `matching_service.py` no longer invents default `ticket_min` (`500000`) or `ticket_max` (`venture.capital_target`). Both `0 < ticket_min <= ticket_max <= capital_target` on ventures and `0 < ticket_min <= ticket_max` on mandates are now required.
+   - Any venture missing valid ticket bounds evaluates to `MatchOutcome.NEEDS_MORE_INFORMATION` (`rule_results` `"UNKNOWN"`) and is excluded from `GET /api/matches/recommended`. Please ensure Founder onboarding / publishing validates and persists valid `ticket_min` and `ticket_max` (seeded demo ventures in `seed_data.py` already satisfy this).
+2. **Arrangement & M-01..M-08 Canonical Contract Expectations (`T-02` Adapters):**
+   - **Debt (`debt.ts`)**: Deterministic schedules render only for `SIMPLE_MONTHLY_BULLET`, `EMI_REDUCING_BALANCE`, `INTEREST_ONLY_BALLOON`, and `BULLET_MATURITY` with explicit numeric rate and tenure; missing/custom types disable schedule synthesis honestly.
+   - **Revenue Share (`revenueShare.ts`)**: Individual investor share scaling (`(A / capital_target) * revenue_share_pct`) activates only when `pool_allocation_basis === "PRO_RATA_BY_COMMITMENT"`. Otherwise investors see the pool total and `"Terms require confirmation for individual share"`.
+   - **Partial Buyout (`partialBuyout.ts`)**: Requires explicit `primary_capex_inr`, `secondary_buyout_inr`, and `buyout_stake_pct` (`0 < pct <= 100`).
+   - **Hybrid (`hybrid.ts`)**: Requires non-empty `arrangement_details.funding_components[]` with positive `amount_inr` per tranche (never blends tranches into one yield).
+3. **`ApplicabilityStatus` Type Alignment (`shared/types.ts` vs `founderIntelligence.ts`):**
+   - `frontend/src/features/founder/founderIntelligence.ts` defines a standalone `ApplicabilityStatus` without `'REDACTED_PRE_CONSENT'`. `shared/types.ts` keeps `ApplicabilityStatus` compatible so `FounderGuidedJourney.tsx` typechecks untouched, and exposes `RedactableApplicabilityStatus` / `RedactableMoneyINRField` for investor redaction handling.
