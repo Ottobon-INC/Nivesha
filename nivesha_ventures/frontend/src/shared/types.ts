@@ -98,11 +98,19 @@ export type ApplicabilityStatus =
   | 'PROVIDED'
   | 'NOT_APPLICABLE'
   | 'NOT_AVAILABLE'
-  | 'PENDING_EVIDENCE'
-  | 'REDACTED_PRE_CONSENT';
+  | 'PENDING_EVIDENCE';
+
+export type RedactableApplicabilityStatus = ApplicabilityStatus | 'REDACTED_PRE_CONSENT';
 
 export interface MoneyINRField {
   status: ApplicabilityStatus;
+  value: number | string | null;
+  na_reason?: string | null;
+  confidentiality?: ConfidentialityLevel;
+}
+
+export interface RedactableMoneyINRField {
+  status: RedactableApplicabilityStatus;
   value: number | string | null;
   na_reason?: string | null;
   confidentiality?: ConfidentialityLevel;
@@ -321,7 +329,7 @@ export interface CapitalAndValuationData {
   deployment_milestones?: DeploymentMilestoneItem[];
   deployment_timeline_months?: number | null;
   partial_funding_strategy?: string | null;
-  cap_table?: Array<Record<string, any>>;
+  cap_table?: any[];
   cap_table_redacted?: boolean;
   partial_funding_redacted?: boolean;
   deployment_milestones_redacted?: boolean;
@@ -653,6 +661,7 @@ export interface VentureDetail extends VentureCard {
   video_url?: string | null;
   diligence_brief: DiligenceBrief;
   custom_answers: VentureCustomAnswers;
+  financial_records?: { periods?: AnnualFinancialPeriod[]; [key: string]: any } | null;
   calculated_metrics?: CalculatedMetricsEnvelope;
   version: number;
 }

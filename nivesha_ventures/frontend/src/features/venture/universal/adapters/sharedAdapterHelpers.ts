@@ -138,7 +138,7 @@ export function hasRedactedMoneyInArrangement(venture: VentureDetail): boolean {
       capVal?.partial_funding_redacted ||
       capVal?.deployment_milestones_redacted ||
       rets?.additional_capital_obligations?.redacted ||
-      rets?.additional_capital_obligations?.amount_inr?.status === 'REDACTED_PRE_CONSENT'
+      String(rets?.additional_capital_obligations?.amount_inr?.status || '') === 'REDACTED_PRE_CONSENT'
   );
 }
 

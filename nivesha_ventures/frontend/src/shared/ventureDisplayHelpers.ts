@@ -3,6 +3,7 @@ import type {
   CalculatedMetricItem,
   FounderEvidenceClaimItem,
   MoneyINRField,
+  RedactableMoneyINRField,
   VentureCard,
   VentureDetail,
 } from './types';
@@ -118,7 +119,7 @@ export function formatCalculatedMetricDisplay(
   };
 }
 
-export function formatMoneyINRDisplay(field: MoneyINRField | null | undefined): string {
+export function formatMoneyINRDisplay(field: MoneyINRField | RedactableMoneyINRField | null | undefined): string {
   if (!field || typeof field !== 'object') return 'Not Available';
   const st = String(field.status || '').toUpperCase();
   if (st === 'REDACTED_PRE_CONSENT') return 'Disclosed Post-Consent';
@@ -153,8 +154,8 @@ export function extractFounderSubmittedClaims(
     const submissionStatus: NormalizedFounderClaim['submissionStatus'] = isRedacted
       ? 'REDACTED_PRE_CONSENT'
       : rawSub === 'PENDING_EVIDENCE' || rawSub === 'UNRESOLVED_CHECK' || rawSub === 'OPEN_QUESTION'
-      ? 'PENDING_EVIDENCE'
-      : 'SUBMITTED';
+        ? 'PENDING_EVIDENCE'
+        : 'SUBMITTED';
 
     return {
       id: String(c.claim_id || c.claim_key || `claim-${idx}`),
@@ -258,10 +259,10 @@ export function getReviewerFindingBadge(
     norm.status === 'VERIFIED'
       ? 'Checked against supporting records.'
       : norm.status === 'PARTIALLY_VERIFIED'
-      ? 'Partly checked; follow-up items remain.'
-      : norm.status === 'OPEN_QUESTION'
-      ? 'Open question flagged by platform reviewer.'
-      : 'Not yet reviewed by Nivesha';
+        ? 'Partly checked; follow-up items remain.'
+        : norm.status === 'OPEN_QUESTION'
+          ? 'Open question flagged by platform reviewer.'
+          : 'Not yet reviewed by Nivesha';
 
   return {
     status: norm.status,
@@ -372,7 +373,7 @@ export interface ResolvedMoneyDisplay {
 
 /** Resolve a MoneyINRField cleanly without fabricating defaults for missing or restricted values. */
 export function resolveMoneyFieldDisplay(
-  field: MoneyINRField | null | undefined,
+  field: MoneyINRField | RedactableMoneyINRField | null | undefined,
   options?: { isProjection?: boolean }
 ): ResolvedMoneyDisplay {
   if (!field || typeof field !== 'object') {
@@ -462,9 +463,9 @@ export function isCanonicalV2Venture(
   const vDetail = venture as Partial<VentureDetail>;
   return Boolean(
     venture.operating_track_record?.schema_version === '2.0' ||
-      venture.growth_plan?.schema_version === '2.0' ||
-      venture.continuity_plan?.schema_version === '2.0' ||
-      vDetail.custom_answers?.schema_version === '2.0' ||
-      vDetail.calculated_metrics?.schema_version === '2.0'
+    venture.growth_plan?.schema_version === '2.0' ||
+    venture.continuity_plan?.schema_version === '2.0' ||
+    vDetail.custom_answers?.schema_version === '2.0' ||
+    vDetail.calculated_metrics?.schema_version === '2.0'
   );
 }
