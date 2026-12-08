@@ -612,6 +612,13 @@ def create_venture(
             detail="Only authorized reviewers can assign VERIFIED or PARTIALLY_VERIFIED status.",
         )
 
+    provided_data = payload.model_dump(exclude_unset=True)
+    if "due_diligence_findings" in provided_data:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Founders cannot modify reviewer due_diligence_findings directly; submit evidence under custom_answers.founder_evidence.claims.",
+        )
+
     _validate_and_sanitize_founder_payload(
         {
             "custom_answers": payload.custom_answers,

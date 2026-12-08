@@ -22,6 +22,8 @@ from app.models.models import (
 )
 from app.services.confidentiality_service import (
     apply_level_visibility_envelopes,
+    get_max_confidentiality_rank,
+    has_valid_post_consent_access,
     redact_calculated_metrics,
     strip_restricted_reviewer_subfields,
 )
@@ -32,14 +34,152 @@ load_dotenv()
 
 logger = logging.getLogger("nivesha.ai_service")
 
+_HISTORY_MAX_TURNS = 6
+_HISTORY_MAX_CHARS = 500
+_UNTRUSTED_HISTORY_PREFIX = "[UNTRUSTED_USER_HISTORY]: "
+_GENERIC_ENTITY_STOPWORDS = {
+    "venture",
+    "ventures",
+    "company",
+    "limited",
+    "private",
+    "india",
+    "capital",
+    "solutions",
+    "corp",
+    "labs",
+    "tech",
+    "group",
+    "enterprises",
+    "services",
+    "holdings",
+}
+
 
 class AIAssistantService:
     @staticmethod
     def _sanitize_text(value: Any, max_len: int = 320) -> str:
         if value is None:
             return ""
-        text = str(value).replace("<untrusted_data>", "").replace("</untrusted_data>", "").strip()
-        return text[:max_len]
+        text = str(value)
+        for tag in (
+            "<untrusted_data>",
+            "</untrusted_data>",
+            "<untrusted_user_history>",
+            "</untrusted_user_history>",
+        ):
+            text = text.replace(tag, "")
+        return text.strip()[:max_len]
+
+    @classmethod
+    def _format_untrusted_user_turn(cls, raw_content: Any) -> str:
+        """Sanitize, length-bound, and explicitly tag a prior user turn as untrusted text."""
+        text = cls._sanitize_text(raw_content, _HISTORY_MAX_CHARS)
+        if not text:
+            return ""
+        if text.startswith(_UNTRUSTED_HISTORY_PREFIX):
+            text = text[len(_UNTRUSTED_HISTORY_PREFIX):].strip()
+        max_body = _HISTORY_MAX_CHARS - len(_UNTRUSTED_HISTORY_PREFIX)
+        return f"{_UNTRUSTED_HISTORY_PREFIX}{text[:max_body]}"
+
+    @classmethod
+    def _extract_distinctive_tokens(cls, label: Optional[str], excluded_tokens: set) -> set:
+        tokens = {
+            tok
+            for tok in re.findall(r"[a-z0-9]{4,}", (label or "").lower())
+            if tok not in _GENERIC_ENTITY_STOPWORDS
+        }
+        return tokens - excluded_tokens
+
+    @classmethod
+    def _sanitize_history(
+        cls,
+        db: Session,
+        user: User,
+        history: Optional[List[Any]],
+    ) -> List[Dict[str, str]]:
+        """Drop non-user roles and any turn referencing ventures or mandates the user cannot currently access."""
+        if not history:
+            return []
+
+        role_val = user.role.value if hasattr(user.role, "value") else str(user.role)
+        all_ventures = db.query(Venture).all()
+        accessible_ventures: List[Venture] = []
+        inaccessible_ventures: List[Venture] = []
+        for v in all_ventures:
+            is_accessible = (
+                role_val == UserRole.REVIEWER.value
+                or (role_val == UserRole.FOUNDER.value and v.founder_id == user.id)
+                or (role_val == UserRole.INVESTOR.value and v.verification_status != VerificationStatus.DRAFT)
+            )
+            if is_accessible:
+                accessible_ventures.append(v)
+            else:
+                inaccessible_ventures.append(v)
+
+        accessible_v_tokens: set = set()
+        for v in accessible_ventures:
+            accessible_v_tokens |= {
+                tok
+                for tok in re.findall(r"[a-z0-9]{4,}", (v.company_name or "").lower())
+                if tok not in _GENERIC_ENTITY_STOPWORDS
+            }
+
+        blocked_refs: List[str] = []
+        for v in inaccessible_ventures:
+            if v.id:
+                blocked_refs.append(v.id.lower())
+            if v.company_name and v.company_name.strip():
+                blocked_refs.append(v.company_name.strip().lower())
+            for tok in cls._extract_distinctive_tokens(v.company_name, accessible_v_tokens):
+                blocked_refs.append(tok)
+
+        # Prevent cross-investor mandate leakage in history as well
+        all_mandates = db.query(InvestorMandate).all()
+        own_mandate_tokens: set = set()
+        if role_val == UserRole.INVESTOR.value:
+            for m in all_mandates:
+                if m.investor_id == user.id:
+                    own_mandate_tokens |= {
+                        tok
+                        for tok in re.findall(r"[a-z0-9]{4,}", (m.firm_name or "").lower())
+                        if tok not in _GENERIC_ENTITY_STOPWORDS
+                    }
+        for m in all_mandates:
+            if role_val == UserRole.REVIEWER.value or (
+                role_val == UserRole.INVESTOR.value and m.investor_id == user.id
+            ):
+                continue
+            if m.id:
+                blocked_refs.append(m.id.lower())
+            if m.firm_name and m.firm_name.strip():
+                blocked_refs.append(m.firm_name.strip().lower())
+            for tok in cls._extract_distinctive_tokens(m.firm_name, own_mandate_tokens | accessible_v_tokens):
+                blocked_refs.append(tok)
+
+        cleaned_turns: List[Dict[str, str]] = []
+        for item in history:
+            if hasattr(item, "model_dump"):
+                item = item.model_dump()
+            if not isinstance(item, dict):
+                continue
+            turn_role = str(item.get("role") or "").strip().lower()
+            if turn_role != "user":
+                continue
+
+            raw_content = cls._sanitize_text(item.get("content"), _HISTORY_MAX_CHARS)
+            if not raw_content:
+                continue
+
+            text_lower = raw_content.lower()
+            if any(ref and re.search(rf"(?<![a-z0-9]){re.escape(ref)}(?![a-z0-9])", text_lower) for ref in blocked_refs):
+                continue
+
+            formatted = cls._format_untrusted_user_turn(raw_content)
+            if formatted:
+                cleaned_turns.append({"role": "user", "content": formatted})
+
+        return cleaned_turns[-_HISTORY_MAX_TURNS:]
 
     @classmethod
     def _select_perspective(
@@ -194,25 +334,21 @@ class AIAssistantService:
             scored_ventures.sort(key=lambda item: item[0], reverse=True)
             top_ventures = [v for _, v in scored_ventures[:8]]
 
-            connected_ids = {
-                c.venture_id
-                for c in db.query(Connection)
-                .filter(
-                    Connection.investor_id == user.id,
-                    Connection.status == ConnectionStatus.CONNECTED,
-                    Connection.investor_consent == True,
-                    Connection.founder_consent == True,
-                    Connection.reviewer_approved == True,
-                )
-                .all()
-            }
             for v in top_ventures:
-                is_connected = v.id in connected_ids
+                is_connected = has_valid_post_consent_access(v, user, db)
+                max_rank = get_max_confidentiality_rank(v, user, db)
+                eff_conf = (
+                    "RESTRICTED_REVIEWER"
+                    if max_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]
+                    else "POST_CONSENT"
+                    if max_rank >= CONFIDENTIALITY_RANK["POST_CONSENT"]
+                    else "AUTHORIZED_INVESTOR"
+                )
                 authorized_ventures.append(
                     cls._serialize_venture_for_ai(
                         v,
                         include_private=is_connected,
-                        max_confidentiality="POST_CONSENT" if is_connected else "AUTHORIZED_INVESTOR",
+                        max_confidentiality=eff_conf,
                         caller_role=user.role,
                     )
                 )
@@ -377,6 +513,7 @@ class AIAssistantService:
         user_role = user.role.value if hasattr(user.role, "value") else str(user.role)
         perspective_used = cls._select_perspective(message, user_role, perspective)
         authorized_ctx = cls._retrieve_authorized_context(db, user, message, venture_id)
+        safe_history = cls._sanitize_history(db=db, user=user, history=history or [])
         system_prompt = cls._build_system_prompt(
             perspective_used=perspective_used,
             authorized_ctx=authorized_ctx,
@@ -398,7 +535,7 @@ class AIAssistantService:
                         model=model,
                         system_prompt=system_prompt,
                         message=message,
-                        history=history or [],
+                        history=safe_history,
                     )
                 else:
                     dynamic_res = cls._call_openai(
@@ -407,7 +544,7 @@ class AIAssistantService:
                         model=model,
                         system_prompt=system_prompt,
                         message=message,
-                        history=history or [],
+                        history=safe_history,
                     )
 
                 if dynamic_res:
@@ -426,6 +563,7 @@ class AIAssistantService:
             message=message,
             perspective_used=perspective_used,
             authorized_ctx=authorized_ctx,
+            history=safe_history,
         )
 
     @classmethod
@@ -771,11 +909,12 @@ class AIAssistantService:
         """Invokes Google Gemini generateContent API with structured JSON output."""
 
         contents = []
-        for h in history[-8:]:
-            role = "user" if h.get("role") == "user" else "model"
-            content = h.get("content")
-            if content:
-                contents.append({"role": role, "parts": [{"text": content}]})
+        for h in history[-_HISTORY_MAX_TURNS:]:
+            if str(h.get("role") or "").strip().lower() != "user":
+                continue
+            formatted = cls._format_untrusted_user_turn(h.get("content"))
+            if formatted:
+                contents.append({"role": "user", "parts": [{"text": formatted}]})
 
         contents.append({"role": "user", "parts": [{"text": message}]})
 
@@ -819,11 +958,12 @@ class AIAssistantService:
 
         messages = [{"role": "system", "content": system_prompt}]
 
-        for h in history[-8:]:
-            role = h.get("role")
-            content = h.get("content")
-            if role in ["user", "assistant"] and content:
-                messages.append({"role": role, "content": content})
+        for h in history[-_HISTORY_MAX_TURNS:]:
+            if str(h.get("role") or "").strip().lower() != "user":
+                continue
+            formatted = cls._format_untrusted_user_turn(h.get("content"))
+            if formatted:
+                messages.append({"role": "user", "content": formatted})
 
         messages.append({"role": "user", "content": message})
 
@@ -1002,8 +1142,14 @@ OUTPUT FORMAT (single valid JSON object):
         message: str,
         perspective_used: str,
         authorized_ctx: Dict[str, Any],
+        history: Optional[List[Dict[str, str]]] = None,
     ) -> Dict[str, Any]:
         """Platform-grounded deterministic fallback that directly answers the user's question."""
+        # Sanitized history (already restricted to valid user-role turns referencing authorized entities)
+        _safe_history = [
+            h for h in (history or [])
+            if isinstance(h, dict) and str(h.get("role") or "").strip().lower() == "user"
+        ]
         msg_lower = (message or "").lower().strip()
         ventures = authorized_ctx.get("authorized_ventures", [])
         match_cases = authorized_ctx.get("match_cases", [])

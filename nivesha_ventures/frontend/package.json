@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "verify:phase1": "rolldown src/shared/verifyPhase1.ts --format esm --file node_modules/.cache/verify/verifyPhase1.mjs && node node_modules/.cache/verify/verifyPhase1.mjs",
+    "verify:phase4": "rolldown src/shared/verifyPhase4Types.ts --format esm --file node_modules/.cache/verify/verifyPhase4Types.mjs && node node_modules/.cache/verify/verifyPhase4Types.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",
