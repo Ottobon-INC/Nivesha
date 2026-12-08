@@ -2,9 +2,20 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { VentureDetail, User, Connection, FounderProfile } from '../../shared/types';
 import { Api } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
-import { VentureDetailModal } from '../../components/VentureDetailModal';
 import { FounderEmptyState } from './components/FounderEmptyState';
+import { FounderFinancialVisuals } from './components/FounderFinancialVisuals';
 import { FounderMoneyInput } from './components/FounderMoneyInput';
+import {
+  FounderAccordionItem,
+  FounderButton,
+  FounderCard,
+  FounderKpiTile,
+  FounderNoticeBanner,
+  FounderStatusBadge,
+  FounderStatusTone,
+} from './components/FounderUI';
+import { FounderVenturePreview, PreviewSectionEditTarget } from './FounderVenturePreview';
+import './founderDesignSystem.css';
 import {
   AnnualFinancialRow,
   buildAuthoritativeDossierSections,
@@ -46,6 +57,8 @@ import {
   listVentureSessionDrafts,
   saveFounderProfileSessionDraft,
   saveVentureSessionDraft,
+  setActiveVentureSelection,
+  setFounderBuilderIntent,
   syncFounderSessionAccount,
 } from './founderSessionStore';
 
@@ -73,15 +86,28 @@ const numOrNull = (raw: string): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-const inputCls: React.CSSProperties = {
-  width: '100%',
-  padding: '9px 12px',
-  border: '1px solid #cbd5e1',
-  borderRadius: '6px',
-  background: '#ffffff',
-  fontSize: '13.5px',
-  color: '#0f172a',
-  boxSizing: 'border-box',
+const DASHBOARD_METRIC_LABELS: Record<string, string> = {
+  revenue_growth_pct: 'Revenue Growth',
+  cagr_pct: 'Revenue CAGR',
+  growth_potential_pct: 'Growth Potential',
+  ebitda_margin_pct: 'EBITDA Margin',
+  net_profit_margin_pct: 'Net Profit Margin',
+  break_even_revenue_inr: 'Break-Even Revenue',
+  debt_to_equity_ratio: 'Debt to Equity',
+  current_ratio: 'Current Ratio',
+  dscr: 'Debt Service Coverage',
+  roi_pct: 'Projected ROI',
+  irr_xirr_pct: 'Projected IRR / XIRR',
+  payback_period_years: 'Payback Period',
+  npv_inr: 'Net Present Value',
+  remaining_capital_requirement_inr: 'Remaining Capital Needed',
+};
+
+const DASHBOARD_CONF_LABELS: Record<string, string> = {
+  PUBLIC_SUMMARY: 'Public Discovery',
+  AUTHORIZED_INVESTOR: 'Registered Investors',
+  POST_CONSENT: 'After Mutual Consent',
+  RESTRICTED_REVIEWER: 'Reviewer Only',
 };
 
 const lblCls: React.CSSProperties = {
@@ -112,7 +138,13 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
   const [activeTab, setActiveTab] = useState<
     'SECTIONS' | 'PROFILE' | 'CONNECTIONS' | 'EVIDENCE' | 'DISCOVERY' | 'FOUNDER_PROFILE'
   >(initialTab || 'SECTIONS');
-  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
+  const [pdpPreviewOpen, setPdpPreviewOpen] = useState(false);
+
+  if (initialTab && initialTab !== prevInitialTab) {
+    setPrevInitialTab(initialTab);
+    setActiveTab(initialTab);
+  }
 
   // Founder Profile Edit State (zero hardcoded fake defaults)
   const [fpFullName, setFpFullName] = useState(currentUser?.full_name || '');
@@ -199,6 +231,7 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
 
   // Custom Sections & Authoritative 10-Section Preserved Narratives
   const [customSections, setCustomSections] = useState<CustomSectionItem[]>([]);
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [showAddSectionModal, setShowAddSectionModal] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState('');
   const [newSectionContent, setNewSectionContent] = useState('');
@@ -328,12 +361,12 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
   const loadData = useCallback(async () => {
     syncFounderSessionAccount(currentUser?.id);
     if (!currentUser || currentUser.role !== 'FOUNDER') {
+      await Promise.resolve();
       setLoading(false);
       return;
     }
 
     const sessionState = getFounderSessionState(currentUser.id);
-    setSessionOnboarding(sessionState?.onboardingAnswers || {});
     let disconnected = Boolean(sessionState?.isDatabaseDisconnected);
     let remoteVentures: VentureDetail[] = [];
     let remoteProfile: Partial<FounderProfile> | null = sessionState?.founderProfile || null;
@@ -341,10 +374,10 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
 
     if (Api.getToken()) {
       try {
-        const [mineVenture, cList, fp] = await Promise.all([
-          Api.getMyVenture().catch((e: unknown) => {
+        const [mineVentures, cList, fp] = await Promise.all([
+          Api.getMyVentures().catch((e: unknown) => {
             if (isLikelyConnectionError(e)) disconnected = true;
-            return null;
+            return [] as VentureDetail[];
           }),
           Api.getConnections().catch((e: unknown) => {
             if (isLikelyConnectionError(e)) disconnected = true;
@@ -355,7 +388,7 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
             return null;
           }),
         ]);
-        if (mineVenture) remoteVentures = [mineVenture];
+        remoteVentures = mineVentures;
         remoteConnections = cList;
         if (fp) remoteProfile = fp;
       } catch (e) {
@@ -373,6 +406,7 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
     });
     const combinedVentures = Array.from(mergedById.values());
 
+    setSessionOnboarding(sessionState?.onboardingAnswers || {});
     setDbDisconnected(disconnected);
     setVentures(combinedVentures);
     setConnections(remoteConnections);
@@ -400,21 +434,29 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
     setFpUpdateCadence(remoteProfile?.update_cadence || onb.update_cadence || '');
     setFpAiSummary(remoteProfile?.ai_summary || sessionState?.onboardingAnalysis?.founder_summary || '');
 
+    const storedActiveId = sessionState?.activeVentureId || null;
     const nextActiveId =
       selectedVentureId && mergedById.has(selectedVentureId)
         ? selectedVentureId
-        : combinedVentures[0]?.id || null;
+        : storedActiveId && mergedById.has(storedActiveId)
+          ? storedActiveId
+          : combinedVentures[0]?.id || null;
     setSelectedVentureId(nextActiveId);
+    setActiveVentureSelection(currentUser.id, nextActiveId);
     hydrateSelectedVenture(nextActiveId ? mergedById.get(nextActiveId) || null : null);
     setLoading(false);
   }, [currentUser, hydrateSelectedVenture, selectedVentureId]);
 
   useEffect(() => {
-    if (initialTab) setActiveTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        void loadData();
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const venture = useMemo(
@@ -881,6 +923,43 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
 
   const pendingRequests = connections.filter((c) => c.status === 'REQUESTED' && !c.founder_consent);
   const activeConnections = connections.filter((c) => c.status === 'CONNECTED');
+  const activeVentureConnections = venture
+    ? connections.filter((c) => c.venture_id === venture.id)
+    : [];
+  const hasActiveApprovalsOrConnections = Boolean(
+    venture &&
+      (venture.verification_status === 'VERIFIED' ||
+        venture.verification_status === 'PARTIALLY_VERIFIED' ||
+        activeVentureConnections.some((c) => c.status === 'CONNECTED' || c.reviewer_approved))
+  );
+
+  const handleOpenPreviewEditTarget = (target: PreviewSectionEditTarget) => {
+    if (!currentUser || !venture) return;
+    setPdpPreviewOpen(false);
+    if (target.kind === 'DASHBOARD_TAB') {
+      setActiveTab(target.tab);
+      return;
+    }
+    setFounderBuilderIntent(currentUser.id, {
+      mode: 'EDIT_VENTURE',
+      ventureId: venture.id,
+      initialStep: target.step,
+    });
+    onOpenBuilder();
+  };
+
+  if (pdpPreviewOpen && liveVentureSnapshot) {
+    return (
+      <FounderVenturePreview
+        venture={liveVentureSnapshot}
+        currentUser={currentUser}
+        dbDisconnected={dbDisconnected}
+        hasActiveApprovalsOrConnections={hasActiveApprovalsOrConnections}
+        onBackToDashboard={() => setPdpPreviewOpen(false)}
+        onEditSection={handleOpenPreviewEditTarget}
+      />
+    );
+  }
   const remainingCap = deriveRemainingCapital(
     liveVentureSnapshot?.capital_target ?? null,
     capitalSecured.status === 'PROVIDED' && capitalSecured.value !== null ? Number(capitalSecured.value) : null
@@ -890,676 +969,917 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
   const rawLiabNum = totalLiabilities.status === 'PROVIDED' && totalLiabilities.value !== null ? Number(totalLiabilities.value) : null;
   const derivedEqNum = rawAssetsNum !== null && rawLiabNum !== null ? rawAssetsNum - rawLiabNum : null;
 
-  const verificationStyle =
+  const verificationBadge: { tone: FounderStatusTone; label: string } =
     venture?.verification_status === 'VERIFIED'
-      ? { bg: '#e9f5ed', color: '#15803d', border: '#c2e5cb', label: 'VERIFIED BY REVIEWER' }
+      ? { tone: 'green', label: 'Verified by Reviewer' }
       : venture?.verification_status === 'PARTIALLY_VERIFIED'
-        ? { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe', label: 'PARTIALLY VERIFIED' }
+        ? { tone: 'blue', label: 'Partially Verified' }
         : venture?.verification_status === 'UNDER_REVIEW'
-          ? { bg: '#fffbeb', color: '#92400e', border: '#fcd34d', label: 'UNDER REVIEW' }
-          : { bg: '#f1f5f9', color: '#334155', border: '#cbd5e1', label: 'DRAFT' };
+          ? { tone: 'amber', label: 'Under Review' }
+          : { tone: 'neutral', label: 'Draft' };
+
+  const latestProvidedFinancial = [...annualFinancials]
+    .reverse()
+    .find((row) => row.revenue_inr?.status === 'PROVIDED' && row.revenue_inr?.value !== null);
+
+  const revenueKpiValue = latestProvidedFinancial
+    ? formatINR(Number(latestProvidedFinancial.revenue_inr.value))
+    : stage === 'PRE_REVENUE_PROJECT'
+      ? 'Pre-revenue'
+      : 'Not provided';
+
+  const revenueKpiHelper = latestProvidedFinancial
+    ? latestProvidedFinancial.ebitda_inr?.status === 'PROVIDED' &&
+      latestProvidedFinancial.ebitda_inr?.value !== null
+      ? `${latestProvidedFinancial.period || 'Latest'} EBITDA: ${formatINR(Number(latestProvidedFinancial.ebitda_inr.value))}`
+      : `Reported period: ${latestProvidedFinancial.period || 'Latest'}`
+    : 'Add period in Financials & Terms';
+
+  const capitalKpiValue = liveVentureSnapshot?.capital_target
+    ? formatINR(liveVentureSnapshot.capital_target)
+    : 'Not specified';
+
+  const capitalKpiHelper =
+    remainingCap.status === 'COMPUTED' && remainingCap.value !== null
+      ? `Remaining gap: ${formatINR(remainingCap.value)}`
+      : ticketMin || ticketMax
+        ? `Ticket: ${ticketMin ? formatINR(ticketMin) : 'Flexible'} – ${ticketMax ? formatINR(ticketMax) : 'Flexible'}`
+        : 'Set funding target in Financials & Terms';
+
+  const anySectionExpanded = STANDARD_SECTION_META.some((sec) => Boolean(expandedSections[sec.key]));
+  const toggleAllDossierSections = () => {
+    const nextVal = !anySectionExpanded;
+    const nextState: Record<string, boolean> = {};
+    STANDARD_SECTION_META.forEach((sec) => {
+      nextState[sec.key] = nextVal;
+    });
+    setExpandedSections(nextState);
+  };
 
   const availableTabs: Array<{ id: typeof activeTab; label: string }> = [
-    { id: 'SECTIONS', label: `Dossier Sections (${10 + customSections.length})` },
-    { id: 'PROFILE', label: 'Edit Venture, Financials & Metrics' },
-    { id: 'CONNECTIONS', label: `Investor Introductions (${pendingRequests.length})` },
-    { id: 'EVIDENCE', label: `Evidence & Reviewer Brief (${evidenceItems.length})` },
-    { id: 'DISCOVERY', label: 'Discovery Answers (12)' },
+    { id: 'SECTIONS', label: `Dossier (${10 + customSections.length})` },
+    { id: 'PROFILE', label: 'Financials & Terms' },
+    { id: 'CONNECTIONS', label: `Introductions (${pendingRequests.length})` },
+    { id: 'EVIDENCE', label: `Evidence & Diligence (${evidenceItems.length})` },
+    { id: 'DISCOVERY', label: 'Onboarding (12)' },
     { id: 'FOUNDER_PROFILE', label: 'Founder Profile' },
   ];
 
   return (
-    <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '28px 20px 80px', fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" }}>
+    <div className="nv-fnd-workspace">
       {toastMsg && (
-        <div style={{ position: 'fixed', top: '20px', right: '20px', backgroundColor: '#0f172a', color: '#f5f5f7', padding: '12px 20px', borderRadius: '6px', boxShadow: '0 8px 24px rgba(0,0,0,0.25)', zIndex: 1500, fontSize: '13.5px', fontWeight: 500, borderLeft: '4px solid #15803d' }}>
+        <div
+          role="status"
+          style={{
+            position: 'fixed',
+            top: '20px',
+            right: '20px',
+            backgroundColor: '#0f172a',
+            color: '#f8fafc',
+            padding: '11px 18px',
+            borderRadius: '8px',
+            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.22)',
+            zIndex: 1500,
+            fontSize: '13px',
+            fontWeight: 500,
+            borderLeft: '4px solid #16a34a',
+          }}
+        >
           {toastMsg}
         </div>
       )}
 
-      {dbDisconnected && (
-        <div style={{ padding: '10px 14px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', borderRadius: '8px', marginBottom: '16px', fontSize: '12.5px' }}>
-          <strong>Database Disconnected Mode:</strong> Working against live in-memory session state. Changes update local readiness indicators and 14 calculations immediately without fake DB persistence.
-        </div>
-      )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        {dbDisconnected && (
+          <FounderNoticeBanner tone="warning" title="Unsaved Session Mode">
+            Working in temporary session memory because backend persistence is currently unavailable. Calculations update live without fabricating database records.
+          </FounderNoticeBanner>
+        )}
 
-      {/* Top Header + Multi-Venture Switcher */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '22px', flexWrap: 'wrap', gap: '16px', backgroundColor: '#ffffff', border: '1px solid rgba(0, 0, 0, 0.1)', padding: '22px 26px' }}>
-        <div>
-          <div style={{ fontSize: '11px', color: '#0066cc', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-            Founder Enterprise Workspace · {currentUser.full_name}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '4px' }}>
-            <h1 style={{ fontFamily: 'var(--font-sans)', fontSize: '30px', color: '#0f172a', margin: 0, fontWeight: 400 }}>
-              {venture ? venture.company_name : 'No Active Venture Dossier Yet'}
-            </h1>
-            {ventures.length > 1 && (
-              <select
-                aria-label="Select Active Venture"
-                value={venture?.id || ''}
-                onChange={(e) => {
-                  const chosen = ventures.find((item) => item.id === e.target.value) || null;
-                  setSelectedVentureId(e.target.value);
-                  hydrateSelectedVenture(chosen);
-                }}
-                style={{ ...inputCls, width: 'auto', fontWeight: 600 }}
-              >
-                {ventures.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.company_name} ({v.verification_status})
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-
-          {venture && (
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '13px', color: '#4c5262', marginTop: '8px' }}>
-              <span style={{ backgroundColor: verificationStyle.bg, color: verificationStyle.color, padding: '2px 8px', fontSize: '11px', fontWeight: 700, borderRadius: '4px', border: `1px solid ${verificationStyle.border}` }}>
-                {verificationStyle.label}
-              </span>
-              {(venture.id.startsWith('session-') || dbDisconnected) && (
-                <span style={{ backgroundColor: '#fffbeb', color: '#92400e', padding: '2px 8px', fontSize: '11px', fontWeight: 700, borderRadius: '4px', border: '1px solid #fcd34d' }}>
-                  UNSAVED SESSION DRAFT · NOT PERSISTED IN DB
-                </span>
-              )}
-              <span>•</span>
-              <span style={{ fontWeight: 600, color: '#0f172a' }}>{venture.sector}</span>
-              <span>•</span>
-              <span>{venture.stage}</span>
-              <span>•</span>
-              <span>{venture.location}</span>
-            </div>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          {(venture?.id.startsWith('session-') || dbDisconnected) && (
-            <button
-              type="button"
-              onClick={() => {
-                clearFounderSessionState(currentUser.id);
-                setVentures([]);
-                setSelectedVentureId(null);
-                showToast('Unsaved session drafts cleared from memory.');
-              }}
-              style={{ padding: '9px 14px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
-            >
-              Discard Session Draft
-            </button>
-          )}
-          {venture && (
-            <button type="button" onClick={() => setPreviewModalOpen(true)} style={{ padding: '9px 15px', backgroundColor: '#f5f5f7', border: '1px solid #0066cc', color: '#0066cc', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-              Live Investor Preview
-            </button>
-          )}
-          {onOpenOnboarding && (
-            <button type="button" onClick={onOpenOnboarding} style={{ padding: '9px 15px', backgroundColor: '#7a5c2e', color: '#ffffff', border: 'none', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-              Discovery Onboarding (12)
-            </button>
-          )}
-          <button type="button" onClick={onOpenBuilder} style={{ padding: '9px 16px', backgroundColor: '#0f172a', color: '#f5f5f7', border: 'none', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-            {venture ? 'Open 7-Step Builder' : 'Launch Story Builder'}
-          </button>
-        </div>
-      </div>
-
-      {/* Sprint D: Five Separate Readiness Indicators */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '20px' }}>
-        <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', padding: '14px 16px', borderRadius: '8px' }}>
-          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase' }}>1. Applicable Profile Completeness</div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', marginTop: '4px' }}>
-            {readiness.applicable_profile_completeness.completed_applicable} / {readiness.applicable_profile_completeness.total_applicable} blocks
-          </div>
-          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px' }}>Status: {readiness.applicable_profile_completeness.status_label}</div>
-        </div>
-
-        <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', padding: '14px 16px', borderRadius: '8px' }}>
-          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase' }}>2. Financial Consistency</div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: readiness.financial_consistency.status === 'NEEDS_ATTENTION' ? '#b91c1c' : '#0f172a', marginTop: '4px' }}>
-            {readiness.financial_consistency.status}
-          </div>
-          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px' }}>
-            {readiness.financial_consistency.checks_passed}/{readiness.financial_consistency.total_checks} active rules passing
-          </div>
-        </div>
-
-        <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', padding: '14px 16px', borderRadius: '8px' }}>
-          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase' }}>3. Evidence Readiness (Founder)</div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', marginTop: '4px' }}>
-            {readiness.evidence_readiness.submitted_count} submitted · {readiness.evidence_readiness.pending_count} pending
-          </div>
-          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px' }}>{readiness.evidence_readiness.status}</div>
-        </div>
-
-        <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', padding: '14px 16px', borderRadius: '8px' }}>
-          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase' }}>4. Reviewer Verification</div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', marginTop: '4px' }}>
-            {readiness.independent_reviewer_verification.status_label}
-          </div>
-          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px' }}>
-            {readiness.independent_reviewer_verification.diligence_brief_count} reviewer finding(s) recorded
-          </div>
-        </div>
-
-        <div style={{ background: readiness.submission_readiness.ready_for_review ? '#ecfdf5' : '#fffbeb', border: `1px solid ${readiness.submission_readiness.ready_for_review ? '#86efac' : '#fcd34d'}`, padding: '14px 16px', borderRadius: '8px' }}>
-          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0f172a', textTransform: 'uppercase' }}>5. Submission Readiness</div>
-          <div style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', marginTop: '4px' }}>
-            {readiness.submission_readiness.ready_for_review ? 'READY' : 'ACTION NEEDED'}
-          </div>
-          <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px' }}>
-            {readiness.submission_readiness.blockers[0] || 'Eligible for platform diligence review'}
-          </div>
-        </div>
-      </div>
-
-      {/* Recommended Next Actions Bar */}
-      {readiness.submission_readiness.recommended_next_actions.length > 0 && (
-        <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '14px 18px', marginBottom: '22px' }}>
-          <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', textTransform: 'uppercase', marginBottom: '10px' }}>
-            Recommended Next Actions
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-            {readiness.submission_readiness.recommended_next_actions.slice(0, 4).map((act, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => {
-                  if (act.target === 'BUILDER') onOpenBuilder();
-                  else if (act.target === 'DISCOVERY' && onOpenOnboarding) onOpenOnboarding();
-                  else if (act.target === 'SECTIONS' || act.target === 'PROFILE' || act.target === 'EVIDENCE') {
-                    setActiveTab(act.target);
-                  }
-                }}
+        {/* A. Clean Venture Header */}
+        <FounderCard>
+          <div className="nv-fnd-header-grid">
+            <div style={{ minWidth: 0, flex: '1 1 340px' }}>
+              <div
                 style={{
-                  textAlign: 'left',
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: `1px solid ${act.priority === 'HIGH' ? '#fca5a5' : '#cbd5e1'}`,
-                  background: act.priority === 'HIGH' ? '#fef2f2' : '#f8fafc',
-                  cursor: 'pointer',
-                  fontSize: '12px',
-                  color: '#0f172a',
+                  fontSize: '11px',
+                  color: '#1d4ed8',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.07em',
                 }}
               >
-                <strong>{act.title}</strong> — <span style={{ color: '#475569' }}>{act.reason}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 6-Tab Navigation Switcher */}
-      <div style={{ display: 'flex', gap: '6px', borderBottom: '1px solid rgba(0, 0, 0, 0.1)', marginBottom: '24px', flexWrap: 'wrap' }}>
-        {availableTabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setActiveTab(t.id)}
-            style={{
-              padding: '11px 16px',
-              border: 'none',
-              background: 'none',
-              fontSize: '13.5px',
-              fontWeight: activeTab === t.id ? 700 : 500,
-              color: activeTab === t.id ? '#0f172a' : '#4c5262',
-              cursor: 'pointer',
-              borderBottom: activeTab === t.id ? '3px solid #0066cc' : '3px solid transparent',
-            }}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Empty state for venture-scoped tabs when zero ventures exist yet */}
-      {!venture && (activeTab === 'SECTIONS' || activeTab === 'PROFILE' || activeTab === 'CONNECTIONS' || activeTab === 'EVIDENCE') && (
-        <FounderEmptyState
-          title="No Venture Dossier Created Yet"
-          description="Your founder account is authenticated without synthetic placeholder data. Start with the 12-question discovery or build your structured 10-section dossier."
-          actionLabel="Launch 7-Step Story Builder →"
-          onAction={onOpenBuilder}
-          secondaryActionLabel={onOpenOnboarding ? 'Run 12-Question Onboarding' : undefined}
-          onSecondaryAction={onOpenOnboarding}
-          isDatabaseDisconnected={dbDisconnected}
-        />
-      )}
-
-      {/* TAB 1: 10 SECTIONS + CUSTOM SECTIONS */}
-      {venture && activeTab === 'SECTIONS' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ffffff', border: '1px solid rgba(0,0,0,0.1)', padding: '16px 20px', flexWrap: 'wrap', gap: '10px' }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '17px', color: '#0f172a' }}>Manage 10 Standardized Dossier Sections</h3>
-              <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: '#4c5262' }}>
-                Updates here keep the exact same venture story seen across Story Builder Step 7 and Investor Dossier preview.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <button type="button" onClick={() => setShowAddSectionModal(true)} style={{ padding: '8px 16px', backgroundColor: '#0066cc', color: '#fff', border: 'none', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-                + Add Custom Section
-              </button>
-              <button type="button" onClick={handleSaveSections} disabled={saving} style={{ padding: '8px 20px', backgroundColor: '#0f172a', color: '#fff', border: 'none', fontSize: '13px', fontWeight: 600, cursor: saving ? 'wait' : 'pointer' }}>
-                {saving ? 'Saving...' : 'Save All Sections'}
-              </button>
-            </div>
-          </div>
-
-          {showAddSectionModal && (
-            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '20px' }}>
-              <h4 style={{ margin: '0 0 12px', fontSize: '15.5px', color: '#0f172a' }}>Add Custom Dossier Section</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: '12px', marginBottom: '12px' }}>
-                <input type="text" placeholder="Section Title" value={newSectionTitle} onChange={(e) => setNewSectionTitle(e.target.value)} style={inputCls} />
-                <input type="text" placeholder="Source Tag" value={newSectionSource} onChange={(e) => setNewSectionSource(e.target.value)} style={inputCls} />
+                Founder Workspace · {currentUser.full_name}
               </div>
-              <textarea rows={3} placeholder="Narrative or supporting explanation..." value={newSectionContent} onChange={(e) => setNewSectionContent(e.target.value)} style={{ ...inputCls, marginBottom: '12px' }} />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button type="button" onClick={() => setShowAddSectionModal(false)} style={{ padding: '7px 14px', background: '#fff', border: '1px solid #cbd5e1', cursor: 'pointer' }}>Cancel</button>
-                <button type="button" onClick={handleAddCustomSection} style={{ padding: '7px 16px', background: '#15803d', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}>Add Section</button>
-              </div>
-            </div>
-          )}
 
-          <div style={{ padding: '12px 16px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', fontSize: '12.5px', color: '#1e40af' }}>
-            Structured fields stay synchronized automatically across all 10 sections. Sensitive <code>POST_CONSENT</code> / <code>RESTRICTED_REVIEWER</code> values are masked automatically in summaries while your Founder narratives below remain independently preserved.
-          </div>
-
-          {STANDARD_SECTION_META.map((sec) => {
-            const maskedList = liveDossierSync.masked_fields_by_section[sec.key] || [];
-            return (
-              <div key={sec.key} style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.1)', padding: '16px 20px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-                  <strong style={{ fontSize: '14.5px', color: '#0f172a' }}>{sec.num}. {sec.title}</strong>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    {maskedList.length > 0 && (
-                      <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '4px', background: '#fef3c7', color: '#92400e' }}>
-                        Confidential Masked
-                      </span>
-                    )}
-                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#0066cc' }}>{sec.tag}</span>
-                  </div>
-                </div>
-                <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px', color: '#334155', lineHeight: 1.5, marginBottom: '10px' }}>
-                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', marginBottom: '4px' }}>AUTO-SYNCED STRUCTURED SUMMARY</div>
-                  {liveDossierSync.structured_summaries[sec.key]}
-                </div>
-                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: '#475569', marginBottom: '4px' }}>
-                  Independent Founder Additional Narrative (preserved separately from numeric fields)
-                </label>
-                <textarea
-                  rows={2}
-                  value={founderNarratives[sec.key] || ''}
-                  placeholder="Optional founder context, qualitative story, or clarifications..."
-                  onChange={(e) => setFounderNarratives((prev) => ({ ...prev, [sec.key]: e.target.value }))}
-                  style={{ ...inputCls, background: '#faf8f4' }}
-                />
-              </div>
-            );
-          })}
-
-          {customSections.map((cs, idx) => (
-            <div key={cs.id} style={{ background: '#ffffff', border: '1px solid #cbd5e1', padding: '16px 20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <input
-                  type="text"
-                  value={cs.title}
-                  onChange={(e) => {
-                    const n = [...customSections];
-                    n[idx] = { ...n[idx], title: e.target.value };
-                    setCustomSections(n);
-                  }}
-                  style={{ ...inputCls, width: '60%', fontWeight: 600 }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setCustomSections((p) => p.filter((x) => x.id !== cs.id))}
-                  style={{ padding: '4px 10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '12px', cursor: 'pointer' }}
-                >
-                  Delete
-                </button>
-              </div>
-              <textarea
-                rows={3}
-                value={cs.content}
-                onChange={(e) => {
-                  const n = [...customSections];
-                  n[idx] = { ...n[idx], content: e.target.value };
-                  setCustomSections(n);
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                  marginTop: '6px',
                 }}
-                style={inputCls}
-              />
+              >
+                <h1
+                  style={{
+                    fontFamily: 'var(--font-sans)',
+                    fontSize: '26px',
+                    color: '#0f172a',
+                    margin: 0,
+                    fontWeight: 700,
+                    letterSpacing: '-0.02em',
+                  }}
+                >
+                  {venture ? venture.company_name : 'No Venture Created Yet'}
+                </h1>
+
+                {venture && (
+                  <FounderStatusBadge tone={verificationBadge.tone}>
+                    {verificationBadge.label}
+                  </FounderStatusBadge>
+                )}
+
+                {venture && (venture.id.startsWith('session-') || dbDisconnected) && (
+                  <FounderStatusBadge tone="amber">Unsaved Session Draft</FounderStatusBadge>
+                )}
+              </div>
+
+              {venture && (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '8px',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    fontSize: '13px',
+                    color: '#475569',
+                    marginTop: '6px',
+                  }}
+                >
+                  <span style={{ fontWeight: 600, color: '#0f172a' }}>{venture.sector}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{venture.stage}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{venture.location || 'Location pending'}</span>
+                </div>
+              )}
+
+              {ventures.length >= 1 && (
+                <div style={{ marginTop: '12px', maxWidth: '340px' }}>
+                  <label htmlFor="founder-venture-switcher" className="nv-fnd-label" style={{ marginBottom: '4px' }}>
+                    Active Venture Switcher ({ventures.length})
+                  </label>
+                  <select
+                    id="founder-venture-switcher"
+                    aria-label="Select Active Venture"
+                    value={venture?.id || ''}
+                    onChange={(e) => {
+                      const chosen = ventures.find((item) => item.id === e.target.value) || null;
+                      setSelectedVentureId(e.target.value);
+                      setActiveVentureSelection(currentUser.id, e.target.value || null);
+                      hydrateSelectedVenture(chosen);
+                    }}
+                    className="nv-fnd-select"
+                    style={{ fontWeight: 600 }}
+                  >
+                    {ventures.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.company_name} ({v.verification_status}
+                        {v.id.startsWith('session-') ? ' · Unsaved' : ''})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
+
+            <div className="nv-fnd-actions-row">
+              {venture && (
+                <>
+                  <FounderButton
+                    type="button"
+                    variant="accent"
+                    onClick={() => setPdpPreviewOpen(true)}
+                  >
+                    Preview Venture
+                  </FounderButton>
+                  <FounderButton
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setFounderBuilderIntent(currentUser.id, {
+                        mode: 'EDIT_VENTURE',
+                        ventureId: venture.id,
+                        initialStep: 1,
+                      });
+                      onOpenBuilder();
+                    }}
+                  >
+                    Edit Venture
+                  </FounderButton>
+                </>
+              )}
+              <FounderButton
+                type="button"
+                variant="subtle"
+                onClick={() => {
+                  setFounderBuilderIntent(currentUser.id, {
+                    mode: 'NEW_VENTURE',
+                    ventureId: null,
+                    initialStep: 1,
+                  });
+                  onOpenBuilder();
+                }}
+              >
+                + New Venture
+              </FounderButton>
+              {onOpenOnboarding && (
+                <FounderButton
+                  type="button"
+                  variant="subtle"
+                  onClick={() => {
+                    setFounderBuilderIntent(currentUser.id, {
+                      mode: venture ? 'EDIT_VENTURE' : 'NEW_VENTURE',
+                      ventureId: venture ? venture.id : null,
+                      initialStep: 1,
+                    });
+                    onOpenOnboarding();
+                  }}
+                >
+                  Onboarding (12)
+                </FounderButton>
+              )}
+              {(venture?.id.startsWith('session-') || dbDisconnected) && (
+                <FounderButton
+                  type="button"
+                  variant="danger"
+                  onClick={() => {
+                    clearFounderSessionState(currentUser.id);
+                    setVentures([]);
+                    setSelectedVentureId(null);
+                    showToast('Unsaved session drafts cleared from memory.');
+                  }}
+                >
+                  Discard Draft
+                </FounderButton>
+              )}
+            </div>
+          </div>
+        </FounderCard>
+
+        {hasActiveApprovalsOrConnections && (
+          <FounderNoticeBanner tone="warning" title="Material Edit Notice">
+            This venture has active verification or investor connections. Saving changes to funding targets, financials, arrangement terms, or structured governance updates your venture version, recomputes matches, and requires renewed Reviewer verification.
+          </FounderNoticeBanner>
+        )}
+
+        {/* B. Key Business Indicators */}
+        <div className="nv-fnd-kpi-grid">
+          <FounderKpiTile
+            label="Capital Requirement"
+            value={capitalKpiValue}
+            helper={capitalKpiHelper}
+          />
+          <FounderKpiTile
+            label="Profile Completeness"
+            value={`${readiness.applicable_profile_completeness.completed_applicable} / ${readiness.applicable_profile_completeness.total_applicable} blocks`}
+            helper={`Status: ${readiness.applicable_profile_completeness.status_label}`}
+            tone={
+              readiness.applicable_profile_completeness.total_applicable > 0 &&
+              readiness.applicable_profile_completeness.completed_applicable /
+                readiness.applicable_profile_completeness.total_applicable >=
+                0.8
+                ? 'green'
+                : 'blue'
+            }
+          />
+          <FounderKpiTile
+            label="Latest Financial Record"
+            value={revenueKpiValue}
+            helper={revenueKpiHelper}
+          />
+          <FounderKpiTile
+            label="Investor Introductions"
+            value={`${activeConnections.length} active · ${pendingRequests.length} pending`}
+            helper="Mutual consent & reviewer gate enforced"
+            tone={activeConnections.length > 0 ? 'green' : 'neutral'}
+          />
+        </div>
+
+        {/* C. Compact Five-Indicator Investment Readiness */}
+        <FounderCard
+          compact
+          title="Investment Readiness"
+          subtitle="Five independent checks tracking profile completeness, financial rules, evidence, reviewer status, and submission readiness."
+        >
+          <div className="nv-fnd-readiness-grid">
+            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>1. Completeness</div>
+              <div style={{ marginTop: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <strong style={{ fontSize: '14px', color: '#0f172a' }}>
+                  {readiness.applicable_profile_completeness.completed_applicable}/{readiness.applicable_profile_completeness.total_applicable}
+                </strong>
+                <FounderStatusBadge tone="blue">{readiness.applicable_profile_completeness.status_label}</FounderStatusBadge>
+              </div>
+            </div>
+
+            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>2. Financial Rules</div>
+              <div style={{ marginTop: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <strong style={{ fontSize: '14px', color: '#0f172a' }}>
+                  {readiness.financial_consistency.checks_passed}/{readiness.financial_consistency.total_checks}
+                </strong>
+                <FounderStatusBadge tone={readiness.financial_consistency.status === 'NEEDS_ATTENTION' ? 'red' : 'green'}>
+                  {readiness.financial_consistency.status === 'NEEDS_ATTENTION' ? 'Needs Check' : 'Consistent'}
+                </FounderStatusBadge>
+              </div>
+            </div>
+
+            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>3. Founder Evidence</div>
+              <div style={{ marginTop: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <strong style={{ fontSize: '14px', color: '#0f172a' }}>
+                  {readiness.evidence_readiness.submitted_count} ready
+                </strong>
+                <FounderStatusBadge tone={readiness.evidence_readiness.pending_count > 0 ? 'amber' : 'neutral'}>
+                  {readiness.evidence_readiness.pending_count} pending
+                </FounderStatusBadge>
+              </div>
+            </div>
+
+            <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>4. Reviewer Status</div>
+              <div style={{ marginTop: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <strong style={{ fontSize: '13px', color: '#0f172a' }}>
+                  {readiness.independent_reviewer_verification.diligence_brief_count} notes
+                </strong>
+                <FounderStatusBadge tone={verificationBadge.tone}>
+                  {readiness.independent_reviewer_verification.status_label}
+                </FounderStatusBadge>
+              </div>
+            </div>
+
+            <div style={{ padding: '10px 12px', background: readiness.submission_readiness.ready_for_review ? '#f0fdf4' : '#fffbeb', border: `1px solid ${readiness.submission_readiness.ready_for_review ? '#bbf7d0' : '#fde68a'}`, borderRadius: '8px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>5. Submission</div>
+              <div style={{ marginTop: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <strong style={{ fontSize: '13px', color: '#0f172a' }}>
+                  {readiness.submission_readiness.ready_for_review ? 'Eligible' : `${readiness.submission_readiness.blockers.length} item(s)`}
+                </strong>
+                <FounderStatusBadge tone={readiness.submission_readiness.ready_for_review ? 'green' : 'amber'}>
+                  {readiness.submission_readiness.ready_for_review ? 'READY' : 'ACTION NEEDED'}
+                </FounderStatusBadge>
+              </div>
+            </div>
+          </div>
+        </FounderCard>
+
+        {/* D. Recommended Next Steps */}
+        {readiness.submission_readiness.recommended_next_actions.length > 0 && (
+          <FounderCard compact title="Recommended Next Steps">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
+              {readiness.submission_readiness.recommended_next_actions.slice(0, 4).map((act, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="nv-fnd-accordion-trigger"
+                  style={{
+                    padding: '10px 12px',
+                    border: `1px solid ${act.priority === 'HIGH' ? '#fecaca' : '#e2e8f0'}`,
+                    background: act.priority === 'HIGH' ? '#fef2f2' : '#f8fafc',
+                    borderRadius: '8px',
+                  }}
+                  onClick={() => {
+                    if (act.target === 'BUILDER') {
+                      if (venture) {
+                        setFounderBuilderIntent(currentUser.id, {
+                          mode: 'EDIT_VENTURE',
+                          ventureId: venture.id,
+                          initialStep: 1,
+                        });
+                      }
+                      onOpenBuilder();
+                    } else if (act.target === 'DISCOVERY' && onOpenOnboarding) {
+                      onOpenOnboarding();
+                    } else if (act.target === 'SECTIONS' || act.target === 'PROFILE' || act.target === 'EVIDENCE') {
+                      setActiveTab(act.target);
+                    }
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a' }}>{act.title}</div>
+                    <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>{act.reason}</div>
+                  </div>
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#1d4ed8', flexShrink: 0 }}>&rarr;</span>
+                </button>
+              ))}
+            </div>
+          </FounderCard>
+        )}
+
+        {/* F. 6-Tab Navigation Switcher */}
+        <div role="tablist" aria-label="Founder Dashboard Sections" className="nv-fnd-tabs">
+          {availableTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.id}
+              className="nv-fnd-tab"
+              onClick={() => setActiveTab(t.id)}
+            >
+              {t.label}
+            </button>
           ))}
         </div>
-      )}
+
+        {/* Empty state for venture-scoped tabs when zero ventures exist yet */}
+        {!venture && (activeTab === 'SECTIONS' || activeTab === 'PROFILE' || activeTab === 'CONNECTIONS' || activeTab === 'EVIDENCE') && (
+          <FounderEmptyState
+            title="No Venture Dossier Created Yet"
+            description="Your founder account is active without synthetic placeholder data. Start with the 12-question discovery or build your structured 10-section dossier."
+            actionLabel="Launch 7-Step Story Builder →"
+            onAction={() => {
+              setFounderBuilderIntent(currentUser.id, {
+                mode: 'NEW_VENTURE',
+                ventureId: null,
+                initialStep: 1,
+              });
+              onOpenBuilder();
+            }}
+            secondaryActionLabel={onOpenOnboarding ? 'Run 12-Question Onboarding' : undefined}
+            onSecondaryAction={onOpenOnboarding}
+            isDatabaseDisconnected={dbDisconnected}
+          />
+        )}
+
+        {/* E. TAB 1: COMPACT EXPANDABLE 10 DOSSIER SECTIONS */}
+        {venture && activeTab === 'SECTIONS' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <FounderCard
+              compact
+              title="Investment Dossier (10 Sections)"
+              subtitle="Expand any section to review its synced summary or add Founder context. Structured metrics stay synchronized across Story Builder, Dashboard, and Preview."
+              actions={
+                <>
+                  <FounderButton type="button" variant="subtle" size="sm" onClick={toggleAllDossierSections}>
+                    {anySectionExpanded ? 'Collapse All' : 'Expand All'}
+                  </FounderButton>
+                  <FounderButton type="button" variant="secondary" size="sm" onClick={() => setShowAddSectionModal(true)}>
+                    + Add Custom Section
+                  </FounderButton>
+                  <FounderButton type="button" variant="primary" size="sm" onClick={handleSaveSections} disabled={saving}>
+                    {saving ? 'Saving...' : 'Save Dossier Changes'}
+                  </FounderButton>
+                </>
+              }
+            >
+              <FounderNoticeBanner tone="info">
+                Confidential fields marked post-consent or reviewer-restricted are automatically masked inside generated investor summaries while your independent Founder narratives below remain preserved.
+              </FounderNoticeBanner>
+            </FounderCard>
+
+            {showAddSectionModal && (
+              <FounderCard title="Add Custom Dossier Section">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+                  <input type="text" placeholder="Section Title" value={newSectionTitle} onChange={(e) => setNewSectionTitle(e.target.value)} className="nv-fnd-input" />
+                  <input type="text" placeholder="Source Tag" value={newSectionSource} onChange={(e) => setNewSectionSource(e.target.value)} className="nv-fnd-input" />
+                </div>
+                <textarea rows={3} placeholder="Narrative or supporting explanation..." value={newSectionContent} onChange={(e) => setNewSectionContent(e.target.value)} className="nv-fnd-textarea" style={{ marginBottom: '12px' }} />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <FounderButton type="button" variant="secondary" size="sm" onClick={() => setShowAddSectionModal(false)}>
+                    Cancel
+                  </FounderButton>
+                  <FounderButton type="button" variant="primary" size="sm" onClick={handleAddCustomSection}>
+                    Add Section
+                  </FounderButton>
+                </div>
+              </FounderCard>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {STANDARD_SECTION_META.map((sec) => {
+                const maskedList = liveDossierSync.masked_fields_by_section[sec.key] || [];
+                const summaryText = liveDossierSync.structured_summaries[sec.key] || 'Pending details';
+                const isExpanded = Boolean(expandedSections[sec.key]);
+                return (
+                  <FounderAccordionItem
+                    key={sec.key}
+                    numberLabel={sec.num}
+                    title={sec.title}
+                    tag={sec.tag}
+                    badgeText={maskedList.length > 0 ? 'Confidential Masked' : undefined}
+                    previewText={summaryText}
+                    expanded={isExpanded}
+                    onToggle={() =>
+                      setExpandedSections((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }))
+                    }
+                  >
+                    <div style={{ paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ padding: '10px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '13px', color: '#334155', lineHeight: 1.55 }}>
+                        <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '4px' }}>
+                          Auto-Synced Summary
+                        </div>
+                        {summaryText}
+                      </div>
+                      <div>
+                        <label className="nv-fnd-label">
+                          Founder Context &amp; Narrative (saved independently from numeric inputs)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={founderNarratives[sec.key] || ''}
+                          placeholder="Optional founder context, qualitative story, or clarifications..."
+                          onChange={(e) => setFounderNarratives((prev) => ({ ...prev, [sec.key]: e.target.value }))}
+                          className="nv-fnd-textarea"
+                        />
+                      </div>
+                    </div>
+                  </FounderAccordionItem>
+                );
+              })}
+
+              {customSections.map((cs, idx) => (
+                <FounderCard key={cs.id} compact>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      value={cs.title}
+                      onChange={(e) => {
+                        const n = [...customSections];
+                        n[idx] = { ...n[idx], title: e.target.value };
+                        setCustomSections(n);
+                      }}
+                      className="nv-fnd-input"
+                      style={{ flex: '1 1 240px', fontWeight: 600 }}
+                    />
+                    <FounderButton
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      onClick={() => setCustomSections((p) => p.filter((x) => x.id !== cs.id))}
+                    >
+                      Remove
+                    </FounderButton>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={cs.content}
+                    onChange={(e) => {
+                      const n = [...customSections];
+                      n[idx] = { ...n[idx], content: e.target.value };
+                      setCustomSections(n);
+                    }}
+                    className="nv-fnd-textarea"
+                  />
+                </FounderCard>
+              ))}
+            </div>
+          </div>
+        )}
 
       {/* TAB 2: CANONICAL VENTURE, FINANCIALS & READ-ONLY 14 METRICS PANEL */}
       {venture && activeTab === 'PROFILE' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          <form onSubmit={handleSaveProfile} style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.1)', padding: '26px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '19px', color: '#0f172a' }}>Canonical Venture, Financials &amp; Deal Terms</h3>
-                <div style={{ fontSize: '12.5px', color: '#4c5262' }}>
-                  Single authoritative venture record — edits here flow directly to the 14 financial calculations and investor matching.
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <form onSubmit={handleSaveProfile}>
+            <FounderCard
+              title="Venture Details, Financials & Deal Terms"
+              subtitle="Updates here sync directly to your investment dossier, financial ratios, and investor matching."
+              actions={
+                <FounderButton type="submit" variant="primary" disabled={saving}>
+                  {saving ? 'Saving...' : 'Save Changes'}
+                </FounderButton>
+              }
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '16px' }}>
+                <div>
+                  <label style={lblCls}>Company Name *</label>
+                  <input type="text" value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="nv-fnd-input" />
+                </div>
+                <div>
+                  <label style={lblCls}>Location(s) *</label>
+                  <input type="text" value={location} onChange={(e) => setLocation(e.target.value)} className="nv-fnd-input" />
+                </div>
+                <div>
+                  <label style={lblCls}>Operating Sector</label>
+                  <select value={sector} onChange={(e) => setSector(e.target.value as CanonicalSector)} className="nv-fnd-select">
+                    {CANONICAL_SECTOR_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  {sector === 'OTHER' && (
+                    <input type="text" value={customSector} placeholder="Specify custom sector..." onChange={(e) => setCustomSector(e.target.value)} className="nv-fnd-input" style={{ marginTop: '6px' }} />
+                  )}
+                </div>
+                <div>
+                  <label style={lblCls}>Venture Stage</label>
+                  <select value={stage} onChange={(e) => setStage(e.target.value as CanonicalStage)} className="nv-fnd-select">
+                    {CANONICAL_STAGE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                  {stage === 'OTHER' && (
+                    <input type="text" value={customStage} placeholder="Specify custom stage..." onChange={(e) => setCustomStage(e.target.value)} className="nv-fnd-input" style={{ marginTop: '6px' }} />
+                  )}
+                </div>
+                <div>
+                  <label style={lblCls}>Proposed Funding Arrangement</label>
+                  <select value={proposedArrangement} onChange={(e) => setProposedArrangement(e.target.value as CanonicalArrangement)} className="nv-fnd-select">
+                    {CANONICAL_ARRANGEMENT_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={lblCls}>Cash Payout Schedule</label>
+                  <select value={payoutFrequency} onChange={(e) => setPayoutFrequency(e.target.value)} className="nv-fnd-select">
+                    <option value="">Select schedule...</option>
+                    <option value="Monthly">Monthly</option>
+                    <option value="Quarterly">Quarterly</option>
+                    <option value="Semi-Annual">Semi-Annual</option>
+                    <option value="Annual">Annual</option>
+                    <option value="Milestone / Exit-only">Milestone / Exit-only</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={lblCls}>Total Capital Target (INR) *</label>
+                  <input type="number" value={capitalTarget ?? ''} onChange={(e) => setCapitalTarget(numOrNull(e.target.value))} className="nv-fnd-input" />
+                </div>
+                <div>
+                  <label style={lblCls}>Minimum Investor Ticket (INR)</label>
+                  <input type="number" value={ticketMin ?? ''} onChange={(e) => setTicketMin(numOrNull(e.target.value))} className="nv-fnd-input" />
+                </div>
+                <div>
+                  <label style={lblCls}>Maximum Investor Ticket (INR)</label>
+                  <input type="number" value={ticketMax ?? ''} onChange={(e) => setTicketMax(numOrNull(e.target.value))} className="nv-fnd-input" />
                 </div>
               </div>
-              <button type="submit" disabled={saving} style={{ padding: '10px 22px', background: '#0f172a', color: '#fff', border: 'none', fontSize: '13.5px', fontWeight: 600, cursor: saving ? 'wait' : 'pointer' }}>
-                {saving ? 'Saving...' : 'Save Canonical Changes'}
-              </button>
-            </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '16px' }}>
-              <div>
-                <label style={lblCls}>Company Name *</label>
-                <input type="text" value={companyName} onChange={(e) => setCompanyName(e.target.value)} style={inputCls} />
-              </div>
-              <div>
-                <label style={lblCls}>Location(s) *</label>
-                <input type="text" value={location} onChange={(e) => setLocation(e.target.value)} style={inputCls} />
-              </div>
-              <div>
-                <label style={lblCls}>Canonical Sector</label>
-                <select value={sector} onChange={(e) => setSector(e.target.value as CanonicalSector)} style={inputCls}>
-                  {CANONICAL_SECTOR_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                {sector === 'OTHER' && (
-                  <input type="text" value={customSector} placeholder="Specify custom sector..." onChange={(e) => setCustomSector(e.target.value)} style={{ ...inputCls, marginTop: '6px' }} />
-                )}
-              </div>
-              <div>
-                <label style={lblCls}>Canonical Stage</label>
-                <select value={stage} onChange={(e) => setStage(e.target.value as CanonicalStage)} style={inputCls}>
-                  {CANONICAL_STAGE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                {stage === 'OTHER' && (
-                  <input type="text" value={customStage} placeholder="Specify custom stage..." onChange={(e) => setCustomStage(e.target.value)} style={{ ...inputCls, marginTop: '6px' }} />
-                )}
-              </div>
-              <div>
-                <label style={lblCls}>Proposed Arrangement</label>
-                <select value={proposedArrangement} onChange={(e) => setProposedArrangement(e.target.value as CanonicalArrangement)} style={inputCls}>
-                  {CANONICAL_ARRANGEMENT_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label style={lblCls}>Cash Payout Schedule (Distinct from MIS)</label>
-                <select value={payoutFrequency} onChange={(e) => setPayoutFrequency(e.target.value)} style={inputCls}>
-                  <option value="">Select schedule...</option>
-                  <option value="Monthly">Monthly</option>
-                  <option value="Quarterly">Quarterly</option>
-                  <option value="Semi-Annual">Semi-Annual</option>
-                  <option value="Annual">Annual</option>
-                  <option value="Milestone / Exit-only">Milestone / Exit-only</option>
-                </select>
-              </div>
-              <div>
-                <label style={lblCls}>Total Capital Target (INR) *</label>
-                <input type="number" value={capitalTarget ?? ''} onChange={(e) => setCapitalTarget(numOrNull(e.target.value))} style={inputCls} />
-              </div>
-              <div>
-                <label style={lblCls}>Min Ticket (INR)</label>
-                <input type="number" value={ticketMin ?? ''} onChange={(e) => setTicketMin(numOrNull(e.target.value))} style={inputCls} />
-              </div>
-              <div>
-                <label style={lblCls}>Max Ticket (INR)</label>
-                <input type="number" value={ticketMax ?? ''} onChange={(e) => setTicketMax(numOrNull(e.target.value))} style={inputCls} />
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
-              <div>
-                <label style={lblCls}>Tagline</label>
-                <input type="text" value={tagLine} onChange={(e) => setTagLine(e.target.value)} style={inputCls} />
-              </div>
-              <div>
-                <label style={lblCls}>Pitch Deck / Video / Cover Image URLs</label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
-                  <input type="url" placeholder="Cover Image URL" value={heroImageUrl} onChange={(e) => setHeroImageUrl(e.target.value)} style={inputCls} />
-                  <input type="url" placeholder="Pitch Deck URL" value={pitchDeckUrl} onChange={(e) => setPitchDeckUrl(e.target.value)} style={inputCls} />
-                  <input type="url" placeholder="Video URL" value={videoUrl} onChange={(e) => setVideoUrl(e.target.value)} style={inputCls} />
+              <div className="nv-fnd-two-col" style={{ marginBottom: '14px' }}>
+                <div>
+                  <label style={lblCls}>Short Positioning Tagline</label>
+                  <input type="text" value={tagLine} onChange={(e) => setTagLine(e.target.value)} className="nv-fnd-input" />
+                </div>
+                <div>
+                  <label style={lblCls}>Cover Image, Pitch Deck &amp; Video URLs</label>
+                  <div className="nv-fnd-three-col" style={{ gap: '8px' }}>
+                    <input type="url" placeholder="Cover Image URL" value={heroImageUrl} onChange={(e) => setHeroImageUrl(e.target.value)} className="nv-fnd-input" />
+                    <input type="url" placeholder="Pitch Deck URL" value={pitchDeckUrl} onChange={(e) => setPitchDeckUrl(e.target.value)} className="nv-fnd-input" />
+                    <input type="url" placeholder="Video URL" value={videoUrl} onChange={(e) => setVideoUrl(e.target.value)} className="nv-fnd-input" />
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div style={{ marginBottom: '18px' }}>
-              <label style={lblCls}>Executive Business Context (#1 / Dossier Overview)</label>
-              <textarea rows={2} value={businessContext} onChange={(e) => setBusinessContext(e.target.value)} style={inputCls} />
-            </div>
-
-            {/* Structured Financial Periods Grid (#8-#16) */}
-            <div style={{ padding: '16px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', marginBottom: '18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <strong style={{ fontSize: '14px', color: '#0f172a' }}>Historical Financial Periods (#8–#16)</strong>
-                <button
-                  type="button"
-                  onClick={() => setAnnualFinancials((p) => [...p, createEmptyAnnualFinancialRow(`FY${23 + p.length}-${24 + p.length}`)])}
-                  style={{ padding: '5px 12px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', cursor: 'pointer' }}
-                >
-                  + Add FY Period
-                </button>
+              <div style={{ marginBottom: '18px' }}>
+                <label style={lblCls}>Executive Business Context</label>
+                <textarea rows={2} value={businessContext} onChange={(e) => setBusinessContext(e.target.value)} className="nv-fnd-textarea" />
               </div>
-              {annualFinancials.map((row, idx) => (
-                <div key={idx} style={{ padding: '12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', marginBottom: '10px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginBottom: '10px' }}>
-                    <input type="text" placeholder="Period" value={row.period} onChange={(e) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], period: e.target.value }; setAnnualFinancials(n); }} style={inputCls} />
-                    <input type="date" value={row.period_end} onChange={(e) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], period_end: e.target.value }; setAnnualFinancials(n); }} style={inputCls} />
-                    <select value={row.period_type} onChange={(e) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], period_type: e.target.value as AnnualFinancialRow['period_type'] }; setAnnualFinancials(n); }} style={inputCls}>
-                      <option value="FULL_FY">FULL_FY</option>
-                      <option value="YTD">YTD</option>
-                      <option value="PROJECTION">PROJECTION</option>
-                    </select>
+
+              {/* Structured Financial Periods */}
+              <div style={{ padding: '16px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '18px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: '14.5px', color: '#0f172a' }}>Historical &amp; Projected Financial Periods</strong>
+                    <div style={{ fontSize: '12px', color: '#64748b' }}>Enter exact audited or management figures in INR. Leave blank or mark unavailable where not applicable.</div>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
-                    <FounderMoneyInput label="Revenue" value={row.revenue_inr.value} status={row.revenue_inr.status} onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], revenue_inr: { ...n[idx].revenue_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], revenue_inr: { ...n[idx].revenue_inr, status: s } }; setAnnualFinancials(n); }} />
-                    <FounderMoneyInput label="Direct Costs / COGS (#11)" value={row.direct_costs_inr.value} status={row.direct_costs_inr.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], direct_costs_inr: { ...n[idx].direct_costs_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], direct_costs_inr: { ...n[idx].direct_costs_inr, status: s } }; setAnnualFinancials(n); }} />
-                    <FounderMoneyInput label="Fixed OPEX (#12)" value={row.fixed_opex_inr.value} status={row.fixed_opex_inr.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], fixed_opex_inr: { ...n[idx].fixed_opex_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], fixed_opex_inr: { ...n[idx].fixed_opex_inr, status: s } }; setAnnualFinancials(n); }} />
-                    <FounderMoneyInput label="Variable OPEX (#13)" value={row.variable_opex_inr.value} status={row.variable_opex_inr.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], variable_opex_inr: { ...n[idx].variable_opex_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], variable_opex_inr: { ...n[idx].variable_opex_inr, status: s } }; setAnnualFinancials(n); }} />
-                    <FounderMoneyInput label="EBITDA" value={row.ebitda_inr.value} status={row.ebitda_inr.status} allowNegative onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], ebitda_inr: { ...n[idx].ebitda_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], ebitda_inr: { ...n[idx].ebitda_inr, status: s } }; setAnnualFinancials(n); }} />
-                    <FounderMoneyInput label="Net Profit" value={row.net_profit_inr.value} status={row.net_profit_inr.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], net_profit_inr: { ...n[idx].net_profit_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], net_profit_inr: { ...n[idx].net_profit_inr, status: s } }; setAnnualFinancials(n); }} />
-                    <FounderMoneyInput label="Interest Expense (#15)" value={row.interest_expense_inr.value} status={row.interest_expense_inr.status} naReason={row.interest_expense_inr.na_reason || ''} allowNotApplicable={isHistoricalInterestNaAllowed(row.had_historical_borrowings === false)} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], interest_expense_inr: { ...n[idx].interest_expense_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], interest_expense_inr: { ...n[idx].interest_expense_inr, status: s } }; setAnnualFinancials(n); }} onChangeNaReason={(r) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], interest_expense_inr: { ...n[idx].interest_expense_inr, na_reason: r } }; setAnnualFinancials(n); }} />
-                  </div>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#334155', marginTop: '8px' }}>
-                    <input
-                      type="checkbox"
-                      checked={row.had_historical_borrowings === false}
-                      onChange={(e) => {
-                        const n = [...annualFinancials];
-                        n[idx] = { ...n[idx], had_historical_borrowings: e.target.checked ? false : true };
-                        setAnnualFinancials(n);
-                      }}
-                    />
-                    Confirm ZERO historical interest-bearing borrowings during {row.period || 'this period'} (required for #15 N/A)
-                  </label>
-                  <div style={{ marginTop: '8px' }}>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedFinRows((p) => ({ ...p, [idx]: !p[idx] }))}
-                      style={{ padding: '4px 10px', fontSize: '11.5px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '4px', cursor: 'pointer' }}
-                    >
-                      {expandedFinRows[idx] ? '▾ Hide OCF / D&A / Tax / Capex (#14, #16–#18)' : '▸ Edit OCF, D&A, Tax & Capex (#14, #16–#18)'}
-                    </button>
-                    {expandedFinRows[idx] && (
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', marginTop: '8px' }}>
-                        <FounderMoneyInput label="Operating Cash Flow (#14)" value={row.operating_cash_flow_inr?.value ?? null} status={row.operating_cash_flow_inr?.status || 'NOT_AVAILABLE'} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].operating_cash_flow_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], operating_cash_flow_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].operating_cash_flow_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], operating_cash_flow_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
-                        <FounderMoneyInput label="D&A (#16)" value={row.depreciation_amortization_inr?.value ?? null} status={row.depreciation_amortization_inr?.status || 'NOT_AVAILABLE'} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].depreciation_amortization_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], depreciation_amortization_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].depreciation_amortization_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], depreciation_amortization_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
-                        <FounderMoneyInput label="Tax Expense (#17)" value={row.tax_expense_inr?.value ?? null} status={row.tax_expense_inr?.status || 'NOT_AVAILABLE'} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].tax_expense_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], tax_expense_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].tax_expense_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], tax_expense_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
-                        <FounderMoneyInput label="Capex (#18)" value={row.capex_inr?.value ?? null} status={row.capex_inr?.status || 'NOT_AVAILABLE'} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].capex_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], capex_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].capex_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], capex_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
-                      </div>
-                    )}
-                  </div>
+                  <FounderButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setAnnualFinancials((p) => [...p, createEmptyAnnualFinancialRow(`FY${23 + p.length}-${24 + p.length}`)])}
+                  >
+                    + Add Financial Period
+                  </FounderButton>
                 </div>
-              ))}
-            </div>
-
-            {/* Balance Sheet, Secured Capital & Scenarios */}
-            <div style={{ padding: '16px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', marginBottom: '18px' }}>
-              <strong style={{ display: 'block', fontSize: '14px', color: '#0f172a', marginBottom: '10px' }}>Current Position, Capital Progress &amp; Valuation Drivers</strong>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', marginBottom: '12px' }}>
-                <FounderMoneyInput label="Current Assets" value={currentAssets.value} status={currentAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentAssets((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Current Liabilities" value={currentLiabilities.value} status={currentLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentLiabilities((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Total Assets" value={totalAssets.value} status={totalAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalAssets((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Total Liabilities" value={totalLiabilities.value} status={totalLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalLiabilities((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Shareholders' Equity" value={shareholdersEquity.value} status={shareholdersEquity.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setShareholdersEquity((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setShareholdersEquity((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Total Debt" value={totalDebt.value} status={totalDebt.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalDebt((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalDebt((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Capital Already Secured (#51)" value={capitalSecured.value} status={capitalSecured.status} onChangeValue={(v) => setCapitalSecured((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCapitalSecured((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Promoter Personal Capital (#3)" value={personalCapitalInvested.value} status={personalCapitalInvested.status} allowNotApplicable={false} onChangeValue={(v) => setPersonalCapitalInvested((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setPersonalCapitalInvested((p) => ({ ...p, status: s }))} />
-                <FounderMoneyInput label="Contingency Allocation (#57)" value={contingencyAllocation.value} status={contingencyAllocation.status} onChangeValue={(v) => setContingencyAllocation((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setContingencyAllocation((p) => ({ ...p, status: s }))} />
-              </div>
-
-              <div style={{ marginBottom: '12px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowExtendedBalanceSheet(!showExtendedBalanceSheet)}
-                  style={{ padding: '5px 10px', fontSize: '12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer' }}
-                >
-                  {showExtendedBalanceSheet ? '▾ Hide AR/AP, Working Capital, Contingencies & Mix (#26–#28, #30–#32, #60)' : '▸ Edit AR/AP, Working Capital, Contingencies, Product Mix & Exit (#26–#32, #60, #70–#71)'}
-                </button>
-                {showExtendedBalanceSheet && (
-                  <div style={{ marginTop: '10px', padding: '12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {annualFinancials.map((row, idx) => (
+                  <div key={idx} style={{ padding: '14px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', marginBottom: '10px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginBottom: '10px' }}>
+                      <input type="text" placeholder="Period (e.g. FY24-25)" value={row.period} onChange={(e) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], period: e.target.value }; setAnnualFinancials(n); }} className="nv-fnd-input" />
+                      <input type="date" value={row.period_end} onChange={(e) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], period_end: e.target.value }; setAnnualFinancials(n); }} className="nv-fnd-input" />
+                      <select value={row.period_type} onChange={(e) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], period_type: e.target.value as AnnualFinancialRow['period_type'] }; setAnnualFinancials(n); }} className="nv-fnd-select">
+                        <option value="FULL_FY">Full Financial Year</option>
+                        <option value="YTD">Year to Date (YTD)</option>
+                        <option value="PROJECTION">Projection</option>
+                      </select>
+                    </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
-                      <FounderMoneyInput label="Accounts Receivable (#26)" value={accountsReceivable.value} status={accountsReceivable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsReceivable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsReceivable((p) => ({ ...p, status: s }))} />
-                      <FounderMoneyInput label="Accounts Payable (#27)" value={accountsPayable.value} status={accountsPayable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsPayable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsPayable((p) => ({ ...p, status: s }))} />
-                      <div>
-                        <FounderMoneyInput label="Standing Working Capital (#28)" value={standingWorkingCapital.value} status={standingWorkingCapital.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setStandingWorkingCapital((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setStandingWorkingCapital((p) => ({ ...p, status: s }))} />
-                        {currentAssets.value !== null && currentLiabilities.value !== null && (
-                          <button type="button" onClick={() => { const nwc = deriveStandingWorkingCapital({ currentAssetsInr: Number(currentAssets.value), currentLiabilitiesInr: Number(currentLiabilities.value) }); if (nwc !== null) setStandingWorkingCapital((p) => ({ ...p, value: nwc, status: 'PROVIDED' })); }} style={{ marginTop: '4px', padding: '3px 8px', fontSize: '11px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '4px', cursor: 'pointer' }}>
-                            Use CA - CL helper
-                          </button>
-                        )}
-                      </div>
-                      <FounderMoneyInput label="Contingent Liabilities (#30)" value={contingentLiabAmount.value} status={contingentLiabAmount.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { setHasContingentLiabilities(v !== null && v > 0); setContingentLiabAmount((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' })); }} onChangeStatus={(s) => setContingentLiabAmount((p) => ({ ...p, status: s }))} />
-                      <FounderMoneyInput label="Follow-On Obligation (#60)" value={followOnAmount.value} status={followOnAmount.status} onChangeValue={(v) => { setHasFollowOnObligations(v !== null && v > 0); setFollowOnAmount((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' })); }} onChangeStatus={(s) => setFollowOnAmount((p) => ({ ...p, status: s }))} />
-                      <div>
-                        <label style={lblCls}>Follow-On Date (#60)</label>
-                        <input type="date" value={followOnDate} onChange={(e) => setFollowOnDate(e.target.value)} style={inputCls} />
-                      </div>
+                      <FounderMoneyInput label="Revenue" value={row.revenue_inr.value} status={row.revenue_inr.status} onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], revenue_inr: { ...n[idx].revenue_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], revenue_inr: { ...n[idx].revenue_inr, status: s } }; setAnnualFinancials(n); }} />
+                      <FounderMoneyInput label="Direct Costs / COGS" value={row.direct_costs_inr.value} status={row.direct_costs_inr.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], direct_costs_inr: { ...n[idx].direct_costs_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], direct_costs_inr: { ...n[idx].direct_costs_inr, status: s } }; setAnnualFinancials(n); }} />
+                      <FounderMoneyInput label="Fixed Operating Expenses" value={row.fixed_opex_inr.value} status={row.fixed_opex_inr.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], fixed_opex_inr: { ...n[idx].fixed_opex_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], fixed_opex_inr: { ...n[idx].fixed_opex_inr, status: s } }; setAnnualFinancials(n); }} />
+                      <FounderMoneyInput label="Variable Operating Expenses" value={row.variable_opex_inr.value} status={row.variable_opex_inr.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], variable_opex_inr: { ...n[idx].variable_opex_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], variable_opex_inr: { ...n[idx].variable_opex_inr, status: s } }; setAnnualFinancials(n); }} />
+                      <FounderMoneyInput label="EBITDA" value={row.ebitda_inr.value} status={row.ebitda_inr.status} allowNegative onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], ebitda_inr: { ...n[idx].ebitda_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], ebitda_inr: { ...n[idx].ebitda_inr, status: s } }; setAnnualFinancials(n); }} />
+                      <FounderMoneyInput label="Net Profit" value={row.net_profit_inr.value} status={row.net_profit_inr.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], net_profit_inr: { ...n[idx].net_profit_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], net_profit_inr: { ...n[idx].net_profit_inr, status: s } }; setAnnualFinancials(n); }} />
+                      <FounderMoneyInput label="Interest Expense" value={row.interest_expense_inr.value} status={row.interest_expense_inr.status} naReason={row.interest_expense_inr.na_reason || ''} allowNotApplicable={isHistoricalInterestNaAllowed(row.had_historical_borrowings === false)} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], interest_expense_inr: { ...n[idx].interest_expense_inr, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], interest_expense_inr: { ...n[idx].interest_expense_inr, status: s } }; setAnnualFinancials(n); }} onChangeNaReason={(r) => { const n = [...annualFinancials]; n[idx] = { ...n[idx], interest_expense_inr: { ...n[idx].interest_expense_inr, na_reason: r } }; setAnnualFinancials(n); }} />
                     </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
-                      <div>
-                        <label style={lblCls}>Founder Ownership % (#4)</label>
-                        <input type="number" min={0} max={100} step="0.1" value={founderOwnershipPct ?? ''} onChange={(e) => setFounderOwnershipPct(numOrNull(e.target.value))} style={inputCls} />
-                      </div>
-                      <div>
-                        <label style={lblCls}>Top-1 Customer % (#32)</label>
-                        <input type="number" min={0} max={100} disabled={isFragmentedB2C} value={top1CustomerPct ?? ''} onChange={(e) => setTop1CustomerPct(numOrNull(e.target.value))} style={inputCls} />
-                      </div>
-                      <div>
-                        <label style={lblCls}>Top-5 Customers % (#32)</label>
-                        <input type="number" min={0} max={100} disabled={isFragmentedB2C} value={top5CustomerPct ?? ''} onChange={(e) => setTop5CustomerPct(numOrNull(e.target.value))} style={inputCls} />
-                      </div>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', alignSelf: 'end', paddingBottom: '8px' }}>
-                        <input type="checkbox" checked={isFragmentedB2C} onChange={(e) => setIsFragmentedB2C(e.target.checked)} />
-                        Fragmented B2C (#32)
-                      </label>
-                      <div>
-                        <label style={lblCls}>Proposed Exit Mechanism (#71)</label>
-                        <input type="text" value={proposedExitMechanism} onChange={(e) => setProposedExitMechanism(e.target.value)} style={inputCls} />
-                      </div>
-                      <div>
-                        <label style={lblCls}>Dispute Resolution (#70)</label>
-                        <input type="text" value={disputeResolutionMechanism} onChange={(e) => setDisputeResolutionMechanism(e.target.value)} style={inputCls} />
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <span style={{ fontSize: '12px', fontWeight: 600 }}>Product / Service Revenue Breakdown (#31)</span>
-                        <button type="button" onClick={() => setProductLines((p) => [...p, { name: '', annual_revenue_inr: null }])} style={{ padding: '4px 8px', fontSize: '11.5px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '4px', cursor: 'pointer' }}>+ Add Line</button>
-                      </div>
-                      {deriveProductRevenueShares(productLines).map((pl, idx) => (
-                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr auto auto', gap: '8px', marginBottom: '6px', alignItems: 'center' }}>
-                          <input type="text" placeholder="Product line" value={pl.name} onChange={(e) => { const n = [...productLines]; n[idx] = { ...n[idx], name: e.target.value }; setProductLines(n); }} style={inputCls} />
-                          <input type="number" placeholder="Annual Revenue INR" value={pl.annual_revenue_inr ?? ''} onChange={(e) => { const n = [...productLines]; n[idx] = { ...n[idx], annual_revenue_inr: numOrNull(e.target.value) }; setProductLines(n); }} style={inputCls} />
-                          <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0369a1' }}>{pl.derived_revenue_share_pct != null ? `${pl.derived_revenue_share_pct}%` : '—'}</span>
-                          <button type="button" onClick={() => setProductLines((p) => p.filter((_, i) => i !== idx))} style={{ padding: '5px 8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '11px', borderRadius: '4px', cursor: 'pointer' }}>✕</button>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#334155', marginTop: '8px' }}>
+                      <input
+                        type="checkbox"
+                        checked={row.had_historical_borrowings === false}
+                        onChange={(e) => {
+                          const n = [...annualFinancials];
+                          n[idx] = { ...n[idx], had_historical_borrowings: e.target.checked ? false : true };
+                          setAnnualFinancials(n);
+                        }}
+                      />
+                      Confirm zero historical interest-bearing borrowings during {row.period || 'this period'}
+                    </label>
+                    <div style={{ marginTop: '8px' }}>
+                      <FounderButton
+                        type="button"
+                        variant="subtle"
+                        size="sm"
+                        onClick={() => setExpandedFinRows((p) => ({ ...p, [idx]: !p[idx] }))}
+                      >
+                        {expandedFinRows[idx] ? '▾ Hide Cash Flow, D&A, Tax & Capex' : '▸ Edit Operating Cash Flow, D&A, Tax & Capex'}
+                      </FounderButton>
+                      {expandedFinRows[idx] && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', marginTop: '8px' }}>
+                          <FounderMoneyInput label="Operating Cash Flow" value={row.operating_cash_flow_inr?.value ?? null} status={row.operating_cash_flow_inr?.status || 'NOT_AVAILABLE'} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].operating_cash_flow_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], operating_cash_flow_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].operating_cash_flow_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], operating_cash_flow_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
+                          <FounderMoneyInput label="Depreciation & Amortization" value={row.depreciation_amortization_inr?.value ?? null} status={row.depreciation_amortization_inr?.status || 'NOT_AVAILABLE'} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].depreciation_amortization_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], depreciation_amortization_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].depreciation_amortization_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], depreciation_amortization_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
+                          <FounderMoneyInput label="Tax Expense" value={row.tax_expense_inr?.value ?? null} status={row.tax_expense_inr?.status || 'NOT_AVAILABLE'} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].tax_expense_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], tax_expense_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].tax_expense_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], tax_expense_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
+                          <FounderMoneyInput label="Capital Expenditure (Capex)" value={row.capex_inr?.value ?? null} status={row.capex_inr?.status || 'NOT_AVAILABLE'} confidentiality="POST_CONSENT" onChangeValue={(v) => { const n = [...annualFinancials]; const cur = n[idx].capex_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], capex_inr: { ...cur, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' } }; setAnnualFinancials(n); }} onChangeStatus={(s) => { const n = [...annualFinancials]; const cur = n[idx].capex_inr || createEmptyMoneyField('POST_CONSENT'); n[idx] = { ...n[idx], capex_inr: { ...cur, status: s } }; setAnnualFinancials(n); }} />
                         </div>
-                      ))}
-                    </div>
-
-                    <div>
-                      <span style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>Expected Payment Sources (#62)</span>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                        {['Operating Cash Flows', 'Gross Receipts / POS Split', 'Project Milestone Receipts', 'Property Lease / Rent', 'Refinancing / Strategic Exit'].map((src) => {
-                          const active = expectedPaymentSources.includes(src);
-                          return (
-                            <button
-                              key={src}
-                              type="button"
-                              onClick={() => setExpectedPaymentSources((prev) => (active ? prev.filter((x) => x !== src) : [...prev, src]))}
-                              style={{ padding: '4px 10px', fontSize: '11.5px', borderRadius: '12px', border: active ? '1.5px solid #0f172a' : '1px solid #cbd5e1', background: active ? '#0f172a' : '#f8fafc', color: active ? '#fff' : '#334155', cursor: 'pointer' }}
-                            >
-                              {active ? '✓ ' : '+ '}{src}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      )}
                     </div>
                   </div>
+                ))}
+              </div>
+
+              {/* Balance Sheet, Secured Capital & Scenarios */}
+              <div style={{ padding: '16px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                <strong style={{ display: 'block', fontSize: '14.5px', color: '#0f172a', marginBottom: '10px' }}>Balance Sheet Position, Capital Progress &amp; Valuation Drivers</strong>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                  <FounderMoneyInput label="Current Assets" value={currentAssets.value} status={currentAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentAssets((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Current Liabilities" value={currentLiabilities.value} status={currentLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setCurrentLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCurrentLiabilities((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Total Assets" value={totalAssets.value} status={totalAssets.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalAssets((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalAssets((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Total Liabilities" value={totalLiabilities.value} status={totalLiabilities.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalLiabilities((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalLiabilities((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Shareholders' Equity" value={shareholdersEquity.value} status={shareholdersEquity.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setShareholdersEquity((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setShareholdersEquity((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Total Debt" value={totalDebt.value} status={totalDebt.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setTotalDebt((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setTotalDebt((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Capital Already Secured" value={capitalSecured.value} status={capitalSecured.status} onChangeValue={(v) => setCapitalSecured((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setCapitalSecured((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Promoter Personal Capital Invested" value={personalCapitalInvested.value} status={personalCapitalInvested.status} allowNotApplicable={false} onChangeValue={(v) => setPersonalCapitalInvested((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setPersonalCapitalInvested((p) => ({ ...p, status: s }))} />
+                  <FounderMoneyInput label="Contingency Reserve Allocation" value={contingencyAllocation.value} status={contingencyAllocation.status} onChangeValue={(v) => setContingencyAllocation((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setContingencyAllocation((p) => ({ ...p, status: s }))} />
+                </div>
+
+                <div style={{ marginBottom: '12px' }}>
+                  <FounderButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setShowExtendedBalanceSheet(!showExtendedBalanceSheet)}
+                  >
+                    {showExtendedBalanceSheet ? '▾ Hide Working Capital, Product Mix & Exit Details' : '▸ Edit Working Capital, Contingencies, Product Mix & Exit Terms'}
+                  </FounderButton>
+                  {showExtendedBalanceSheet && (
+                    <div style={{ marginTop: '10px', padding: '12px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '8px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
+                        <FounderMoneyInput label="Accounts Receivable" value={accountsReceivable.value} status={accountsReceivable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsReceivable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsReceivable((p) => ({ ...p, status: s }))} />
+                        <FounderMoneyInput label="Accounts Payable" value={accountsPayable.value} status={accountsPayable.status} confidentiality="POST_CONSENT" onChangeValue={(v) => setAccountsPayable((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setAccountsPayable((p) => ({ ...p, status: s }))} />
+                        <div>
+                          <FounderMoneyInput label="Standing Working Capital" value={standingWorkingCapital.value} status={standingWorkingCapital.status} allowNegative confidentiality="POST_CONSENT" onChangeValue={(v) => setStandingWorkingCapital((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' }))} onChangeStatus={(s) => setStandingWorkingCapital((p) => ({ ...p, status: s }))} />
+                          {currentAssets.value !== null && currentLiabilities.value !== null && (
+                            <button type="button" onClick={() => { const nwc = deriveStandingWorkingCapital({ currentAssetsInr: Number(currentAssets.value), currentLiabilitiesInr: Number(currentLiabilities.value) }); if (nwc !== null) setStandingWorkingCapital((p) => ({ ...p, value: nwc, status: 'PROVIDED' })); }} style={{ marginTop: '4px', padding: '3px 8px', fontSize: '11px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '4px', cursor: 'pointer' }}>
+                              Use Current Assets − Current Liabilities
+                            </button>
+                          )}
+                        </div>
+                        <FounderMoneyInput label="Contingent Liabilities" value={contingentLiabAmount.value} status={contingentLiabAmount.status} confidentiality="POST_CONSENT" onChangeValue={(v) => { setHasContingentLiabilities(v !== null && v > 0); setContingentLiabAmount((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' })); }} onChangeStatus={(s) => setContingentLiabAmount((p) => ({ ...p, status: s }))} />
+                        <FounderMoneyInput label="Follow-On Capital Obligation" value={followOnAmount.value} status={followOnAmount.status} onChangeValue={(v) => { setHasFollowOnObligations(v !== null && v > 0); setFollowOnAmount((p) => ({ ...p, value: v, status: v !== null ? 'PROVIDED' : 'NOT_AVAILABLE' })); }} onChangeStatus={(s) => setFollowOnAmount((p) => ({ ...p, status: s }))} />
+                        <div>
+                          <label style={lblCls}>Follow-On Obligation Date</label>
+                          <input type="date" value={followOnDate} onChange={(e) => setFollowOnDate(e.target.value)} className="nv-fnd-input" />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                        <div>
+                          <label style={lblCls}>Founder Ownership %</label>
+                          <input type="number" min={0} max={100} step="0.1" value={founderOwnershipPct ?? ''} onChange={(e) => setFounderOwnershipPct(numOrNull(e.target.value))} className="nv-fnd-input" />
+                        </div>
+                        <div>
+                          <label style={lblCls}>Largest Customer Share %</label>
+                          <input type="number" min={0} max={100} disabled={isFragmentedB2C} value={top1CustomerPct ?? ''} onChange={(e) => setTop1CustomerPct(numOrNull(e.target.value))} className="nv-fnd-input" />
+                        </div>
+                        <div>
+                          <label style={lblCls}>Top 5 Customers Share %</label>
+                          <input type="number" min={0} max={100} disabled={isFragmentedB2C} value={top5CustomerPct ?? ''} onChange={(e) => setTop5CustomerPct(numOrNull(e.target.value))} className="nv-fnd-input" />
+                        </div>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', alignSelf: 'end', paddingBottom: '8px' }}>
+                          <input type="checkbox" checked={isFragmentedB2C} onChange={(e) => setIsFragmentedB2C(e.target.checked)} />
+                          Fragmented Consumer / B2C Base
+                        </label>
+                        <div>
+                          <label style={lblCls}>Proposed Exit Mechanism</label>
+                          <input type="text" value={proposedExitMechanism} onChange={(e) => setProposedExitMechanism(e.target.value)} className="nv-fnd-input" />
+                        </div>
+                        <div>
+                          <label style={lblCls}>Dispute Resolution Mechanism</label>
+                          <input type="text" value={disputeResolutionMechanism} onChange={(e) => setDisputeResolutionMechanism(e.target.value)} className="nv-fnd-input" />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                          <span style={{ fontSize: '12px', fontWeight: 600 }}>Product / Service Revenue Breakdown</span>
+                          <FounderButton type="button" variant="secondary" size="sm" onClick={() => setProductLines((p) => [...p, { name: '', annual_revenue_inr: null }])}>+ Add Line</FounderButton>
+                        </div>
+                        {deriveProductRevenueShares(productLines).map((pl, idx) => (
+                          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr auto auto', gap: '8px', marginBottom: '6px', alignItems: 'center' }}>
+                            <input type="text" placeholder="Product or service line" value={pl.name} onChange={(e) => { const n = [...productLines]; n[idx] = { ...n[idx], name: e.target.value }; setProductLines(n); }} className="nv-fnd-input" />
+                            <input type="number" placeholder="Annual Revenue INR" value={pl.annual_revenue_inr ?? ''} onChange={(e) => { const n = [...productLines]; n[idx] = { ...n[idx], annual_revenue_inr: numOrNull(e.target.value) }; setProductLines(n); }} className="nv-fnd-input" />
+                            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#0369a1' }}>{pl.derived_revenue_share_pct != null ? `${pl.derived_revenue_share_pct}%` : '—'}</span>
+                            <button type="button" onClick={() => setProductLines((p) => p.filter((_, i) => i !== idx))} style={{ padding: '5px 8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '11px', borderRadius: '4px', cursor: 'pointer' }}>✕</button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div>
+                        <span style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>Expected Payment Sources</span>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {['Operating Cash Flows', 'Gross Receipts / POS Split', 'Project Milestone Receipts', 'Property Lease / Rent', 'Refinancing / Strategic Exit'].map((src) => {
+                            const active = expectedPaymentSources.includes(src);
+                            return (
+                              <button
+                                key={src}
+                                type="button"
+                                onClick={() => setExpectedPaymentSources((prev) => (active ? prev.filter((x) => x !== src) : [...prev, src]))}
+                                style={{ padding: '4px 10px', fontSize: '11.5px', borderRadius: '12px', border: active ? '1.5px solid #0f172a' : '1px solid #cbd5e1', background: active ? '#0f172a' : '#f8fafc', color: active ? '#fff' : '#334155', cursor: 'pointer' }}
+                              >
+                                {active ? '✓ ' : '+ '}{src}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {derivedEqNum !== null && (
+                  <div style={{ fontSize: '12px', color: '#1e40af', marginBottom: '10px' }}>
+                    Assets minus Liabilities check: <strong>{formatINR(derivedEqNum)}</strong>
+                    {remainingCap.status === 'COMPUTED' && remainingCap.value !== null ? ` · Remaining Capital Requirement: ${formatINR(remainingCap.value)}` : ''}
+                  </div>
                 )}
-              </div>
 
-              {derivedEqNum !== null && (
-                <div style={{ fontSize: '12px', color: '#1e40af', marginBottom: '10px' }}>
-                  Assets - Liabilities derived equity comparison: <strong>{formatINR(derivedEqNum)}</strong>
-                  {remainingCap.status === 'COMPUTED' && remainingCap.value !== null ? ` · Remaining Capital Requirement: ${formatINR(remainingCap.value)}` : ''}
-                </div>
-              )}
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
-                <div>
-                  <label style={lblCls}>Base Incremental Rev (INR)</label>
-                  <input type="number" value={baseIncRev ?? ''} onChange={(e) => setBaseIncRev(numOrNull(e.target.value))} style={inputCls} />
-                </div>
-                <div>
-                  <label style={lblCls}>Optimistic Incremental Rev</label>
-                  <input type="number" value={optIncRev ?? ''} onChange={(e) => setOptIncRev(numOrNull(e.target.value))} style={inputCls} />
-                </div>
-                <div>
-                  <label style={lblCls}>Downside Incremental Rev</label>
-                  <input type="number" value={downIncRev ?? ''} onChange={(e) => setDownIncRev(numOrNull(e.target.value))} style={inputCls} />
-                </div>
-                <div>
-                  <label style={lblCls}>Initial Outlay (SUPP-02)</label>
-                  <input type="number" value={initialOutlayInr ?? ''} onChange={(e) => setInitialOutlayInr(numOrNull(e.target.value))} style={inputCls} />
-                </div>
-                <div>
-                  <label style={lblCls}>Valuation Date (SUPP-03)</label>
-                  <input type="date" value={valuationDate} onChange={(e) => setValuationDate(e.target.value)} style={inputCls} />
-                </div>
-                <div>
-                  <label style={lblCls}>Hurdle Discount Rate % (SUPP-04)</label>
-                  <input type="number" step="0.5" value={discountRatePct ?? ''} onChange={(e) => setDiscountRatePct(numOrNull(e.target.value))} style={inputCls} />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                  <div>
+                    <label style={lblCls}>Base Incremental Revenue (INR)</label>
+                    <input type="number" value={baseIncRev ?? ''} onChange={(e) => setBaseIncRev(numOrNull(e.target.value))} className="nv-fnd-input" />
+                  </div>
+                  <div>
+                    <label style={lblCls}>Optimistic Incremental Revenue</label>
+                    <input type="number" value={optIncRev ?? ''} onChange={(e) => setOptIncRev(numOrNull(e.target.value))} className="nv-fnd-input" />
+                  </div>
+                  <div>
+                    <label style={lblCls}>Downside Incremental Revenue</label>
+                    <input type="number" value={downIncRev ?? ''} onChange={(e) => setDownIncRev(numOrNull(e.target.value))} className="nv-fnd-input" />
+                  </div>
+                  <div>
+                    <label style={lblCls}>Initial Investor Outlay (INR)</label>
+                    <input type="number" value={initialOutlayInr ?? ''} onChange={(e) => setInitialOutlayInr(numOrNull(e.target.value))} className="nv-fnd-input" />
+                  </div>
+                  <div>
+                    <label style={lblCls}>Valuation Reference Date</label>
+                    <input type="date" value={valuationDate} onChange={(e) => setValuationDate(e.target.value)} className="nv-fnd-input" />
+                  </div>
+                  <div>
+                    <label style={lblCls}>Hurdle Discount Rate (%)</label>
+                    <input type="number" step="0.5" value={discountRatePct ?? ''} onChange={(e) => setDiscountRatePct(numOrNull(e.target.value))} className="nv-fnd-input" />
+                  </div>
                 </div>
               </div>
-            </div>
+            </FounderCard>
           </form>
 
-          {/* Sprint C: Read-Only 14 Deterministic Financial Calculations Panel */}
-          <div style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.1)', padding: '26px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '18px', color: '#0f172a' }}>Read-Only 14 Deterministic Financial Calculations</h3>
-                <div style={{ fontSize: '12.5px', color: '#4c5262' }}>
-                  System-derived outputs with inherited confidentiality rules. Read-only for founders — missing inputs display <code>INSUFFICIENT_INPUTS</code> cleanly.
-                </div>
-              </div>
-            </div>
+          {/* Sprint V5: Truthful Financial Visualizations from Live Structured Inputs */}
+          <FounderFinancialVisuals
+            capitalTarget={capitalTarget}
+            capitalSecured={capitalSecured}
+            contingencyAllocation={contingencyAllocation}
+            allocationItems={allocationItems}
+            remainingCapital={remainingCap}
+            annualFinancials={annualFinancials}
+            baseIncRev={baseIncRev}
+            optIncRev={optIncRev}
+            downIncRev={downIncRev}
+            metricsDisplay={metricsDisplay}
+          />
 
+          {/* Read-Only 14 Deterministic Financial Calculations Panel */}
+          <FounderCard
+            title="14 Deterministic Financial Calculations"
+            subtitle="Read-only system outputs with inherited investor visibility rules. Metrics without complete inputs clearly remain pending."
+          >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(235px, 1fr))', gap: '12px' }}>
               {Object.entries(metricsDisplay).map(([key, item]) => (
                 <div key={key} style={{ padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a', textTransform: 'uppercase' }}>{key.replace(/_/g, ' ')}</span>
-                    <span style={{ fontSize: '9.5px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', background: item.calculation_source === 'BACKEND_VERIFIED' ? '#dcfce7' : '#e0f2fe', color: item.calculation_source === 'BACKEND_VERIFIED' ? '#166534' : '#0369a1' }}>
-                      {item.calculation_source === 'BACKEND_VERIFIED' ? 'BACKEND' : 'CLIENT PREVIEW'}
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
+                      {DASHBOARD_METRIC_LABELS[key] || key.replace(/_/g, ' ')}
                     </span>
+                    <FounderStatusBadge tone={item.calculation_source === 'BACKEND_VERIFIED' ? 'green' : 'blue'}>
+                      {item.calculation_source === 'BACKEND_VERIFIED' ? 'Verified' : 'Preview'}
+                    </FounderStatusBadge>
                   </div>
                   <div style={{ fontSize: '20px', fontWeight: 700, color: item.status === 'COMPUTED' ? '#0f172a' : '#64748b', margin: '6px 0' }}>
                     {item.status === 'COMPUTED' && item.value !== null
@@ -1570,10 +1890,14 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
                           : item.unit === 'YEARS'
                             ? `${item.value} yrs`
                             : `${item.value}x`
-                      : item.status}
+                      : item.status === 'NOT_APPLICABLE'
+                        ? 'Not applicable'
+                        : item.status === 'INVALID_INPUTS'
+                          ? 'Check inputs'
+                          : 'Needs inputs'}
                   </div>
                   <div style={{ fontSize: '11px', color: '#475569' }}>
-                    Confidentiality: <strong>{item.confidentiality}</strong>
+                    Visibility: <strong>{DASHBOARD_CONF_LABELS[item.confidentiality] || item.confidentiality}</strong>
                   </div>
                   <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '2px' }}>
                     {item.assumptions?.[0] || item.measurement_period}
@@ -1581,104 +1905,104 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
                 </div>
               ))}
             </div>
-          </div>
+          </FounderCard>
         </div>
       )}
 
       {/* TAB 3: INVESTOR INTRODUCTIONS & MUTUAL CONSENT */}
       {venture && activeTab === 'CONNECTIONS' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.1)', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 6px', fontSize: '18px', color: '#0f172a' }}>Pending Inbound Introductions ({pendingRequests.length})</h3>
-            <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#4c5262' }}>
-              Independent 3-party consent applies: Reviewer approval + Investor consent + Founder consent are all required before private messaging opens.
-            </p>
+          <FounderCard
+            title={`Pending Inbound Introductions (${pendingRequests.length})`}
+            subtitle="Mutual 3-party consent applies: Reviewer approval, Investor request, and your Founder consent are all required before private messaging opens."
+          >
             {pendingRequests.length === 0 ? (
               <div style={{ padding: '24px', textAlign: 'center', background: '#f8fafc', borderRadius: '8px', color: '#4c5262', fontSize: '13.5px' }}>
                 {dbDisconnected
-                  ? 'Connection workflow is paused while database connectivity is offline.'
+                  ? 'Connection workflow is paused while backend connectivity is offline.'
                   : 'No pending introduction requests right now.'}
               </div>
             ) : (
               pendingRequests.map((conn) => (
-                <div key={conn.id} style={{ padding: '16px', background: '#fbfbfd', border: '1px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '12px' }}>
+                <div key={conn.id} style={{ padding: '16px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '12px' }}>
                   <div>
                     <strong style={{ fontSize: '14.5px', color: '#0f172a' }}>{conn.investor_name || 'Accredited Investor'}</strong>
                     <div style={{ fontSize: '12px', color: '#475569' }}>{conn.investor_firm || 'Private Mandate'}</div>
                     {conn.request_note && <div style={{ fontSize: '12.5px', color: '#334155', marginTop: '4px' }}>"{conn.request_note}"</div>}
                   </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <button type="button" onClick={() => handleConsent(conn.id, false)} style={{ padding: '7px 14px', background: '#fff', border: '1px solid #cbd5e1', cursor: 'pointer' }}>Decline</button>
-                    <button type="button" onClick={() => handleConsent(conn.id, true)} style={{ padding: '7px 16px', background: '#15803d', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}>Approve &amp; Grant Consent</button>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <FounderButton type="button" variant="secondary" size="sm" onClick={() => handleConsent(conn.id, false)}>
+                      Decline
+                    </FounderButton>
+                    <FounderButton type="button" variant="primary" size="sm" onClick={() => handleConsent(conn.id, true)}>
+                      Approve &amp; Grant Consent
+                    </FounderButton>
                   </div>
                 </div>
               ))
             )}
-          </div>
+          </FounderCard>
 
-          <div style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.1)', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 10px', fontSize: '18px', color: '#0f172a' }}>Active Connected Channels ({activeConnections.length})</h3>
+          <FounderCard title={`Active Connected Channels (${activeConnections.length})`}>
             {activeConnections.length === 0 ? (
               <div style={{ padding: '20px', textAlign: 'center', background: '#f8fafc', borderRadius: '8px', color: '#4c5262', fontSize: '13.5px' }}>
                 No active connected channels yet.
               </div>
             ) : (
               activeConnections.map((conn) => (
-                <div key={conn.id} style={{ padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <div key={conn.id} style={{ padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '12px', flexWrap: 'wrap' }}>
                   <div>
                     <strong style={{ color: '#0f172a' }}>{conn.investor_name}</strong>
                     <div style={{ fontSize: '12px', color: '#475569' }}>{conn.investor_firm || 'Connected'}</div>
                   </div>
-                  <button type="button" onClick={() => onOpenChat(conn.id)} style={{ padding: '7px 14px', background: '#0f172a', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}>
+                  <FounderButton type="button" variant="primary" size="sm" onClick={() => onOpenChat(conn.id)}>
                     Open Chat &rarr;
-                  </button>
+                  </FounderButton>
                 </div>
               ))
             )}
-          </div>
+          </FounderCard>
         </div>
       )}
 
-      {/* TAB 4: EVIDENCE CLAIMS + READ-ONLY REVIEWER DILIGENCE BRIEF (DEP-04) */}
+      {/* TAB 4: EVIDENCE CLAIMS + READ-ONLY REVIEWER DILIGENCE BRIEF */}
       {venture && activeTab === 'EVIDENCE' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div style={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.1)', padding: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '18px', color: '#0f172a' }}>Founder Documentary Claims (Pre-Verification)</h3>
-                <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: '#4c5262' }}>
-                  Stored cleanly under <code>custom_answers.founder_evidence.claims[]</code>. Only independent platform reviewers can mark verified status.
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button type="button" onClick={() => setShowAddEvidence(!showAddEvidence)} style={{ padding: '8px 14px', background: '#0066cc', color: '#fff', border: 'none', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}>
+          <FounderCard
+            title="Documentary Evidence Claims (Pre-Verification)"
+            subtitle="Declare supporting proof items you have ready. Only independent platform reviewers can mark an item as verified."
+            actions={
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <FounderButton type="button" variant="accent" size="sm" onClick={() => setShowAddEvidence(!showAddEvidence)}>
                   + Add Evidence Claim
-                </button>
-                <button type="button" onClick={handleSaveEvidence} disabled={saving} style={{ padding: '8px 18px', background: '#0f172a', color: '#fff', border: 'none', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}>
+                </FounderButton>
+                <FounderButton type="button" variant="primary" size="sm" onClick={handleSaveEvidence} disabled={saving}>
                   {saving ? 'Saving...' : 'Save Evidence Claims'}
-                </button>
+                </FounderButton>
               </div>
-            </div>
-
+            }
+          >
             {showAddEvidence && (
               <div style={{ padding: '14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', marginBottom: '14px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.8fr 0.9fr 0.9fr', gap: '8px', marginBottom: '8px' }}>
-                  <input type="text" placeholder="Claim Title" value={newEvidenceLabel} onChange={(e) => setNewEvidenceLabel(e.target.value)} style={inputCls} />
-                  <input type="text" placeholder="Period" value={newEvidencePeriod} onChange={(e) => setNewEvidencePeriod(e.target.value)} style={inputCls} />
-                  <select value={newEvidenceConf} onChange={(e) => setNewEvidenceConf(e.target.value as any)} style={inputCls}>
-                    <option value="AUTHORIZED_INVESTOR">AUTHORIZED INVESTOR</option>
-                    <option value="POST_CONSENT">POST CONSENT</option>
-                    <option value="RESTRICTED_REVIEWER">RESTRICTED REVIEWER</option>
-                    <option value="PUBLIC_SUMMARY">PUBLIC SUMMARY</option>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px', marginBottom: '8px' }}>
+                  <input type="text" placeholder="Claim Title" value={newEvidenceLabel} onChange={(e) => setNewEvidenceLabel(e.target.value)} className="nv-fnd-input" />
+                  <input type="text" placeholder="Period (e.g. FY24-25)" value={newEvidencePeriod} onChange={(e) => setNewEvidencePeriod(e.target.value)} className="nv-fnd-input" />
+                  <select value={newEvidenceConf} onChange={(e) => setNewEvidenceConf(e.target.value as any)} className="nv-fnd-select">
+                    <option value="AUTHORIZED_INVESTOR">Registered Investors</option>
+                    <option value="POST_CONSENT">After Mutual Consent</option>
+                    <option value="RESTRICTED_REVIEWER">Reviewer Only</option>
+                    <option value="PUBLIC_SUMMARY">Public Summary</option>
                   </select>
-                  <select value={newEvidenceStatus} onChange={(e) => setNewEvidenceStatus(e.target.value as 'SUPPORTED' | 'UNRESOLVED_CHECK')} style={inputCls}>
-                    <option value="SUPPORTED">SUBMITTED CLAIM</option>
-                    <option value="UNRESOLVED_CHECK">PENDING EVIDENCE</option>
+                  <select value={newEvidenceStatus} onChange={(e) => setNewEvidenceStatus(e.target.value as 'SUPPORTED' | 'UNRESOLVED_CHECK')} className="nv-fnd-select">
+                    <option value="SUPPORTED">Ready / Submitted Claim</option>
+                    <option value="UNRESOLVED_CHECK">Pending Preparation</option>
                   </select>
                 </div>
-                <input type="text" placeholder="Source reference or documentary note" value={newEvidenceNote} onChange={(e) => setNewEvidenceNote(e.target.value)} style={{ ...inputCls, marginBottom: '8px' }} />
-                <button
+                <input type="text" placeholder="Source reference or documentary note" value={newEvidenceNote} onChange={(e) => setNewEvidenceNote(e.target.value)} className="nv-fnd-input" style={{ marginBottom: '8px' }} />
+                <FounderButton
                   type="button"
+                  variant="primary"
+                  size="sm"
                   onClick={() => {
                     if (!newEvidenceLabel.trim()) return;
                     setEvidenceItems((prev) => [
@@ -1698,10 +2022,9 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
                     setNewEvidencePeriod('');
                     setShowAddEvidence(false);
                   }}
-                  style={{ padding: '7px 14px', background: '#15803d', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
                 >
                   Add to Submission List
-                </button>
+                </FounderButton>
               </div>
             )}
 
@@ -1711,51 +2034,55 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
               </div>
             ) : (
               evidenceItems.map((item, idx) => (
-                <div key={idx} style={{ padding: '12px 16px', background: item.status === 'UNRESOLVED_CHECK' ? '#fffbeb' : '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div key={idx} style={{ padding: '12px 16px', background: item.status === 'UNRESOLVED_CHECK' ? '#fffbeb' : '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: '13.5px', color: '#0f172a' }}>{item.label}</div>
                     <div style={{ fontSize: '12px', color: '#475569' }}>
-                      {item.note || 'No source note'} · {item.confidentiality_level || 'AUTHORIZED_INVESTOR'}
+                      {item.note || 'No source note'} · {DASHBOARD_CONF_LABELS[item.confidentiality_level || 'AUTHORIZED_INVESTOR'] || item.confidentiality_level}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: '6px' }}>
-                    <button type="button" onClick={() => { const u = [...evidenceItems]; u[idx] = { ...u[idx], status: 'SUPPORTED' }; setEvidenceItems(u); }} style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 600, background: item.status === 'SUPPORTED' ? '#0f172a' : '#fff', color: item.status === 'SUPPORTED' ? '#fff' : '#4c5262', border: '1px solid #cbd5e1', cursor: 'pointer' }}>
+                    <button type="button" onClick={() => { const u = [...evidenceItems]; u[idx] = { ...u[idx], status: 'SUPPORTED' }; setEvidenceItems(u); }} style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 600, borderRadius: '6px', background: item.status === 'SUPPORTED' ? '#0f172a' : '#fff', color: item.status === 'SUPPORTED' ? '#fff' : '#4c5262', border: '1px solid #cbd5e1', cursor: 'pointer' }}>
                       Submitted
                     </button>
-                    <button type="button" onClick={() => { const u = [...evidenceItems]; u[idx] = { ...u[idx], status: 'UNRESOLVED_CHECK' }; setEvidenceItems(u); }} style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 600, background: item.status === 'UNRESOLVED_CHECK' ? '#b45309' : '#fff', color: item.status === 'UNRESOLVED_CHECK' ? '#fff' : '#4c5262', border: '1px solid #cbd5e1', cursor: 'pointer' }}>
+                    <button type="button" onClick={() => { const u = [...evidenceItems]; u[idx] = { ...u[idx], status: 'UNRESOLVED_CHECK' }; setEvidenceItems(u); }} style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 600, borderRadius: '6px', background: item.status === 'UNRESOLVED_CHECK' ? '#b45309' : '#fff', color: item.status === 'UNRESOLVED_CHECK' ? '#fff' : '#4c5262', border: '1px solid #cbd5e1', cursor: 'pointer' }}>
                       Pending
                     </button>
                   </div>
                 </div>
               ))
             )}
-          </div>
+          </FounderCard>
 
           {/* Read-Only Independent Reviewer Diligence Findings */}
-          <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', padding: '22px' }}>
-            <h3 style={{ margin: '0 0 6px', fontSize: '17px', color: '#0f172a' }}>Independent Reviewer Diligence Brief (Read-Only)</h3>
-            <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: '#4c5262' }}>
-              Platform verification status: <strong>{venture.verification_status}</strong>. These findings originate exclusively from independent reviewers.
-            </p>
+          <FounderCard
+            title="Independent Reviewer Diligence Brief (Read-Only)"
+            subtitle="Verification findings originate exclusively from independent platform reviewers."
+            actions={
+              <FounderStatusBadge tone={venture.verification_status === 'VERIFIED' ? 'green' : venture.verification_status === 'PARTIALLY_VERIFIED' ? 'blue' : 'amber'}>
+                {String(venture.verification_status || 'SUBMITTED').replace(/_/g, ' ')}
+              </FounderStatusBadge>
+            }
+          >
             {readiness.independent_reviewer_verification.diligence_brief_count === 0 ? (
-              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '6px', fontSize: '13px', color: '#475569' }}>
-                No independent reviewer notes recorded yet. Submit your complete dossier &amp; evidence claims to enter review.
+              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '8px', fontSize: '13px', color: '#475569' }}>
+                No independent reviewer notes recorded yet. Submit your complete dossier and evidence claims to enter review.
               </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px' }}>
                 {Object.entries(venture.diligence_brief || {}).map(([area, item]) => {
                   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
                   return (
-                    <div key={area} style={{ padding: '12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px' }}>
-                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#0066cc', textTransform: 'uppercase' }}>{area.replace(/_/g, ' ')}</div>
-                      <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a', margin: '3px 0' }}>{(item as any).status}</div>
+                    <div key={area} style={{ padding: '12px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase' }}>{area.replace(/_/g, ' ')}</div>
+                      <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a', margin: '3px 0' }}>{String((item as any).status || '').replace(/_/g, ' ')}</div>
                       <div style={{ fontSize: '12px', color: '#475569' }}>{(item as any).description}</div>
                     </div>
                   );
                 })}
               </div>
             )}
-          </div>
+          </FounderCard>
         </div>
       )}
 
@@ -1781,7 +2108,7 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
 
         const discoveryRows = [
           { num: '01', category: 'Background', question: 'What best describes your current role?', value: rawAnswers.role_archetype || founderProfile?.role_archetype },
-          { num: '02', category: 'Background', question: 'Exact years of hands-on experience?', value: expDisplay ? `${expDisplay} yrs${expBucket ? ` (${expBucket})` : ''}` : null },
+          { num: '02', category: 'Background', question: 'Exact years of hands-on experience?', value: expDisplay !== undefined && expDisplay !== null && String(expDisplay).trim() !== '' ? `${expDisplay} yrs${expBucket ? ` (${expBucket})` : ''}` : null },
           { num: '03', category: 'Experience', question: 'Strongest execution capability', value: Array.isArray(rawAnswers.core_expertise) ? rawAnswers.core_expertise.join(', ') : founderProfile?.core_expertise?.join(', ') },
           { num: '04', category: 'Continuity Risk', question: '3-6 month operational backup operator', value: rawAnswers.continuity_backup_plan || founderProfile?.continuity_backup_plan },
           { num: '05', category: 'Vision', question: 'Primary 3-year strategic goal', value: rawAnswers.three_year_goal || founderProfile?.three_year_goal },
@@ -1795,32 +2122,33 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
         ];
 
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fffdf9', border: '1px solid #d6c9b2', padding: '16px 20px', flexWrap: 'wrap', gap: '10px' }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '18px', color: '#121a29' }}>Canonical 12-Question Discovery Answers</h3>
-                <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: '#4c5262' }}>
-                  Reflects strictly what you entered — never substitutes unstated collateral or yield percentages.
-                </p>
-              </div>
-              {onOpenOnboarding && (
-                <button type="button" onClick={onOpenOnboarding} style={{ padding: '8px 16px', background: '#7a5c2e', color: '#fff', border: 'none', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-                  Edit 12-Step Onboarding &rarr;
-                </button>
-              )}
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '12px' }}>
-              {discoveryRows.map((row) => (
-                <div key={row.num} style={{ background: '#fffdf9', border: '1px solid #d6c9b2', padding: '14px 16px' }}>
-                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#7a5c2e', textTransform: 'uppercase' }}>{row.num} · {row.category}</div>
-                  <div style={{ fontSize: '12.5px', color: '#4c5262', margin: '4px 0 6px' }}>{row.question}</div>
-                  <div style={{ fontSize: '14.5px', fontWeight: 600, color: '#121a29' }}>
-                    {row.value ? String(row.value) : <span style={{ color: '#9ca3af', fontWeight: 400 }}>Not answered yet</span>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <FounderCard
+              compact
+              title="Canonical 12-Question Discovery Answers"
+              subtitle="Reflects strictly what you entered — never substitutes unstated collateral or yield percentages."
+              actions={
+                onOpenOnboarding && (
+                  <FounderButton type="button" variant="primary" size="sm" onClick={onOpenOnboarding}>
+                    Edit Onboarding &rarr;
+                  </FounderButton>
+                )
+              }
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
+                {discoveryRows.map((row) => (
+                  <div key={row.num} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px 14px' }}>
+                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      {row.num} · {row.category}
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: '#475569', margin: '4px 0 6px' }}>{row.question}</div>
+                    <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>
+                      {row.value ? String(row.value) : <span style={{ color: '#94a3b8', fontWeight: 400 }}>Not answered yet</span>}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </FounderCard>
           </div>
         );
       })()}
@@ -1831,7 +2159,6 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
           onSubmit={async (e) => {
             e.preventDefault();
             const parsedExp = numOrNull(fpExperienceYears);
-            const bucket = parsedExp !== null ? deriveExperienceRangeBucket(parsedExp) : null;
             const localProfile: FounderProfile = {
               id: founderProfile?.id || `session-fp-${currentUser.id}`,
               founder_id: currentUser.id,
@@ -1842,10 +2169,10 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
               bio: fpBio || null,
               avatar_url: fpAvatarUrl || null,
               role_archetype: fpRoleArchetype || null,
-              experience_years: fpExperienceYears || null,
+              experience_years: fpExperienceYears.trim() !== '' ? fpExperienceYears.trim() : null,
               core_expertise: fpCoreExpertise.split(',').map((s) => s.trim()).filter(Boolean),
               continuity_backup_plan: fpContinuityPlan || null,
-              past_resilience_verified: bucket === '3-5 yrs' || bucket === '6-10 yrs' || bucket === '10+ yrs',
+              past_resilience_verified: Boolean(founderProfile?.past_resilience_verified),
               three_year_goal: fpThreeYearGoal || null,
               biggest_bottleneck: fpBottleneck || null,
               investor_involvement_pref: fpInvestorStyle || null,
@@ -1907,83 +2234,72 @@ export const FounderDashboard: React.FC<FounderDashboardProps> = ({
           }}
           style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}
         >
-          <div style={{ background: '#fffdf9', border: '1px solid #d6c9b2', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 14px', fontSize: '17px', color: '#121a29' }}>1. Account &amp; Executive Identity</h3>
+          <FounderCard title="1. Account & Executive Identity">
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '14px' }}>
               <div>
                 <label style={lblCls}>Full Name *</label>
-                <input type="text" required value={fpFullName} onChange={(e) => setFpFullName(e.target.value)} style={inputCls} />
+                <input type="text" required value={fpFullName} onChange={(e) => setFpFullName(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Designation / Title</label>
-                <input type="text" value={fpTitle} onChange={(e) => setFpTitle(e.target.value)} style={inputCls} />
+                <input type="text" value={fpTitle} onChange={(e) => setFpTitle(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Company / Entity</label>
-                <input type="text" value={fpFirm} onChange={(e) => setFpFirm(e.target.value)} style={inputCls} />
+                <input type="text" value={fpFirm} onChange={(e) => setFpFirm(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Email (Read-Only)</label>
-                <input type="text" value={currentUser.email} disabled style={{ ...inputCls, background: '#f1f5f9', color: '#64748b' }} />
+                <input type="text" value={currentUser.email} disabled className="nv-fnd-input" style={{ background: '#f1f5f9', color: '#64748b' }} />
               </div>
             </div>
             <label style={lblCls}>Founder Bio</label>
-            <textarea rows={3} value={fpBio} onChange={(e) => setFpBio(e.target.value)} style={inputCls} />
-          </div>
+            <textarea rows={3} value={fpBio} onChange={(e) => setFpBio(e.target.value)} className="nv-fnd-textarea" />
+          </FounderCard>
 
-          <div style={{ background: '#fffdf9', border: '1px solid #d6c9b2', padding: '24px' }}>
-            <h3 style={{ margin: '0 0 14px', fontSize: '17px', color: '#121a29' }}>2. Operating Background &amp; MIS Expectations</h3>
+          <FounderCard title="2. Operating Background & MIS Expectations">
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '16px' }}>
               <div>
                 <label style={lblCls}>Role Archetype</label>
-                <input type="text" value={fpRoleArchetype} onChange={(e) => setFpRoleArchetype(e.target.value)} style={inputCls} />
+                <input type="text" value={fpRoleArchetype} onChange={(e) => setFpRoleArchetype(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Exact Years Experience</label>
-                <input type="text" value={fpExperienceYears} onChange={(e) => setFpExperienceYears(e.target.value)} style={inputCls} />
+                <input type="text" value={fpExperienceYears} onChange={(e) => setFpExperienceYears(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Core Expertise</label>
-                <input type="text" value={fpCoreExpertise} onChange={(e) => setFpCoreExpertise(e.target.value)} style={inputCls} />
+                <input type="text" value={fpCoreExpertise} onChange={(e) => setFpCoreExpertise(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Continuity Backup Plan</label>
-                <input type="text" value={fpContinuityPlan} onChange={(e) => setFpContinuityPlan(e.target.value)} style={inputCls} />
+                <input type="text" value={fpContinuityPlan} onChange={(e) => setFpContinuityPlan(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>3-Year Primary Goal</label>
-                <input type="text" value={fpThreeYearGoal} onChange={(e) => setFpThreeYearGoal(e.target.value)} style={inputCls} />
+                <input type="text" value={fpThreeYearGoal} onChange={(e) => setFpThreeYearGoal(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Current Bottleneck</label>
-                <input type="text" value={fpBottleneck} onChange={(e) => setFpBottleneck(e.target.value)} style={inputCls} />
+                <input type="text" value={fpBottleneck} onChange={(e) => setFpBottleneck(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>Investor Involvement Preference</label>
-                <input type="text" value={fpInvestorStyle} onChange={(e) => setFpInvestorStyle(e.target.value)} style={inputCls} />
+                <input type="text" value={fpInvestorStyle} onChange={(e) => setFpInvestorStyle(e.target.value)} className="nv-fnd-input" />
               </div>
               <div>
                 <label style={lblCls}>MIS Reporting Frequency (Not Payouts)</label>
-                <input type="text" value={fpUpdateCadence} onChange={(e) => setFpUpdateCadence(e.target.value)} style={inputCls} />
+                <input type="text" value={fpUpdateCadence} onChange={(e) => setFpUpdateCadence(e.target.value)} className="nv-fnd-input" />
               </div>
             </div>
-            <button type="submit" disabled={saving} style={{ padding: '11px 24px', background: '#0c1826', color: '#f5efe5', border: 'none', fontSize: '14px', fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer' }}>
+            <FounderButton type="submit" variant="primary" disabled={saving}>
               {saving ? 'Saving...' : 'Save Founder Profile'}
-            </button>
-          </div>
+            </FounderButton>
+          </FounderCard>
         </form>
       )}
 
-      {previewModalOpen && liveVentureSnapshot && (
-        <VentureDetailModal
-          venture={liveVentureSnapshot}
-          isOpen={previewModalOpen}
-          onClose={() => setPreviewModalOpen(false)}
-          onRequestConnection={() => {
-            alert('Preview Mode: Authenticated investors use this button to initiate an introduction request.');
-          }}
-        />
-      )}
+      </div>
     </div>
   );
 };

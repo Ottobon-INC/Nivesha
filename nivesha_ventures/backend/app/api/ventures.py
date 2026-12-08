@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy import or_
@@ -24,17 +25,18 @@ from app.schemas.schemas import (
 )
 from app.api.auth import get_current_user
 from app.services.confidentiality_service import (
+    apply_level_visibility_envelopes,
     get_max_confidentiality_rank,
     has_valid_post_consent_access,
-    redact_arrangement_details,
     redact_calculated_metrics,
-    redact_continuity_plan,
-    redact_custom_answers,
-    redact_growth_plan,
-    redact_operating_track_record,
-    redact_venture_story,
+    strip_restricted_reviewer_subfields,
 )
-from app.services.financial_metrics_service import compute_all_financial_metrics
+from app.services.financial_metrics_service import CONFIDENTIALITY_RANK, compute_all_financial_metrics
+from app.services.matching_service import (
+    FACILITATION_STAGES,
+    reconcile_appointments_on_stage_change,
+    recompute_matches_for_venture,
+)
 
 router = APIRouter(prefix="/ventures", tags=["ventures"])
 
@@ -60,16 +62,44 @@ _CANONICAL_SECTOR_ALIASES = {
 _MATERIAL_VENTURE_FIELDS = {
     "sector",
     "stage",
+    "location",
     "capital_target",
     "ticket_min",
     "ticket_max",
+    "capital_structures",
     "proposed_arrangement",
     "arrangement_details",
     "operating_track_record",
     "growth_plan",
     "continuity_plan",
     "custom_answers",
+    "missing_information",
+    "verification_status",
 }
+
+_MATERIAL_STORY_STRUCTURED_KEYS = (
+    "governance_risk_exit",
+    "risk_register",
+    "legal_disputes",
+    "pending_regulatory_approvals",
+    "info_access_rights",
+    "dispute_resolution_mechanism",
+    "proposed_exit_mechanism",
+    "exit_conditions_and_dependencies",
+)
+
+
+def _has_material_venture_story_change(
+    old_story: Optional[Dict[str, Any]],
+    new_story: Optional[Dict[str, Any]],
+) -> bool:
+    """Treat structured risk, legal, governance, and exit changes inside venture_story as material."""
+    old_dict = old_story if isinstance(old_story, dict) else {}
+    new_dict = new_story if isinstance(new_story, dict) else {}
+    for key in _MATERIAL_STORY_STRUCTURED_KEYS:
+        if key in new_dict and old_dict.get(key) != new_dict.get(key):
+            return True
+    return False
 
 
 def _normalize_sector(sector: Optional[str]) -> Optional[str]:
@@ -209,16 +239,39 @@ def _sanitize_founder_custom_answers(raw: Optional[Dict[str, Any]]) -> Dict[str,
     return cleaned
 
 
-def invalidate_stale_venture_approvals(v: Venture, db: Session) -> None:
+def invalidate_stale_venture_approvals(
+    v: Venture,
+    db: Session,
+    *,
+    reconcile_match_cases: bool = True,
+) -> None:
     """Invalidate stale verification, match facilitation approvals, and facilitated connections after material edits."""
     now = datetime.now(timezone.utc)
     if v.verification_status in {VerificationStatus.VERIFIED, VerificationStatus.PARTIALLY_VERIFIED}:
         v.verification_status = VerificationStatus.UNDER_REVIEW
 
-    db.query(MatchCase).filter(
-        MatchCase.venture_id == v.id,
-        MatchCase.review_stage == ReviewStage.APPROVED_FOR_FACILITATION,
-    ).update({"review_stage": ReviewStage.AWAITING_REVIEW, "updated_at": now})
+    if reconcile_match_cases:
+        active_cases = (
+            db.query(MatchCase)
+            .filter(
+                MatchCase.venture_id == v.id,
+                MatchCase.review_stage.in_(FACILITATION_STAGES),
+            )
+            .all()
+        )
+        for mc in active_cases:
+            prev_stage = mc.review_stage
+            reconcile_appointments_on_stage_change(
+                db,
+                mc,
+                prev_stage,
+                ReviewStage.AWAITING_REVIEW,
+                decline_note="Invalidated: match data changed",
+                scheduled_note="Match data changed after confirmation; re-review required",
+                now=now,
+            )
+            mc.review_stage = ReviewStage.AWAITING_REVIEW
+            mc.updated_at = now
 
     # Both pending and previously facilitated connections require renewed reviewer confirmation after material edits
     db.query(Connection).filter(
@@ -247,45 +300,26 @@ def _filter_calculated_metrics_by_confidentiality(
     return redact_calculated_metrics(raw_metrics_envelope, max_allowed_rank)
 
 
-def _build_detail_response(v: Venture, current_user: User, db: Session) -> VentureDetailResponse:
-    max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
-    card = build_card_response(v, current_user, db)
-    raw_calcs = compute_all_financial_metrics(
-        capital_target=v.capital_target,
-        operating_track_record=v.operating_track_record or {},
-        growth_plan=v.growth_plan or {},
-        arrangement_details=v.arrangement_details or {},
+def _build_card_for_rank(
+    v: Venture,
+    *,
+    max_allowed_rank: int,
+    caller_role: Optional[UserRole],
+    conn_status: Optional[ConnectionStatus] = None,
+    conn_id: Optional[str] = None,
+) -> VentureCardResponse:
+    envelopes = apply_level_visibility_envelopes(
+        arrangement=v.arrangement_details or {},
+        operating=v.operating_track_record or {},
+        growth=v.growth_plan or {},
+        continuity=v.continuity_plan or {},
+        story=v.venture_story or {},
+        custom=v.custom_answers or {},
+        max_allowed_rank=max_allowed_rank,
     )
-    safe_calcs = _filter_calculated_metrics_by_confidentiality(raw_calcs, v, current_user, db)
-    safe_custom = redact_custom_answers(v.custom_answers or {}, max_allowed_rank)
-    return VentureDetailResponse(
-        **card.model_dump(),
-        pitch_deck_url=v.pitch_deck_url,
-        video_url=v.video_url,
-        diligence_brief=v.diligence_brief or {},
-        custom_answers=safe_custom,
-        calculated_metrics=safe_calcs,
-        version=v.version,
-    )
-
-
-def build_card_response(v: Venture, current_user: Optional[User], db: Session) -> VentureCardResponse:
-    conn_status = None
-    conn_id = None
-
-    if current_user and current_user.role == UserRole.INVESTOR:
-        conn = (
-            db.query(Connection)
-            .filter(Connection.venture_id == v.id, Connection.investor_id == current_user.id)
-            .first()
-        )
-        if conn:
-            conn_status = conn.status
-            conn_id = conn.id
-
-    max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
     founder_name = v.founder.full_name if v.founder else "Founder"
     founder_title = v.founder.title if v.founder else "Co-founder & CEO"
+    safe_findings = strip_restricted_reviewer_subfields(v.due_diligence_findings or {}, caller_role)
 
     return VentureCardResponse(
         id=v.id,
@@ -311,13 +345,102 @@ def build_card_response(v: Venture, current_user: Optional[User], db: Session) -
         hero_image_url=v.hero_image_url,
         gallery_urls=v.gallery_urls or [],
         proposed_arrangement=v.proposed_arrangement or "LOAN",
-        arrangement_details=redact_arrangement_details(v.arrangement_details or {}, max_allowed_rank),
-        operating_track_record=redact_operating_track_record(v.operating_track_record or {}, max_allowed_rank),
-        growth_plan=redact_growth_plan(v.growth_plan or {}, max_allowed_rank),
-        continuity_plan=redact_continuity_plan(v.continuity_plan or {}, max_allowed_rank),
-        due_diligence_findings=v.due_diligence_findings or {},
+        arrangement_details=envelopes["arrangement_details"],
+        operating_track_record=envelopes["operating_track_record"],
+        growth_plan=envelopes["growth_plan"],
+        continuity_plan=envelopes["continuity_plan"],
+        due_diligence_findings=safe_findings,
         missing_information=v.missing_information or [],
-        venture_story=redact_venture_story(v.venture_story or {}, max_allowed_rank),
+        venture_story=envelopes["venture_story"],
+    )
+
+
+def _build_detail_for_rank(
+    v: Venture,
+    *,
+    max_allowed_rank: int,
+    caller_role: Optional[UserRole],
+    conn_status: Optional[ConnectionStatus] = None,
+    conn_id: Optional[str] = None,
+) -> VentureDetailResponse:
+    envelopes = apply_level_visibility_envelopes(
+        arrangement=v.arrangement_details or {},
+        operating=v.operating_track_record or {},
+        growth=v.growth_plan or {},
+        continuity=v.continuity_plan or {},
+        story=v.venture_story or {},
+        custom=v.custom_answers or {},
+        max_allowed_rank=max_allowed_rank,
+    )
+    card = _build_card_for_rank(
+        v,
+        max_allowed_rank=max_allowed_rank,
+        caller_role=caller_role,
+        conn_status=conn_status,
+        conn_id=conn_id,
+    )
+    raw_calcs = compute_all_financial_metrics(
+        capital_target=v.capital_target,
+        operating_track_record=v.operating_track_record or {},
+        growth_plan=v.growth_plan or {},
+        arrangement_details=v.arrangement_details or {},
+    )
+    safe_calcs = redact_calculated_metrics(raw_calcs, max_allowed_rank)
+    safe_brief = strip_restricted_reviewer_subfields(v.diligence_brief or {}, caller_role)
+    return VentureDetailResponse(
+        **card.model_dump(),
+        pitch_deck_url=v.pitch_deck_url,
+        video_url=v.video_url,
+        diligence_brief=safe_brief,
+        custom_answers=envelopes["custom_answers"],
+        calculated_metrics=safe_calcs,
+        version=v.version,
+    )
+
+
+def _build_detail_response(v: Venture, current_user: User, db: Session) -> VentureDetailResponse:
+    conn_status = None
+    conn_id = None
+    if current_user.role == UserRole.INVESTOR:
+        conn = (
+            db.query(Connection)
+            .filter(Connection.venture_id == v.id, Connection.investor_id == current_user.id)
+            .first()
+        )
+        if conn:
+            conn_status = conn.status
+            conn_id = conn.id
+    max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
+    return _build_detail_for_rank(
+        v,
+        max_allowed_rank=max_allowed_rank,
+        caller_role=current_user.role,
+        conn_status=conn_status,
+        conn_id=conn_id,
+    )
+
+
+def build_card_response(v: Venture, current_user: Optional[User], db: Session) -> VentureCardResponse:
+    conn_status = None
+    conn_id = None
+
+    if current_user and current_user.role == UserRole.INVESTOR:
+        conn = (
+            db.query(Connection)
+            .filter(Connection.venture_id == v.id, Connection.investor_id == current_user.id)
+            .first()
+        )
+        if conn:
+            conn_status = conn.status
+            conn_id = conn.id
+
+    max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
+    return _build_card_for_rank(
+        v,
+        max_allowed_rank=max_allowed_rank,
+        caller_role=current_user.role if current_user else None,
+        conn_status=conn_status,
+        conn_id=conn_id,
     )
 
 
@@ -399,6 +522,58 @@ def get_my_venture(
     return _build_detail_response(v, current_user, db)
 
 
+@router.get("/{id}/preview", response_model=VentureDetailResponse)
+def preview_venture_for_founder(
+    id: str,
+    mode: str = Query("INVESTOR_PRE_CONSENT"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Read-only PDP preview projection for owning Founder (no DB writes, no consent mutation)."""
+    v = db.query(Venture).filter(Venture.id == id).first()
+    if not v:
+        raise HTTPException(status_code=404, detail="Venture not found.")
+
+    if current_user.role != UserRole.REVIEWER and (
+        current_user.role != UserRole.FOUNDER or v.founder_id != current_user.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the owning founder or an authorized reviewer can open a venture PDP preview.",
+        )
+
+    normalized_mode = mode.strip().upper()
+    if normalized_mode == "INVESTOR_PRE_CONSENT":
+        return _build_detail_for_rank(
+            v,
+            max_allowed_rank=CONFIDENTIALITY_RANK["AUTHORIZED_INVESTOR"],
+            caller_role=UserRole.INVESTOR,
+            conn_status=None,
+            conn_id=None,
+        )
+    if normalized_mode == "INVESTOR_POST_CONSENT":
+        return _build_detail_for_rank(
+            v,
+            max_allowed_rank=CONFIDENTIALITY_RANK["POST_CONSENT"],
+            caller_role=UserRole.INVESTOR,
+            conn_status=ConnectionStatus.CONNECTED,
+            conn_id="preview-simulation",
+        )
+    if normalized_mode == "FOUNDER_FULL":
+        return _build_detail_for_rank(
+            v,
+            max_allowed_rank=CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"],
+            caller_role=UserRole.FOUNDER,
+            conn_status=None,
+            conn_id=None,
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Invalid preview mode. Use INVESTOR_PRE_CONSENT, INVESTOR_POST_CONSENT, or FOUNDER_FULL.",
+    )
+
+
 @router.get("/{id}", response_model=VentureDetailResponse)
 def get_venture_detail(
     id: str,
@@ -435,6 +610,13 @@ def create_venture(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only authorized reviewers can assign VERIFIED or PARTIALLY_VERIFIED status.",
+        )
+
+    provided_data = payload.model_dump(exclude_unset=True)
+    if "due_diligence_findings" in provided_data:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Founders cannot modify reviewer due_diligence_findings directly; submit evidence under custom_answers.founder_evidence.claims.",
         )
 
     _validate_and_sanitize_founder_payload(
@@ -484,7 +666,14 @@ def create_venture(
         verification_status=initial_status,
     )
     db.add(v)
-    db.commit()
+    try:
+        db.flush()
+        if v.verification_status != VerificationStatus.DRAFT:
+            recompute_matches_for_venture(db, v)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(v)
 
     return _build_detail_response(v, current_user, db)
@@ -506,13 +695,21 @@ def update_venture(
 
     update_data = payload.model_dump(exclude_unset=True)
 
-    # Founders cannot mutate reviewer-only diligence findings or inject nested reviewer keys (DEP-04)
+    # Founders cannot mutate reviewer-only diligence findings or assign VERIFIED status (DEP-04)
     if current_user.role != UserRole.REVIEWER:
         explicit_dd = update_data.get("due_diligence_findings")
         if "due_diligence_findings" in update_data:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Founders cannot modify reviewer due_diligence_findings directly; submit evidence under custom_answers.founder_evidence.claims.",
+            )
+        if update_data.get("verification_status") in {
+            VerificationStatus.VERIFIED,
+            VerificationStatus.PARTIALLY_VERIFIED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only authorized reviewers can assign VERIFIED or PARTIALLY_VERIFIED status.",
             )
         _validate_and_sanitize_founder_payload(
             {
@@ -535,15 +732,42 @@ def update_venture(
     if "sector" in update_data and update_data["sector"]:
         update_data["sector"] = _normalize_sector(update_data["sector"])
 
-    material_edit = any(field in update_data for field in _MATERIAL_VENTURE_FIELDS)
+    previous_status = v.verification_status
+    old_values = {field: deepcopy(getattr(v, field)) for field in update_data.keys()}
     for field, value in update_data.items():
         setattr(v, field, value)
 
-    if material_edit and current_user.role == UserRole.FOUNDER:
-        invalidate_stale_venture_approvals(v, db)
+    status_changed = (
+        "verification_status" in update_data
+        and update_data["verification_status"] is not None
+        and v.verification_status != previous_status
+    )
+    material_field_changed = any(
+        field in update_data
+        and field != "verification_status"
+        and old_values.get(field) != getattr(v, field)
+        for field in _MATERIAL_VENTURE_FIELDS
+    )
+    material_story_changed = (
+        "venture_story" in update_data
+        and _has_material_venture_story_change(
+            old_values.get("venture_story"),
+            update_data.get("venture_story"),
+        )
+    )
+    material_edit = material_field_changed or material_story_changed or status_changed
 
-    v.version += 1
-    db.commit()
+    try:
+        if material_edit and current_user.role == UserRole.FOUNDER:
+            invalidate_stale_venture_approvals(v, db, reconcile_match_cases=True)
+        if material_edit:
+            v.version += 1
+            db.flush()
+            recompute_matches_for_venture(db, v)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(v)
 
     return _build_detail_response(v, current_user, db)
@@ -574,7 +798,6 @@ def add_venture_image(
     if payload.set_as_hero or not v.hero_image_url:
         v.hero_image_url = payload.image_url
 
-    v.version += 1
     db.commit()
     db.refresh(v)
 

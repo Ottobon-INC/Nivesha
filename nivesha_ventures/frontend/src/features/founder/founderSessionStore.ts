@@ -6,6 +6,13 @@
  */
 import type { FounderProfile, OnboardingAnalysisResult, VentureDetail } from '../../shared/types.ts';
 
+export interface FounderBuilderIntent {
+  mode: 'NEW_VENTURE' | 'EDIT_VENTURE';
+  ventureId: string | null;
+  initialStep: number;
+  createdAtIso: string;
+}
+
 export interface FounderSessionDraftState {
   userId: string;
   isDatabaseDisconnected: boolean;
@@ -14,6 +21,7 @@ export interface FounderSessionDraftState {
   founderProfile: Partial<FounderProfile> | null;
   venturesById: Record<string, VentureDetail>;
   activeVentureId: string | null;
+  builderIntent: FounderBuilderIntent | null;
   lastUpdatedIso: string | null;
 }
 
@@ -56,6 +64,7 @@ function createEmptyState(userId: string): FounderSessionDraftState {
     founderProfile: null,
     venturesById: {},
     activeVentureId: null,
+    builderIntent: null,
     lastUpdatedIso: null,
   };
 }
@@ -133,6 +142,58 @@ export function listVentureSessionDrafts(userId: string | null | undefined): Ven
   const state = getFounderSessionState(userId);
   if (!state) return [];
   return Object.values(state.venturesById);
+}
+
+export function setActiveVentureSelection(
+  userId: string,
+  ventureId: string | null
+): FounderSessionDraftState {
+  const state = getFounderSessionState(userId) || createEmptyState(userId);
+  const next: FounderSessionDraftState = {
+    ...state,
+    activeVentureId: ventureId,
+  };
+  sessionStoreByUser.set(userId, next);
+  return next;
+}
+
+export function setFounderBuilderIntent(
+  userId: string,
+  intent: Omit<FounderBuilderIntent, 'createdAtIso'>
+): FounderSessionDraftState {
+  const state = getFounderSessionState(userId) || createEmptyState(userId);
+  const clampedStep = Math.min(7, Math.max(1, Number(intent.initialStep || 1)));
+  const next: FounderSessionDraftState = {
+    ...state,
+    builderIntent: {
+      mode: intent.mode,
+      ventureId: intent.ventureId,
+      initialStep: clampedStep,
+      createdAtIso: new Date().toISOString(),
+    },
+    activeVentureId: intent.mode === 'EDIT_VENTURE' ? intent.ventureId : state.activeVentureId,
+  };
+  sessionStoreByUser.set(userId, next);
+  return next;
+}
+
+export function peekFounderBuilderIntent(
+  userId: string | null | undefined
+): FounderBuilderIntent | null {
+  const state = getFounderSessionState(userId);
+  return state?.builderIntent || null;
+}
+
+export function consumeFounderBuilderIntent(
+  userId: string | null | undefined
+): FounderBuilderIntent | null {
+  if (!userId) return null;
+  const state = getFounderSessionState(userId);
+  const intent = state?.builderIntent || null;
+  if (state && intent) {
+    sessionStoreByUser.set(userId, { ...state, builderIntent: null });
+  }
+  return intent;
 }
 
 export function clearFounderSessionState(userId?: string): void {

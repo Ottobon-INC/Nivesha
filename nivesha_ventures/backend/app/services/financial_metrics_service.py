@@ -196,6 +196,18 @@ def _count_sign_changes(dated_flows: List[Tuple[date, Decimal]]) -> int:
     return sum(1 for a, b in zip(signs, signs[1:]) if a != b)
 
 
+LEGACY_EXPERIENCE_BUCKETS: Dict[str, str] = {
+    "0-2 yrs": "0-2 yrs",
+    "0–2 yrs": "0-2 yrs",
+    "3-5 yrs": "3-5 yrs",
+    "3–5 yrs": "3-5 yrs",
+    "6-10 yrs": "6-10 yrs",
+    "6–10 yrs": "6-10 yrs",
+    "10+ yrs": "10+ yrs",
+    "12+ yrs": "10+ yrs",
+}
+
+
 def derive_experience_range(exact_years: Optional[int]) -> Optional[str]:
     """Derive experience bucket from exact integer years (never infer years from bucket)."""
     if exact_years is None or exact_years < 0:
@@ -207,6 +219,37 @@ def derive_experience_range(exact_years: Optional[int]) -> Optional[str]:
     if exact_years <= 10:
         return "6-10 yrs"
     return "10+ yrs"
+
+
+def parse_experience_years_input(raw_exp: Any) -> Tuple[Optional[str], Optional[str]]:
+    """Validate exact whole integer years (0..75) or supported legacy ranges without fabricating years."""
+    if raw_exp is None:
+        return None, None
+    if isinstance(raw_exp, bool):
+        raise ValueError("experience_years must be an integer between 0 and 75 or a valid legacy range.")
+    if isinstance(raw_exp, str):
+        stripped = raw_exp.strip()
+        if not stripped:
+            return None, None
+        legacy_key = stripped.lower()
+        for legacy_label, canonical_bucket in LEGACY_EXPERIENCE_BUCKETS.items():
+            if legacy_key == legacy_label.lower():
+                return stripped, canonical_bucket
+        try:
+            numeric_val = float(stripped)
+        except ValueError as exc:
+            raise ValueError(
+                "experience_years must be an integer between 0 and 75 or a valid legacy range."
+            ) from exc
+    elif isinstance(raw_exp, (int, float)):
+        numeric_val = float(raw_exp)
+    else:
+        raise ValueError("experience_years must be an integer between 0 and 75 or a valid legacy range.")
+
+    if not math.isfinite(numeric_val) or numeric_val < 0 or numeric_val > 75 or not numeric_val.is_integer():
+        raise ValueError("experience_years must be a whole non-negative integer between 0 and 75.")
+    exact_int = int(numeric_val)
+    return str(exact_int), derive_experience_range(exact_int)
 
 
 def derive_unit_contribution_margin(

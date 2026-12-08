@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Dict, Any, Optional
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+from typing import List, Dict, Any, Optional, Union
 from datetime import datetime
 from app.models.models import (
     UserRole,
@@ -9,6 +9,7 @@ from app.models.models import (
     ReviewStage,
     AppointmentStatus,
 )
+from app.services.financial_metrics_service import parse_experience_years_input
 
 
 class UserResponse(BaseModel):
@@ -504,6 +505,7 @@ class OnboardingQuestionResponse(BaseModel):
 class OnboardingAnswerSubmission(BaseModel):
     answers: Dict[str, Any]
     ai_summary: Optional[str] = None
+    venture_id: Optional[str] = None
 
 
 class FounderProfileResponse(BaseModel):
@@ -537,7 +539,7 @@ class FounderProfileUpdateRequest(BaseModel):
     bio: Optional[str] = None
     avatar_url: Optional[str] = None
     role_archetype: Optional[str] = None
-    experience_years: Optional[str] = None
+    experience_years: Optional[Union[str, int, float]] = None
     core_expertise: Optional[List[str]] = None
     continuity_backup_plan: Optional[str] = None
     three_year_goal: Optional[str] = None
@@ -545,6 +547,12 @@ class FounderProfileUpdateRequest(BaseModel):
     investor_involvement_pref: Optional[str] = None
     update_cadence: Optional[str] = None
     ai_summary: Optional[str] = None
+
+    @field_validator("experience_years", mode="before")
+    @classmethod
+    def validate_experience_years(cls, value: Any) -> Optional[str]:
+        parsed_str, _ = parse_experience_years_input(value)
+        return parsed_str
 
 
 class OnboardingAnalyzeRequest(BaseModel):

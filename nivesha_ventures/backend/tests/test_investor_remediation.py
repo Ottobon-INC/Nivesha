@@ -20,6 +20,8 @@ from app.models.database import Base, get_db
 from app.models.models import (
     AppointmentRequest,
     AppointmentStatus,
+    Connection,
+    ConnectionStatus,
     InvestorMandate,
     MatchCase,
     MatchOutcome,
@@ -950,7 +952,7 @@ def test_recompute_on_patch_mandate_declines_open_appointment_6c(isolated_env):
 
 
 def test_founder_venture_patch_stale_blocks_facilitation_and_review_blocks_appt_stages_6d_6e(isolated_env):
-    """6d: approve -> founder PATCH /ventures/{id} -> stale-blocked (400) because ventures.py omits recompute.
+    """6d / DEP-05: verify all 6 invalidation, auto-recompute, re-approval, genuine-stale, and isolation invariants.
     6e: /review directly moving to APPOINTMENT_REQUESTED or APPOINTMENT_SCHEDULED rejected with 409."""
     client, SessionLocal = isolated_env
     inv_a = _headers("usr-inv-a", UserRole.INVESTOR)
@@ -976,9 +978,61 @@ def test_founder_venture_patch_stale_blocks_facilitation_and_review_blocks_appt_
             == 409
         )
 
-    # 6d: Founder updates venture via real PATCH /api/ventures/{id}
-    # Poorvisha's ventures.py increments v.version without calling recompute_matches_for_venture,
-    # so mc-approved-a1 becomes stale (venture_version=1 != venture.version=2).
+    # Seed active connection & open appointment for ven-pub-1 plus unrelated ven-pub-2 / Investor B control records
+    db = SessionLocal()
+    try:
+        conn_a1 = Connection(
+            id="conn-dep05-a1",
+            venture_id="ven-pub-1",
+            investor_id="usr-inv-a",
+            status=ConnectionStatus.CONNECTED,
+            requested_by=UserRole.INVESTOR,
+            investor_consent=True,
+            founder_consent=True,
+            reviewer_approved=True,
+        )
+        appt_open_a1 = AppointmentRequest(
+            id="appt-dep05-open-a1",
+            match_case_id="mc-approved-a1",
+            venture_id="ven-pub-1",
+            investor_id="usr-inv-a",
+            founder_id="usr-fnd-1",
+            requested_by=UserRole.INVESTOR,
+            meeting_purpose="Initial Review Call",
+            sharing_scope="Standard pre-meeting diligence",
+            preferred_times=["Wed 11:00 IST"],
+            status=AppointmentStatus.REQUESTED,
+        )
+        conn_b2 = Connection(
+            id="conn-dep05-b2",
+            venture_id="ven-pub-2",
+            investor_id="usr-inv-b",
+            status=ConnectionStatus.CONNECTED,
+            requested_by=UserRole.INVESTOR,
+            investor_consent=True,
+            founder_consent=True,
+            reviewer_approved=True,
+        )
+        appt_open_b2 = AppointmentRequest(
+            id="appt-dep05-open-b2",
+            match_case_id="mc-awaiting-b2",
+            venture_id="ven-pub-2",
+            investor_id="usr-inv-b",
+            founder_id="usr-fnd-2",
+            requested_by=UserRole.INVESTOR,
+            meeting_purpose="Unrelated Call",
+            sharing_scope="Standard pre-meeting diligence",
+            preferred_times=["Thu 15:00 IST"],
+            status=AppointmentStatus.REQUESTED,
+        )
+        db.add_all([conn_a1, appt_open_a1, conn_b2, appt_open_b2])
+        db.commit()
+    finally:
+        db.close()
+
+    # Invariant 1 & 2 (DEP-05): Founder material edit bumps version, invalidates prior approvals
+    # (review_stage -> AWAITING_REVIEW, verification_status -> UNDER_REVIEW, reviewer_approved -> False,
+    # open appointments declined), and recomputes match versions WITHOUT restoring approval or confidential access.
     patch_v = client.patch(
         "/api/ventures/ven-pub-1",
         json={"capital_target": 2500000.0},
@@ -986,9 +1040,34 @@ def test_founder_venture_patch_stale_blocks_facilitation_and_review_blocks_appt_
     )
     assert patch_v.status_code == 200
     assert patch_v.json()["version"] == 2
+    assert patch_v.json()["verification_status"] == VerificationStatus.UNDER_REVIEW.value
 
-    # Stale MatchCase blocks appointment creation (400) and reviewer re-approval (400) without mutation
-    stale_appt = client.post(
+    db = SessionLocal()
+    try:
+        v1 = db.query(Venture).filter(Venture.id == "ven-pub-1").first()
+        mc_a1 = db.query(MatchCase).filter(MatchCase.id == "mc-approved-a1").first()
+        conn_a1 = db.query(Connection).filter(Connection.id == "conn-dep05-a1").first()
+        appt_a1 = db.query(AppointmentRequest).filter(AppointmentRequest.id == "appt-dep05-open-a1").first()
+
+        assert v1.version == 2
+        assert v1.verification_status == VerificationStatus.UNDER_REVIEW
+        assert mc_a1.venture_version == 2
+        assert mc_a1.mandate_version == 1
+        assert mc_a1.outcome == MatchOutcome.POTENTIALLY_SUITABLE
+        assert mc_a1.review_stage == ReviewStage.AWAITING_REVIEW
+        assert conn_a1.reviewer_approved is False
+        assert conn_a1.status == ConnectionStatus.REQUESTED
+        assert appt_a1.status == AppointmentStatus.DECLINED
+    finally:
+        db.close()
+
+    # Pre-consent confidentiality must be re-enforced immediately for Investor A
+    inv_v1_detail = client.get("/api/ventures/ven-pub-1", headers=inv_a)
+    assert inv_v1_detail.status_code == 200
+    assert inv_v1_detail.json()["connection_status"] == ConnectionStatus.REQUESTED.value
+
+    # Invariant 3: POST /api/appointments on invalidated mc-approved-a1 stays blocked (409) until Reviewer re-approves
+    blocked_appt = client.post(
         "/api/appointments",
         json={
             "venture_id": "ven-pub-1",
@@ -998,27 +1077,111 @@ def test_founder_venture_patch_stale_blocks_facilitation_and_review_blocks_appt_
         },
         headers=inv_a,
     )
-    assert stale_appt.status_code == 409  # Poorvisha ventures.py resets stage -> AWAITING_REVIEW
+    assert blocked_appt.status_code == 409
+
+    # Invariant 4: Explicit Reviewer re-approval of the freshly recomputed match succeeds (200) and unblocks bookings
+    reapprove = client.patch(
+        "/api/matches/mc-approved-a1/review",
+        params={"stage": ReviewStage.APPROVED_FOR_FACILITATION.value},
+        headers=rev_1,
+    )
+    assert reapprove.status_code == 200
+    assert reapprove.json()["review_stage"] == ReviewStage.APPROVED_FOR_FACILITATION.value
+
+    rebooked_appt = client.post(
+        "/api/appointments",
+        json={
+            "venture_id": "ven-pub-1",
+            "match_case_id": "mc-approved-a1",
+            "meeting_purpose": "Post Re-approval Call",
+            "preferred_times": ["Mon 10:00 IST"],
+        },
+        headers=inv_a,
+    )
+    assert rebooked_appt.status_code == 200
+    rebooked_id = rebooked_appt.json()["id"]
+
+    # Invariant 5: Genuinely stale MatchCases (mc.venture_version != v.version) return 400 on both
+    # /review (when approving for facilitation) and POST /appointments, with zero DB mutation
+    db = SessionLocal()
+    try:
+        stale_mc_review = MatchCase(
+            id="mc-genuinely-stale-review",
+            venture_id="ven-pub-1",
+            mandate_id="man-inv-a",
+            venture_version=1,
+            mandate_version=1,
+            outcome=MatchOutcome.POTENTIALLY_SUITABLE,
+            review_stage=ReviewStage.AWAITING_REVIEW,
+        )
+        stale_mc_appt = MatchCase(
+            id="mc-genuinely-stale-appt",
+            venture_id="ven-pub-1",
+            mandate_id="man-inv-a",
+            venture_version=1,
+            mandate_version=1,
+            outcome=MatchOutcome.POTENTIALLY_SUITABLE,
+            review_stage=ReviewStage.APPROVED_FOR_FACILITATION,
+        )
+        db.add_all([stale_mc_review, stale_mc_appt])
+        db.commit()
+    finally:
+        db.close()
 
     stale_review = client.patch(
-        "/api/matches/mc-approved-a1/review",
+        "/api/matches/mc-genuinely-stale-review/review",
         params={"stage": ReviewStage.APPROVED_FOR_FACILITATION.value},
         headers=rev_1,
     )
     assert stale_review.status_code == 400
 
+    stale_appt = client.post(
+        "/api/appointments",
+        json={
+            "venture_id": "ven-pub-1",
+            "match_case_id": "mc-genuinely-stale-appt",
+            "meeting_purpose": "Stale Version Call",
+            "preferred_times": ["Tue 15:00 IST"],
+        },
+        headers=inv_a,
+    )
+    assert stale_appt.status_code == 400
+
+    # Invariant 6: Genuinely stale matches were not mutated, and unrelated ven-pub-2 / Investor B stay untouched
     db = SessionLocal()
     try:
-        assert db.query(AppointmentRequest).count() == 0
+        stale_rev_row = db.query(MatchCase).filter(MatchCase.id == "mc-genuinely-stale-review").first()
+        stale_app_row = db.query(MatchCase).filter(MatchCase.id == "mc-genuinely-stale-appt").first()
+        assert stale_rev_row.review_stage == ReviewStage.AWAITING_REVIEW
+        assert stale_rev_row.venture_version == 1
+        assert stale_app_row.review_stage == ReviewStage.APPROVED_FOR_FACILITATION
+        assert stale_app_row.venture_version == 1
         assert (
-            db.query(MatchCase).filter(MatchCase.id == "mc-approved-a1").first().review_stage
-            == ReviewStage.AWAITING_REVIEW
+            db.query(AppointmentRequest)
+            .filter(AppointmentRequest.match_case_id.in_(["mc-genuinely-stale-review", "mc-genuinely-stale-appt"]))
+            .count()
+            == 0
         )
-        assert (
-            db.query(MatchCase).filter(MatchCase.id == "mc-awaiting-b2").first().review_stage
-            == ReviewStage.AWAITING_REVIEW
-        )
-        assert db.query(Venture).filter(Venture.id == "ven-pub-2").first().version == 1
+
+        # Clean assertion on unrelated ven-pub-2 & Investor B
+        v2 = db.query(Venture).filter(Venture.id == "ven-pub-2").first()
+        mc_b2 = db.query(MatchCase).filter(MatchCase.id == "mc-awaiting-b2").first()
+        conn_b2 = db.query(Connection).filter(Connection.id == "conn-dep05-b2").first()
+        appt_b2 = db.query(AppointmentRequest).filter(AppointmentRequest.id == "appt-dep05-open-b2").first()
+
+        assert v2.version == 1
+        assert v2.verification_status == VerificationStatus.PARTIALLY_VERIFIED
+        assert mc_b2.review_stage == ReviewStage.AWAITING_REVIEW
+        assert mc_b2.venture_version == 1
+        assert conn_b2.reviewer_approved is True
+        assert conn_b2.status == ConnectionStatus.CONNECTED
+        assert appt_b2.status == AppointmentStatus.REQUESTED
+
+        # Total appointments: seeded open-a1 (DECLINED), seeded open-b2 (REQUESTED), rebooked_id (REQUESTED)
+        assert {
+            row.id
+            for row in db.query(AppointmentRequest).all()
+        } == {"appt-dep05-open-a1", "appt-dep05-open-b2", rebooked_id}
     finally:
         db.close()
 
