@@ -5,6 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.services.financial_metrics_service import parse_experience_years_input
 from app.api.auth import create_local_token, hash_password
 from app.main import app
 from app.models.database import Base, get_db
@@ -1147,3 +1148,189 @@ def test_onboarding_experience_handling_and_catalogue_reconciliation(isolated_tr
     prof_after_missing = isolated_track1_client.get("/api/onboarding/founder-profile", headers=f2_hdr).json()
     assert prof_after_missing["experience_years"] == "6-10 yrs"
     assert prof_after_missing["past_resilience_verified"] is False
+
+
+def test_f01_f04_experience_validation_and_authoritative_bucket(isolated_track1_client):
+    """Verify F-01 experience validation parity and F-04 authoritative experience_bucket across onboarding & profile PATCH."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+    f2_hdr = _auth_header("usr-t1-founder-2", "FOUNDER")
+    inv_hdr = _auth_header("usr-t1-investor", "INVESTOR")
+    rev_hdr = _auth_header("usr-t1-reviewer", "REVIEWER")
+
+    base_answers = {
+        "role_archetype": "Business owner",
+        "core_expertise": ["Operations"],
+        "continuity_backup_plan": "Trained Manager",
+        "three_year_goal": "Scale capacity",
+        "biggest_bottleneck": "Equipment capital",
+        "capital_target": 2000000,
+        "proposed_arrangement": "DEBT",
+        "sector": "MANUFACTURING",
+        "location": "Pune",
+        "stage": "EARLY_OPERATIONS",
+        "company_name": "Experience Guard Co",
+    }
+
+    # 1. Invalid inputs rejected cleanly (422) on /submit with ZERO partial DB persistence
+    for bad_exp in (-1, "-1", 76, "76", "1e2", 1.5, "3.5", True, False, "abc", "10-20 yrs", "NaN", "inf", "-inf", "Infinity"):
+        bad_sub = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            json={"answers": {**base_answers, "experience_years": bad_exp}},
+            headers=f1_hdr,
+        )
+        assert bad_sub.status_code == 422, f"Expected 422 on submit for {bad_exp!r}, got {bad_sub.status_code}"
+
+    # Direct NaN / inf floats also rejected by shared validator
+    for non_finite in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            parse_experience_years_input(non_finite)
+
+    # Zero partial persistence after failed submits
+    assert isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).status_code == 404
+    assert isolated_track1_client.get("/api/ventures/me", headers=f1_hdr).json() == []
+
+    # Missing experience does not fabricate experience_bucket even if client sends one
+    no_exp_sub = isolated_track1_client.post(
+        "/api/onboarding/submit",
+        json={"answers": {**base_answers, "create_new_venture": True, "experience_bucket": "10+ yrs"}},
+        headers=f1_hdr,
+    )
+    assert no_exp_sub.status_code == 200
+    v_no_exp_id = no_exp_sub.json()["venture_id"]
+    prof_no_exp = isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).json()
+    assert prof_no_exp["experience_years"] is None
+    assert "experience_bucket" not in prof_no_exp["raw_discovery_answers"]
+    v_no_exp = isolated_track1_client.get(f"/api/ventures/{v_no_exp_id}", headers=f1_hdr).json()
+    assert "experience_bucket" not in v_no_exp["custom_answers"]
+
+    # 2. Zero years + contradictory client experience_bucket ("10+ yrs") -> backend overwrites to "0-2 yrs" in BOTH profile & venture
+    zero_spoof_sub = isolated_track1_client.post(
+        "/api/onboarding/submit",
+        json={
+            "answers": {
+                **base_answers,
+                "venture_id": v_no_exp_id,
+                "experience_years": 0,
+                "experience_bucket": "10+ yrs",
+            }
+        },
+        headers=f1_hdr,
+    )
+    assert zero_spoof_sub.status_code == 200
+    prof_zero = isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).json()
+    assert prof_zero["experience_years"] == "0"
+    assert prof_zero["raw_discovery_answers"]["experience_bucket"] == "0-2 yrs"
+    assert prof_zero["past_resilience_verified"] is False
+    v_after_zero = isolated_track1_client.get(f"/api/ventures/{v_no_exp_id}", headers=f1_hdr).json()
+    assert v_after_zero["custom_answers"]["experience_years"] == "0"
+    assert v_after_zero["custom_answers"]["experience_bucket"] == "0-2 yrs"
+
+    # 3. Invalid PATCH /founder-profile rejected (422) without persisting partial identity changes (title unchanged)
+    for bad_patch in (-1, "-1", 76, "76", 1.5, True, False, "abc", "NaN", "inf", "-inf", "Infinity"):
+        bad_p = isolated_track1_client.patch(
+            "/api/onboarding/founder-profile",
+            json={"title": "Should Not Persist", "experience_years": bad_patch},
+            headers=f1_hdr,
+        )
+        assert bad_p.status_code == 422, f"Expected 422 on PATCH for {bad_patch!r}, got {bad_p.status_code}"
+    after_bad_patch = isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).json()
+    assert after_bad_patch["title"] != "Should Not Persist"
+    assert after_bad_patch["experience_years"] == "0"
+    assert after_bad_patch["raw_discovery_answers"]["experience_bucket"] == "0-2 yrs"
+
+    # 4. PATCH /founder-profile accepts 0, 75, numeric strings, legacy ranges & recomputes authoritative bucket cleanly
+    for exp_in, expected_years, expected_bucket in (
+        (75, "75", "10+ yrs"),
+        ("0", "0", "0-2 yrs"),
+        (" 4 ", "4", "3-5 yrs"),
+        ("8", "8", "6-10 yrs"),
+        ("3-5 yrs", "3-5 yrs", "3-5 yrs"),
+        ("6–10 yrs", "6–10 yrs", "6-10 yrs"),
+        ("12+ yrs", "12+ yrs", "10+ yrs"),
+    ):
+        ok_p = isolated_track1_client.patch(
+            "/api/onboarding/founder-profile",
+            json={"experience_years": exp_in},
+            headers=f1_hdr,
+        )
+        assert ok_p.status_code == 200
+        data = ok_p.json()
+        assert data["experience_years"] == expected_years
+        assert data["raw_discovery_answers"]["experience_years"] == expected_years
+        assert data["raw_discovery_answers"]["experience_bucket"] == expected_bucket
+        assert data["past_resilience_verified"] is False
+
+    # 5. Unrelated PATCH preserves existing experience_years and experience_bucket
+    unrelated_p = isolated_track1_client.patch(
+        "/api/onboarding/founder-profile",
+        json={"title": "Managing Director", "three_year_goal": "Launch new product"},
+        headers=f1_hdr,
+    )
+    assert unrelated_p.status_code == 200
+    unrel_data = unrelated_p.json()
+    assert unrel_data["title"] == "Managing Director"
+    assert unrel_data["experience_years"] == "12+ yrs"
+    assert unrel_data["raw_discovery_answers"]["experience_bucket"] == "10+ yrs"
+
+    # Clearing experience explicitly (empty string or null) clears both experience_years and experience_bucket without fabricating
+    clear_p = isolated_track1_client.patch(
+        "/api/onboarding/founder-profile",
+        json={"experience_years": ""},
+        headers=f1_hdr,
+    )
+    assert clear_p.status_code == 200
+    assert clear_p.json()["experience_years"] is None
+    assert "experience_years" not in clear_p.json()["raw_discovery_answers"]
+    assert "experience_bucket" not in clear_p.json()["raw_discovery_answers"]
+
+    # Boundary 75 accepted through /submit as well
+    sub_75 = isolated_track1_client.post(
+        "/api/onboarding/submit",
+        json={"answers": {**base_answers, "venture_id": v_no_exp_id, "experience_years": 75}},
+        headers=f1_hdr,
+    )
+    assert sub_75.status_code == 200
+    prof_75 = isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).json()
+    assert prof_75["experience_years"] == "75"
+    assert prof_75["raw_discovery_answers"]["experience_bucket"] == "10+ yrs"
+    assert prof_75["past_resilience_verified"] is False
+
+    # Existing Founder with valid experience submits another venture WITHOUT experience_years + conflicting experience_bucket:
+    # profile's authoritative 75 / "10+ yrs" stays intact and new venture omits spoofed bucket
+    second_spoof_sub = isolated_track1_client.post(
+        "/api/onboarding/submit",
+        json={
+            "answers": {
+                **base_answers,
+                "create_new_venture": True,
+                "company_name": "Second Bucket Spoof Check Co",
+                "experience_bucket": "0-2 yrs",
+            }
+        },
+        headers=f1_hdr,
+    )
+    assert second_spoof_sub.status_code == 200
+    v2_id = second_spoof_sub.json()["venture_id"]
+    prof_after_second = isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).json()
+    assert prof_after_second["experience_years"] == "75"
+    assert prof_after_second["raw_discovery_answers"]["experience_bucket"] == "10+ yrs"
+    v2_detail = isolated_track1_client.get(f"/api/ventures/{v2_id}", headers=f1_hdr).json()
+    assert "experience_bucket" not in v2_detail["custom_answers"]
+
+    # Explicit null also clears experience_years and raw_discovery_answers bucket consistently
+    null_clear_p = isolated_track1_client.patch(
+        "/api/onboarding/founder-profile",
+        json={"experience_years": None},
+        headers=f1_hdr,
+    )
+    assert null_clear_p.status_code == 200
+    assert null_clear_p.json()["experience_years"] is None
+    assert "experience_years" not in null_clear_p.json()["raw_discovery_answers"]
+    assert "experience_bucket" not in null_clear_p.json()["raw_discovery_answers"]
+
+    # 6. Role & ownership enforcement remain intact (unauth 401, non-founder 403, cross-founder 403)
+    assert isolated_track1_client.patch("/api/onboarding/founder-profile", json={"experience_years": 5}).status_code == 401
+    assert isolated_track1_client.patch("/api/onboarding/founder-profile", json={"experience_years": 5}, headers=inv_hdr).status_code == 403
+    assert isolated_track1_client.patch("/api/onboarding/founder-profile", json={"experience_years": 5}, headers=rev_hdr).status_code == 403
+    assert isolated_track1_client.post("/api/onboarding/submit", json={"answers": {**base_answers, "experience_years": 5}}, headers=inv_hdr).status_code == 403
+    assert isolated_track1_client.post("/api/onboarding/submit", json={"venture_id": v_no_exp_id, "answers": {**base_answers, "experience_years": 5}}, headers=f2_hdr).status_code == 403

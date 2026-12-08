@@ -26,7 +26,7 @@ from app.api.ventures import (
     _validate_and_sanitize_founder_payload,
     invalidate_stale_venture_approvals,
 )
-from app.services.financial_metrics_service import derive_experience_range
+from app.services.financial_metrics_service import parse_experience_years_input
 from app.services.matching_service import recompute_matches_for_venture
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
@@ -128,57 +128,12 @@ def _canonical_founder_discovery_fallback() -> List[OnboardingQuestionResponse]:
     ]
 
 
-_LEGACY_EXPERIENCE_BUCKETS = {
-    "0-2 yrs": "0-2 yrs",
-    "0–2 yrs": "0-2 yrs",
-    "3-5 yrs": "3-5 yrs",
-    "3–5 yrs": "3-5 yrs",
-    "6-10 yrs": "6-10 yrs",
-    "6–10 yrs": "6-10 yrs",
-    "10+ yrs": "10+ yrs",
-    "12+ yrs": "10+ yrs",
-}
-
-
 def _parse_experience_years_input(raw_exp: Any) -> Tuple[Optional[str], Optional[str]]:
-    """Validate exact non-negative integer years (including 0) or legacy range strings without fabricating years."""
-    if raw_exp is None:
-        return None, None
-    if isinstance(raw_exp, bool):
-        raise HTTPException(
-            status_code=422,
-            detail="experience_years must be an integer between 0 and 75 or a valid experience range.",
-        )
-    if isinstance(raw_exp, str):
-        stripped = raw_exp.strip()
-        if not stripped:
-            return None, None
-        legacy_key = stripped.lower()
-        for legacy_label, canonical_bucket in _LEGACY_EXPERIENCE_BUCKETS.items():
-            if legacy_key == legacy_label.lower():
-                return stripped, canonical_bucket
-        try:
-            numeric_val = float(stripped)
-        except ValueError:
-            raise HTTPException(
-                status_code=422,
-                detail="experience_years must be an integer between 0 and 75 or a valid legacy range.",
-            )
-    elif isinstance(raw_exp, (int, float)):
-        numeric_val = float(raw_exp)
-    else:
-        raise HTTPException(
-            status_code=422,
-            detail="experience_years must be an integer between 0 and 75 or a valid legacy range.",
-        )
-
-    if numeric_val < 0 or numeric_val > 75 or not numeric_val.is_integer():
-        raise HTTPException(
-            status_code=422,
-            detail="experience_years must be a whole non-negative integer between 0 and 75.",
-        )
-    exact_int = int(numeric_val)
-    return str(exact_int), derive_experience_range(exact_int)
+    """Validate exact non-negative integer years (0..75) or legacy range strings without fabricating years."""
+    try:
+        return parse_experience_years_input(raw_exp)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _reconcile_onboarding_questions(
@@ -314,7 +269,6 @@ def update_my_founder_profile(
     raw = dict(profile.raw_discovery_answers or {})
     discovery_fields = [
         "role_archetype",
-        "experience_years",
         "core_expertise",
         "continuity_backup_plan",
         "three_year_goal",
@@ -327,6 +281,18 @@ def update_my_founder_profile(
         if val is not None:
             setattr(profile, field, val)
             raw[field] = val
+
+    if "experience_years" in payload.model_fields_set:
+        parsed_exp_str, derived_bucket = _parse_experience_years_input(payload.experience_years)
+        if parsed_exp_str is not None:
+            profile.experience_years = parsed_exp_str
+            raw["experience_years"] = parsed_exp_str
+            if derived_bucket is not None:
+                raw["experience_bucket"] = derived_bucket
+        else:
+            profile.experience_years = None
+            raw.pop("experience_years", None)
+            raw.pop("experience_bucket", None)
 
     if payload.ai_summary is not None:
         profile.ai_summary = payload.ai_summary.strip() or None
@@ -357,6 +323,7 @@ def submit_onboarding_answers(
 
     answers = payload.answers
     _validate_and_sanitize_founder_payload({"answers": answers}, None)
+    parsed_exp_str, derived_exp_bucket = _parse_experience_years_input(answers.get("experience_years"))
     analysis = AIAssistantService.analyze_founder_onboarding(answers)
     prefilled = analysis["prefilled_story_blocks"]
 
@@ -370,12 +337,12 @@ def submit_onboarding_answers(
     else:
         expertise = []
 
-    parsed_exp_str, derived_exp_bucket = _parse_experience_years_input(answers.get("experience_years"))
     sanitized_answers: Dict[str, Any] = {k: v for k, v in answers.items() if v is not None}
-    if parsed_exp_str is not None:
+    if parsed_exp_str is not None and derived_exp_bucket is not None:
         sanitized_answers["experience_years"] = parsed_exp_str
-        if derived_exp_bucket and "experience_bucket" not in sanitized_answers:
-            sanitized_answers["experience_bucket"] = derived_exp_bucket
+        sanitized_answers["experience_bucket"] = derived_exp_bucket
+    else:
+        sanitized_answers.pop("experience_bucket", None)
 
     def _pick_str(key: str, existing: Optional[str] = None) -> Optional[str]:
         val = answers.get(key)
@@ -484,12 +451,12 @@ def submit_onboarding_answers(
             arrangement_details=arrangement_details,
             continuity_plan=continuity_plan,
             growth_plan=growth_plan,
-            custom_answers=answers,
+            custom_answers=sanitized_answers,
             verification_status=requested_status or VerificationStatus.UNDER_REVIEW,
         )
         db.add(venture)
     else:
-        venture.custom_answers = {**(venture.custom_answers or {}), **answers}
+        venture.custom_answers = {**(venture.custom_answers or {}), **sanitized_answers}
         if answers.get("sector"):
             venture.sector = requested_sector or venture.sector
         if answers.get("stage"):
