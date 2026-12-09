@@ -723,7 +723,11 @@ export function buildUniversalVentureModel(
       fullRecoveryExpected: pTime.full_recovery_expected ?? null,
       isExitDependent: typeof pTime.is_exit_dependent === 'boolean' ? pTime.is_exit_dependent : undefined,
     },
-    waterfallRecoveryOrder: pDefs.priority_order ?? (rets as any).waterfall_recovery_order ?? null,
+    waterfallRecoveryOrder:
+      pDefs.priority_order ??
+      (rets as any).waterfall_recovery_order ??
+      (venture.arrangement_details as any)?.waterfall_recovery_order ??
+      null,
     additionalCapitalObligations: {
       hasObligations: typeof addObl.has_obligations === 'boolean' ? addObl.has_obligations : null,
       redacted: addOblRedacted,
@@ -737,6 +741,7 @@ export function buildUniversalVentureModel(
   const hasFollowContent = Boolean(
     followData.payoutDefinitions.eligiblePoolDefinition ||
       followData.payoutDefinitions.priorityOrder ||
+      followData.waterfallRecoveryOrder ||
       followData.payoutTimeline.firstPayoutExpected ||
       typeof followData.additionalCapitalObligations.hasObligations === 'boolean'
   );
@@ -766,12 +771,60 @@ export function buildUniversalVentureModel(
   const rawPlanned = Array.isArray((venture.arrangement_details as any)?.planned_revenue_channels)
     ? ((venture.arrangement_details as any).planned_revenue_channels as Array<any>)
     : [];
-  const plannedChannels = rawPlanned.map((ch, idx) => ({
-    id: String(ch?.id || `channel-${idx + 1}`),
-    title: String(ch?.title || ch?.name || 'Revenue Channel'),
-    detail: String(ch?.detail || ch?.description || ''),
-    statusLabel: String(ch?.statusLabel || ch?.status || 'Founder-reported'),
-  }));
+  const legacyPlannedChannels: RevenueEcosystemData['plannedChannels'] =
+    !isV2 && rawPlanned.length === 0
+      ? [
+          ...(gp.theatrical_release_window
+            ? [
+                {
+                  id: 'theatrical',
+                  title: 'Theatrical Box Office',
+                  detail: `Planned window: ${String(gp.theatrical_release_window)}`,
+                  statusLabel: 'Planned Window',
+                },
+              ]
+            : []),
+          ...(gp.satellite_ott_strategy
+            ? [
+                {
+                  id: 'ott',
+                  title: 'OTT & Satellite Rights',
+                  detail: String(gp.satellite_ott_strategy),
+                  statusLabel: 'Early Talks · Unconfirmed',
+                },
+              ]
+            : []),
+          ...(gp.music_rights_valuation
+            ? [
+                {
+                  id: 'music',
+                  title: 'Audio & Music Rights',
+                  detail: String(gp.music_rights_valuation),
+                  statusLabel: 'Projected Value',
+                },
+              ]
+            : []),
+          ...(venture.operating_track_record?.distribution_loi
+            ? [
+                {
+                  id: 'distribution-loi',
+                  title: 'Regional Distribution LOI',
+                  detail: String(venture.operating_track_record.distribution_loi),
+                  statusLabel: 'Non-Binding LOI',
+                },
+              ]
+            : []),
+        ]
+      : [];
+  const plannedChannels =
+    rawPlanned.length > 0
+      ? rawPlanned.map((ch, idx) => ({
+          id: String(ch?.id || `channel-${idx + 1}`),
+          title: String(ch?.title || ch?.name || 'Revenue Channel'),
+          detail: String(ch?.detail || ch?.description || ''),
+          statusLabel: String(ch?.statusLabel || ch?.status || 'Founder-reported'),
+        }))
+      : legacyPlannedChannels;
   const revEcoData: RevenueEcosystemData = {
     revenueBreakdown: revBreakdown,
     customerConcentration: mm.customer_concentration || venture.operating_track_record?.top_customers_summary,
@@ -931,14 +984,64 @@ export function buildUniversalVentureModel(
 
   // ── Section 14: Trust, Evidence & Material Risks (ALWAYS PRESENT) ──
   const ddf = venture.due_diligence_findings || {};
-  const findingKeys: Array<[string, string]> = [
+  const canonicalFindingLabels: Record<string, string> = {
+    financials: 'Financial Records',
+    legal_compliance: 'Legal & Compliance',
+    founders_team: 'Founders & Team',
+    market_customers: 'Market & Customers',
+    business_model: 'Business Model',
+    crew_credentials: 'Lead Crew Contracts',
+    script_ip_copyright: 'Script IP & Copyright',
+    budget_breakdown: 'Production Budget Schedule',
+    comparable_multipliers: 'Peer Multipliers Check',
+    talent_binding: 'Lead Cast Dates',
+    operational_reality: 'Operations Check',
+    track_record: 'Historical Track Record',
+  };
+  const ignoredFindingKeys = new Set([
+    'contradictions',
+    'internal_notes',
+    'reviewer_notes',
+    'working_papers',
+    'restricted_evidence',
+    'private_notes',
+    'internal_assessment',
+  ]);
+  const canonicalKeySet = new Set([
+    'financials',
+    'legal_compliance',
+    'founders_team',
+    'market_customers',
+    'business_model',
+  ]);
+  const extraFindingEntries = Object.entries(ddf).filter(
+    ([k, v]) =>
+      !ignoredFindingKeys.has(k) &&
+      !canonicalKeySet.has(k) &&
+      v &&
+      typeof v === 'object'
+  );
+  const canonicalFindingKeys: Array<[string, string]> = [
     ['financials', 'Financial Records'],
     ['legal_compliance', 'Legal & Compliance'],
     ['founders_team', 'Founders & Team'],
     ['market_customers', 'Market & Customers'],
     ['business_model', 'Business Model'],
   ];
-  const diligenceFindings = findingKeys.map(([key, label]) => ({
+  const hasAnyPopulatedCanonical = canonicalFindingKeys.some(
+    ([k]) => Boolean((ddf as any)[k] || (venture.diligence_brief as any)?.[k])
+  );
+  const selectedFindingsList: Array<[string, string]> = [
+    ...(!hasAnyPopulatedCanonical && extraFindingEntries.length > 0 ? [] : canonicalFindingKeys),
+    ...extraFindingEntries.map(([k]): [string, string] => [
+      k,
+      canonicalFindingLabels[k] ||
+        k
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (ch) => ch.toUpperCase()),
+    ]),
+  ];
+  const diligenceFindings = selectedFindingsList.map(([key, label]) => ({
     key,
     label,
     badge: getReviewerFindingBadge((ddf as any)[key] || (venture.diligence_brief as any)?.[key]),

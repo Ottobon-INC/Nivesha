@@ -13,22 +13,7 @@ import {
   resolveStorySectionText,
 } from '../../shared/ventureDisplayHelpers';
 import './VenturePDPView.css';
-import './film/FilmVenturePDP.css';
-import { buildFilmVentureModel } from './film/filmVentureModel';
-import { VentureChapterNavigation } from './film/VentureChapterNavigation';
-import { VentureWalkthrough } from './film/VentureWalkthrough';
-import { FilmOpportunityHero } from './film/FilmOpportunityHero';
-import { InvestorCompatibility } from './film/InvestorCompatibility';
-import { FundingComposition } from './film/FundingComposition';
-import { CapitalUtilisationExperience } from './film/CapitalUtilisationExperience';
-import { InvestmentParticipationSimulator } from './film/InvestmentParticipationSimulator';
-import { InvestmentJourney } from './film/InvestmentJourney';
-import { RevenueEcosystem } from './film/RevenueEcosystem';
-import { CapitalRecoveryVisualizer } from './film/CapitalRecoveryVisualizer';
-import { ProducerPortfolio } from './film/ProducerPortfolio';
-import { ProductionReadiness } from './film/ProductionReadiness';
-import { EvidenceAndRisks } from './film/EvidenceAndRisks';
-import { InvestorDecisionAssistant } from './film/InvestorDecisionAssistant';
+import { UniversalVenturePDP } from './universal/components/UniversalVenturePDP';
 
 interface VenturePDPViewProps {
   venture: VentureDetail | null;
@@ -63,10 +48,6 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
   const [note, setNote] = useState('');
   const [showInquiryForm, setShowInquiryForm] = useState(false);
 
-  // Single Source of Truth for Film Participation Units
-  const [selectedUnitsCount, setSelectedUnitsCount] = useState(1);
-  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
-
   const [matchCase, setMatchCase] = useState<MatchCase | null>(null);
   const [mandate, setMandate] = useState<InvestorMandate | null>(null);
   const [loadingMatch, setLoadingMatch] = useState<boolean>(false);
@@ -99,8 +80,6 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
-    setSelectedUnitsCount(1);
-    setWalkthroughOpen(false);
   }, [venture?.id]);
 
   // Load actual MatchCase + InvestorMandate for signed-in investors
@@ -270,76 +249,22 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
       ? `Starts at ${formatINR(venture.ticket_min)}`
       : 'Flexible';
 
-  // ─── FILM VENTURE STORYTELLING PDP (Knowledge-Driven Modular Sections) ───────
+  // ─── FILM VENTURE UNIVERSAL PDP (Track T Part 2A: Garuda via Universal Model) ──
   if (isFilmSector(venture)) {
-    const filmModel = buildFilmVentureModel(venture, matchCase, mandate, selectedUnitsCount);
-
-    const scrollToTicket = () => {
-      const el = document.getElementById('sec-ticket');
-      if (el) {
-        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-      }
-    };
-
     return (
-      <div className="nv-film-story-page">
-        <VentureChapterNavigation
-          selectedCapital={filmModel.selectedCapital}
-          copiedShare={copiedShare}
-          walkthroughOpen={walkthroughOpen}
+      <>
+        <UniversalVenturePDP
+          venture={venture}
+          currentUser={currentUser}
+          matchCase={matchCase}
+          mandate={mandate}
+          loadingMatch={loadingMatch}
           onBack={onBack}
-          onCopyShare={handleCopyShare}
-          onToggleWalkthrough={() => setWalkthroughOpen((w) => !w)}
+          onRequestConnection={onRequestConnection}
+          onOpenChat={onOpenChat}
+          onOpenLogin={onOpenLogin}
+          onOpenAppointmentModal={handleOpenAppointmentWithTopic}
         />
-
-        <VentureWalkthrough
-          model={filmModel}
-          isOpen={walkthroughOpen}
-          onClose={() => setWalkthroughOpen(false)}
-        />
-
-        <main>
-          <FilmOpportunityHero
-            model={filmModel}
-            onOpenWalkthrough={() => setWalkthroughOpen(true)}
-            onJumpToTicket={scrollToTicket}
-          />
-
-          <InvestorCompatibility model={filmModel} loadingMatch={loadingMatch} />
-
-          <FundingComposition model={filmModel} />
-
-          <CapitalUtilisationExperience model={filmModel} />
-
-          <InvestmentParticipationSimulator
-            model={filmModel}
-            onSelectUnits={setSelectedUnitsCount}
-          />
-
-          <InvestmentJourney model={filmModel} />
-
-          <RevenueEcosystem model={filmModel} />
-
-          <CapitalRecoveryVisualizer model={filmModel} />
-
-          <ProducerPortfolio model={filmModel} />
-
-          <ProductionReadiness model={filmModel} />
-
-          <EvidenceAndRisks model={filmModel} />
-
-          <InvestorDecisionAssistant
-            model={filmModel}
-            currentUser={currentUser}
-            selectedUnits={selectedUnitsCount}
-            onSelectUnits={setSelectedUnitsCount}
-            onRequestConnection={onRequestConnection}
-            onOpenChat={onOpenChat}
-            onOpenLogin={() => onOpenLogin('INVESTOR', false)}
-            onOpenAppointmentModal={handleOpenAppointmentWithTopic}
-          />
-        </main>
 
         {/* APPOINTMENT MODAL */}
         {appointmentModalOpen && (
@@ -419,7 +344,7 @@ export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
             </div>
           </div>
         )}
-      </div>
+      </>
     );
   }
 

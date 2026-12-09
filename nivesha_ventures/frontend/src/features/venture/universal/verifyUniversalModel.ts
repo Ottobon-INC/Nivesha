@@ -505,6 +505,54 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(legacyModel.sections.useOfFunds.data.estimatedFromLegacy, true, 'Estimated legacy alloc flag');
   assertEqual(legacyModel.sections.useOfFunds.data.allocationItems.length, 2, 'R-08: Parsed legacy alloc count');
 
+  // Legacy film-style fixture (venture_story.use_of_capital, waterfall_recovery_order, domain DD keys, plannedChannels)
+  const legacyFilm = baseVenture({
+    id: 'ven-film-legacy-check',
+    sector: 'Film / Entertainment',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    capital_target: 60000000,
+    ticket_min: 2500000,
+    ticket_max: 20000000,
+    custom_answers: { business_type: 'FILM_ENTERTAINMENT' },
+    operating_track_record: {
+      past_projects: '2 Feature Films delivered',
+      distribution_loi: 'Non-binding LOI received',
+    },
+    growth_plan: {
+      theatrical_release_window: 'Q4 2027',
+      satellite_ott_strategy: 'Early talks with OTT platforms',
+      music_rights_valuation: 'Projected ₹2.5 Cr music rights',
+    },
+    continuity_plan: {},
+    arrangement_details: {
+      unit_price: 2500000,
+      total_units: 24,
+      waterfall_recovery_order: '1. P&A costs -> 2. Investor Principal Recoupment -> 3. Equity Profit Split',
+      credit_tiers: [{ tier: 'Associate Producer', min_investment: '₹25 Lakhs (1 Unit)', perks: 'Title credit' }],
+    },
+    due_diligence_findings: {
+      crew_credentials: { status: 'VERIFIED', finding: 'Crew contracted.' },
+      comparable_multipliers: { status: 'UNRESOLVED_CHECK', finding: 'Peer comparison only.' },
+    },
+    venture_story: {
+      venture_overview: 'Mythological action film.',
+      use_of_capital: 'Production shooting schedule (₹3.8 Cr), VFX & CGI pipeline (₹1.8 Cr), Sound design & post-production (₹40 L).',
+    },
+  });
+  const legacyFilmModel = buildUniversalVentureModel(legacyFilm);
+  assertEqual(legacyFilmModel.sections.useOfFunds.data.allocationItems.length, 3, 'Legacy venture_story.use_of_capital parsed');
+  assertEqual(legacyFilmModel.sections.useOfFunds.data.estimatedFromLegacy, true, 'Legacy film useOfFunds marked estimated');
+  assert(
+    Boolean(legacyFilmModel.sections.followYourMoney.data.waterfallRecoveryOrder?.includes('P&A')),
+    'Legacy arrangement_details.waterfall_recovery_order mapped'
+  );
+  assertEqual(legacyFilmModel.sections.revenueEcosystem.data.plannedChannels.length, 4, 'Legacy film plannedChannels mapped');
+  assertEqual(legacyFilmModel.sections.trustEvidenceAndRisks.data.diligenceFindings.length, 2, 'Domain DD findings preserved');
+  assertEqual(legacyFilmModel.sections.trustEvidenceAndRisks.data.diligenceFindings[0].badge.status, 'VERIFIED', 'Verified crew finding preserved');
+  assertEqual(legacyFilmModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'Legacy Garuda disables units when availability unconfirmed');
+  assertEqual(legacyFilmModel.sections.interactiveMyMoney.data.disabledReason, 'Unit availability not confirmed', 'Legacy Garuda explicit unit reason');
+  assertEqual(legacyFilmModel.sections.interactiveMyMoney.data.investorBenefits.length, 1, 'Legacy Garuda credit_tiers preserved');
+
   // R-07: Canonical v2 venture with no periods must NEVER fall back to legacy financial snapshot
   const v2NoPeriods = baseVenture({
     id: 'ven-v2-no-legacy-snap',

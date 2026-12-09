@@ -97,12 +97,15 @@ export function parseLegacyUseOfCapitalItems(
   }
 
   const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  const story = (venture.venture_story || {}) as Record<string, any>;
   const rawUse =
-    typeof arr.use_of_capital === 'string'
+    typeof arr.use_of_capital === 'string' && arr.use_of_capital.trim()
       ? arr.use_of_capital
-      : typeof capVal?.use_of_proceeds_summary === 'string'
+      : typeof capVal?.use_of_proceeds_summary === 'string' && capVal.use_of_proceeds_summary.trim()
         ? capVal.use_of_proceeds_summary
-        : '';
+        : typeof story.use_of_capital === 'string'
+          ? story.use_of_capital
+          : '';
   if (!rawUse.trim()) return [];
 
   const parsed: UseOfFundsData['allocationItems'] = [];
