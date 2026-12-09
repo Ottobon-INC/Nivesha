@@ -3,11 +3,12 @@ import { formatINR } from '../../../../shared/formatters';
 import { getProvenanceBadge } from '../../../../shared/ventureDisplayHelpers';
 import type { MyMoneySimulationOutput } from '../universalTypes';
 import {
+  MY_MONEY_DISCLAIMER,
   extractInvestorBenefits,
   formatBoundsLabel,
-  hasRedactedMoneyInArrangement,
+  inspectNumericInput,
+  isRedactedValue,
   makeDisabledMyMoney,
-  MY_MONEY_DISCLAIMER,
   resolveTicketBounds,
 } from './sharedAdapterHelpers';
 
@@ -16,52 +17,78 @@ export function evaluatePartialBuyoutParticipation(
   requestedAmountINR?: number | null
 ): MyMoneySimulationOutput {
   const bounds = resolveTicketBounds(venture, requestedAmountINR);
-  if (hasRedactedMoneyInArrangement(venture)) {
-    return makeDisabledMyMoney('PARTIAL_BUYOUT', venture, bounds, 'Terms redacted pre-consent');
+  const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  const capVal = (arr.capital_and_valuation || {}) as Record<string, any>;
+  const pbSpec = (arr.arrangement_specific?.partial_buyout || {}) as Record<string, any>;
+  const mix = (capVal.funding_mix || {}) as Record<string, any>;
+
+  if (bounds.hasRestricted || isRedactedValue(pbSpec)) {
+    return makeDisabledMyMoney('PARTIAL_BUYOUT', venture, bounds, 'Terms redacted pre-consent', {
+      provenanceKind: 'RESTRICTED',
+    });
   }
-  if (!bounds.valid || bounds.selectedINR === null || bounds.capitalTargetINR === null) {
+
+  const primaryRaw =
+    pbSpec.primary_capex_inr !== undefined ? pbSpec.primary_capex_inr : mix.primary_capex_inr;
+  const secondaryRaw =
+    pbSpec.secondary_buyout_inr !== undefined ? pbSpec.secondary_buyout_inr : mix.secondary_buyout_inr;
+  const stakePctRaw = pbSpec.buyout_stake_pct;
+
+  const primaryRes = inspectNumericInput(primaryRaw, { allowZero: true });
+  const secondaryRes = inspectNumericInput(secondaryRaw, { allowZero: true });
+  const stakeRes = inspectNumericInput(stakePctRaw, { allowZero: false });
+
+  if (
+    primaryRes.state === 'restricted' ||
+    secondaryRes.state === 'restricted' ||
+    stakeRes.state === 'restricted'
+  ) {
+    return makeDisabledMyMoney('PARTIAL_BUYOUT', venture, bounds, 'Terms redacted pre-consent', {
+      provenanceKind: 'RESTRICTED',
+    });
+  }
+
+  if (
+    !bounds.valid ||
+    bounds.selectedINR === null ||
+    bounds.capitalTargetINR === null ||
+    primaryRes.state !== 'available' ||
+    secondaryRes.state !== 'available' ||
+    stakeRes.state !== 'available' ||
+    stakeRes.value <= 0 ||
+    stakeRes.value > 100
+  ) {
     return makeDisabledMyMoney('PARTIAL_BUYOUT', venture, bounds, 'Terms pending founder disclosure');
   }
 
-  const capVal = venture.arrangement_details?.capital_and_valuation;
-  const pbSpec = venture.arrangement_details?.arrangement_specific?.partial_buyout;
-  const mix = capVal?.funding_mix;
+  const primaryAmt = primaryRes.value;
+  const secondaryAmt = secondaryRes.value;
+  const stakePct = stakeRes.value;
+  const totalSplit = primaryAmt + secondaryAmt;
 
-  const primaryRaw = pbSpec?.primary_capex_inr ?? mix?.primary_capex_inr;
-  const secondaryRaw = pbSpec?.secondary_buyout_inr ?? mix?.secondary_buyout_inr;
-  const stakePctRaw = pbSpec?.buyout_stake_pct;
-
-  const hasPrimary = typeof primaryRaw === 'number' && Number.isFinite(primaryRaw) && primaryRaw >= 0;
-  const hasSecondary =
-    typeof secondaryRaw === 'number' && Number.isFinite(secondaryRaw) && secondaryRaw >= 0;
-  const hasStake =
-    typeof stakePctRaw === 'number' &&
-    Number.isFinite(stakePctRaw) &&
-    stakePctRaw > 0 &&
-    stakePctRaw <= 100;
-
-  if (!hasPrimary || !hasSecondary || !hasStake || primaryRaw == null || secondaryRaw == null || stakePctRaw == null) {
+  if (!Number.isFinite(totalSplit) || totalSplit <= 0) {
     return makeDisabledMyMoney('PARTIAL_BUYOUT', venture, bounds, 'Terms pending founder disclosure');
   }
 
-  const totalSplit = primaryRaw + secondaryRaw;
+  // Reconcile primary + secondary pools against external capital target; disable if inconsistent.
+  if (Math.abs(totalSplit - bounds.capitalTargetINR) > 1) {
+    const mismatchNote = `Primary + secondary split (${formatINR(totalSplit)}) differs from external capital target (${formatINR(bounds.capitalTargetINR)}).`;
+    return makeDisabledMyMoney(
+      'PARTIAL_BUYOUT',
+      venture,
+      bounds,
+      'Allocation terms inconsistent with capital target',
+      { mismatchFlag: mismatchNote }
+    );
+  }
+
   const declaredProv = getProvenanceBadge('FOUNDER_REPORTED');
   const systemProv = getProvenanceBadge('CALCULATED');
-
-  if (totalSplit <= 0) {
-    return makeDisabledMyMoney('PARTIAL_BUYOUT', venture, bounds, 'Terms pending founder disclosure');
-  }
-
-  const primaryShare = primaryRaw / totalSplit;
-  const secondaryShare = secondaryRaw / totalSplit;
+  const primaryShare = primaryAmt / totalSplit;
+  const secondaryShare = secondaryAmt / totalSplit;
   const investorPrimaryINR = bounds.selectedINR * primaryShare;
   const investorSecondaryINR = bounds.selectedINR * secondaryShare;
-  const investorStakePct = (bounds.selectedINR / bounds.capitalTargetINR) * stakePctRaw;
-
-  const mismatchNote =
-    Math.abs(totalSplit - bounds.capitalTargetINR) > 1
-      ? `Primary + secondary split (${formatINR(totalSplit)}) differs from external capital target (${formatINR(bounds.capitalTargetINR)}).`
-      : null;
+  const investorStakePct = (bounds.selectedINR / bounds.capitalTargetINR) * stakePct;
 
   return {
     arrangementKind: 'PARTIAL_BUYOUT',
@@ -81,9 +108,9 @@ export function evaluatePartialBuyoutParticipation(
     },
     summaryLines: [
       { label: 'Ticket Range', value: formatBoundsLabel(bounds), provenance: declaredProv },
-      { label: 'Total Buyout Stake Offered', value: `${stakePctRaw.toFixed(2)}%`, provenance: declaredProv },
-      { label: 'Company Primary Capex Pool', value: formatINR(primaryRaw), provenance: declaredProv },
-      { label: 'Founder/Seller Secondary Pool', value: formatINR(secondaryRaw), provenance: declaredProv },
+      { label: 'Total Buyout Stake Offered', value: `${stakePct.toFixed(2)}%`, provenance: declaredProv },
+      { label: 'Company Primary Capex Pool', value: formatINR(primaryAmt), provenance: declaredProv },
+      { label: 'Founder/Seller Secondary Pool', value: formatINR(secondaryAmt), provenance: declaredProv },
       {
         label: 'Your Capital to Company (Primary)',
         value: `${formatINR(investorPrimaryINR)} (${(primaryShare * 100).toFixed(1)}%)`,
@@ -100,7 +127,7 @@ export function evaluatePartialBuyoutParticipation(
         provenance: systemProv,
       },
     ],
-    mismatchFlag: mismatchNote,
+    mismatchFlag: null,
     investorBenefits: extractInvestorBenefits(venture),
   };
 }

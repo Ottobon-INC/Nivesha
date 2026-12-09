@@ -3,11 +3,12 @@ import { formatINR } from '../../../../shared/formatters';
 import { getProvenanceBadge } from '../../../../shared/ventureDisplayHelpers';
 import type { MyMoneySimulationOutput } from '../universalTypes';
 import {
+  MY_MONEY_DISCLAIMER,
   extractInvestorBenefits,
   formatBoundsLabel,
-  hasRedactedMoneyInArrangement,
+  inspectNumericInput,
+  isRedactedValue,
   makeDisabledMyMoney,
-  MY_MONEY_DISCLAIMER,
   resolveTicketBounds,
 } from './sharedAdapterHelpers';
 
@@ -16,33 +17,41 @@ export function evaluateRevenueShareParticipation(
   requestedAmountINR?: number | null
 ): MyMoneySimulationOutput {
   const bounds = resolveTicketBounds(venture, requestedAmountINR);
-  if (hasRedactedMoneyInArrangement(venture)) {
-    return makeDisabledMyMoney('REVENUE_SHARE', venture, bounds, 'Terms redacted pre-consent');
+  const rsSpec = (venture.arrangement_details?.arrangement_specific?.revenue_share || {}) as Record<string, any>;
+
+  if (bounds.hasRestricted || isRedactedValue(rsSpec)) {
+    return makeDisabledMyMoney('REVENUE_SHARE', venture, bounds, 'Terms redacted pre-consent', {
+      provenanceKind: 'RESTRICTED',
+    });
   }
-  if (!bounds.valid || bounds.selectedINR === null || bounds.capitalTargetINR === null) {
+
+  const poolRes = inspectNumericInput(rsSpec.revenue_share_pct, { allowZero: false });
+  const capRes =
+    rsSpec.payout_cap_multiple !== undefined && rsSpec.payout_cap_multiple !== null
+      ? inspectNumericInput(rsSpec.payout_cap_multiple, { allowZero: false })
+      : { state: 'missing' as const };
+
+  if (poolRes.state === 'restricted' || capRes.state === 'restricted') {
+    return makeDisabledMyMoney('REVENUE_SHARE', venture, bounds, 'Terms redacted pre-consent', {
+      provenanceKind: 'RESTRICTED',
+    });
+  }
+
+  if (
+    !bounds.valid ||
+    bounds.selectedINR === null ||
+    bounds.capitalTargetINR === null ||
+    poolRes.state !== 'available' ||
+    poolRes.value > 100
+  ) {
     return makeDisabledMyMoney('REVENUE_SHARE', venture, bounds, 'Terms pending founder disclosure');
   }
 
-  const rsSpec = venture.arrangement_details?.arrangement_specific?.revenue_share;
-  const poolPctRaw = rsSpec?.revenue_share_pct;
-  const poolPct =
-    typeof poolPctRaw === 'number' && Number.isFinite(poolPctRaw) && poolPctRaw > 0
-      ? poolPctRaw
-      : null;
-
-  if (poolPct === null) {
-    return makeDisabledMyMoney('REVENUE_SHARE', venture, bounds, 'Terms pending founder disclosure');
-  }
-
+  const poolPct = poolRes.value;
   const declaredProv = getProvenanceBadge('FOUNDER_REPORTED');
   const systemProv = getProvenanceBadge('CALCULATED');
-  const basisLabel = rsSpec?.gross_vs_net_basis || 'Basis not specified';
-  const capMult =
-    typeof rsSpec?.payout_cap_multiple === 'number' &&
-    Number.isFinite(rsSpec.payout_cap_multiple) &&
-    rsSpec.payout_cap_multiple > 0
-      ? rsSpec.payout_cap_multiple
-      : null;
+  const basisLabel = rsSpec.gross_vs_net_basis ? String(rsSpec.gross_vs_net_basis) : 'Basis not specified';
+  const capMult = capRes.state === 'available' ? capRes.value : null;
 
   const baseLines: MyMoneySimulationOutput['summaryLines'] = [
     { label: 'Ticket Range', value: formatBoundsLabel(bounds), provenance: declaredProv },
@@ -55,7 +64,7 @@ export function evaluateRevenueShareParticipation(
     },
   ];
 
-  if (rsSpec?.pool_allocation_basis !== 'PRO_RATA_BY_COMMITMENT') {
+  if (rsSpec.pool_allocation_basis !== 'PRO_RATA_BY_COMMITMENT') {
     return makeDisabledMyMoney(
       'REVENUE_SHARE',
       venture,

@@ -23,6 +23,8 @@ from app.services.matching_service import (
     evaluate_match,
     has_valid_mandate_tickets,
     has_valid_venture_tickets,
+    recompute_matches_for_mandate,
+    recompute_matches_for_venture,
 )
 
 
@@ -237,5 +239,79 @@ def test_valid_tickets_match_overlap_or_mismatch_unchanged(ticket_env):
         fail_rule = next(rr for rr in fail_res["rule_results"] if rr["rule"] == "ticket_range")
         assert fail_rule["result"] == "FAIL"
         assert fail_res["outcome"] == MatchOutcome.UNSUITABLE
+    finally:
+        db.close()
+
+
+def test_non_finite_bool_and_sub_10l_tickets_and_recomputation(ticket_env):
+    _, SessionLocal = ticket_env
+    db = SessionLocal()
+    try:
+        v_valid = db.query(Venture).filter(Venture.id == "tkt-ven-valid").first()
+        m_valid = db.query(InvestorMandate).filter(InvestorMandate.id == "tkt-man-valid").first()
+
+        # NaN / Inf / -Inf / bool inputs rejected cleanly on both venture and mandate
+        for bad_val in (float("nan"), float("inf"), float("-inf"), True, False, -50000.0, 0.0):
+            v_probe = Venture(
+                id="tkt-probe-v",
+                founder_id="tkt-fnd-1",
+                company_name="Probe Co",
+                sector="Manufacturing",
+                location="Pune",
+                stage="Established",
+                capital_target=4000000.0,
+                ticket_min=bad_val,
+                ticket_max=1000000.0,
+                capital_structures=["LOAN"],
+                proposed_arrangement="LOAN",
+                verification_status=VerificationStatus.UNDER_REVIEW,
+                version=1,
+            )
+            assert has_valid_venture_tickets(v_probe) is False
+
+            m_probe = InvestorMandate(
+                id="tkt-probe-m",
+                investor_id="tkt-inv-valid",
+                firm_name="Probe Cap",
+                target_sectors=["Manufacturing"],
+                target_stages=["Established"],
+                locations=["Pune"],
+                ticket_min=100000.0,
+                ticket_max=bad_val,
+                acceptable_structures=["LOAN"],
+                accepted_arrangements=["LOAN"],
+                version=1,
+            )
+            assert has_valid_mandate_tickets(m_probe) is False
+
+        # Valid individual tickets below ₹10 lakh (e.g. ₹1L - ₹5L) remain supported
+        v_valid.ticket_min = 100000.0
+        v_valid.ticket_max = 500000.0
+        v_valid.version += 1
+        m_valid.ticket_min = 250000.0
+        m_valid.ticket_max = 800000.0
+        m_valid.version += 1
+        db.commit()
+
+        recompute_matches_for_venture(db, v_valid)
+        db.commit()
+        from app.models.models import MatchCase
+
+        mc = (
+            db.query(MatchCase)
+            .filter(MatchCase.venture_id == v_valid.id, MatchCase.mandate_id == m_valid.id)
+            .first()
+        )
+        assert mc is not None
+        assert mc.outcome == MatchOutcome.POTENTIALLY_SUITABLE
+
+        # Clearing venture tickets triggers recomputation back to NEEDS_MORE_INFORMATION
+        v_valid.ticket_min = None
+        v_valid.version += 1
+        db.commit()
+        recompute_matches_for_mandate(db, m_valid)
+        db.commit()
+        db.refresh(mc)
+        assert mc.outcome == MatchOutcome.NEEDS_MORE_INFORMATION
     finally:
         db.close()

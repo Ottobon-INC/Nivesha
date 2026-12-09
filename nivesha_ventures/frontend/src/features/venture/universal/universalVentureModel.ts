@@ -71,15 +71,20 @@ function selectMyMoneySimulation(
   venture: VentureDetail,
   options?: BuildUniversalVentureOptions
 ): MyMoneySimulationOutput {
-  if (isUnitModeEligible(venture)) {
+  const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  const tag = normalizeArrangementTag(venture.proposed_arrangement);
+  const spec = arr.arrangement_specific;
+  const hasComponents =
+    Array.isArray(arr.funding_components) && arr.funding_components.length > 0;
+
+  if (
+    isUnitModeEligible(venture) ||
+    tag.includes('UNIT') ||
+    arr.unit_price !== undefined ||
+    arr.total_units !== undefined
+  ) {
     return evaluateUnitsParticipation(venture, options?.selectedUnits);
   }
-
-  const tag = normalizeArrangementTag(venture.proposed_arrangement);
-  const spec = venture.arrangement_details?.arrangement_specific;
-  const hasComponents =
-    Array.isArray(venture.arrangement_details?.funding_components) &&
-    venture.arrangement_details!.funding_components!.length > 0;
 
   if (tag.includes('HYBRID') || (hasComponents && !tag)) {
     return evaluateHybridParticipation(venture, options?.selectedAmountINR);
@@ -104,7 +109,8 @@ function selectMyMoneySimulation(
     const hasStructuredRate =
       debt?.interest_rate_pct != null ||
       debt?.offered_interest_rate != null ||
-      venture.arrangement_details?.offered_interest_rate != null;
+      arr.offered_interest_rate != null ||
+      arr.offered_return_rate != null;
     if (!isCanonicalV2Venture(venture) && !hasStructuredRate) {
       return evaluateLegacyV1Arrangement(venture, options?.selectedAmountINR);
     }
@@ -116,7 +122,13 @@ function selectMyMoneySimulation(
   }
 
   const bounds = resolveTicketBounds(venture, options?.selectedAmountINR);
-  return makeDisabledMyMoney('UNKNOWN', venture, bounds, 'Terms pending founder disclosure');
+  return makeDisabledMyMoney(
+    'UNKNOWN',
+    venture,
+    bounds,
+    bounds.hasRestricted ? 'Terms redacted pre-consent' : 'Terms pending founder disclosure',
+    { provenanceKind: bounds.hasRestricted ? 'RESTRICTED' : 'MISSING' }
+  );
 }
 
 function buildGallery(venture: VentureDetail): GalleryMediaItem[] {
@@ -628,11 +640,11 @@ export function buildUniversalVentureModel(
   // ── Section 7: Interactive "My Money" Simulation ──
   const myMoney = selectMyMoneySimulation(venture, options);
   const s7Status: SectionStatus =
-    myMoney.disabledReason === 'Terms redacted pre-consent'
+    myMoney.provenance.kind === 'RESTRICTED'
       ? 'restricted'
       : myMoney.calculationEnabled
         ? 'available'
-        : myMoney.summaryLines.length > 0
+        : myMoney.summaryLines.length > 0 || Boolean(myMoney.tranches?.length) || Boolean(myMoney.mismatchFlag)
           ? 'partial'
           : 'missing';
   const s7: UniversalSectionEnvelope<MyMoneySimulationOutput> = {
@@ -694,9 +706,11 @@ export function buildUniversalVentureModel(
 
   // ── Section 9: Revenue Ecosystem ──
   const revItems =
-    (Array.isArray(mm.revenue_breakdown) && mm.revenue_breakdown.length > 0
-      ? mm.revenue_breakdown
-      : venture.operating_track_record?.product_lines) || [];
+    mm.revenue_breakdown !== undefined
+      ? Array.isArray(mm.revenue_breakdown)
+        ? mm.revenue_breakdown
+        : []
+      : venture.operating_track_record?.product_lines || [];
   const revBreakdown = revItems.map((pl) => ({
     name: pl.name,
     annualRevenueINR: typeof pl.annual_revenue_inr === 'number' ? pl.annual_revenue_inr : null,

@@ -29,16 +29,21 @@ function formatLegacyAmount(val: unknown): string | null {
 
 /**
  * Legacy v1.0 scalar performance snapshot.
- * Only used when venture is NOT v2.0 AND structured `financial_records.periods` is absent/empty.
+ * Strictly disabled for v2.0 ventures, intentionally cleared period arrays (`[]`),
+ * or post-consent redacted performance states.
  */
 export function extractLegacyPerformanceSnapshot(
   venture: VentureDetail
 ): LegacyPerformanceSnapshot | null {
   if (isCanonicalV2Venture(venture)) return null;
-  const v2Periods = venture.financial_records?.periods;
-  if (Array.isArray(v2Periods) && v2Periods.length > 0) return null;
+  if (Array.isArray(venture.financial_records?.periods)) return null;
+  if (Array.isArray(venture.operating_track_record?.annual_financials)) return null;
+  if (venture.operating_track_record?.current_position?.scheduled_debt_repayments?.redacted) {
+    return null;
+  }
 
   const fr = (venture.financial_records || {}) as Record<string, any>;
+  const otr = (venture.operating_track_record || {}) as Record<string, any>;
   const ca = (venture.custom_answers || {}) as Record<string, any>;
   const items: Array<{ label: string; value: string }> = [];
 
@@ -49,17 +54,22 @@ export function extractLegacyPerformanceSnapshot(
     }
   };
 
-  pushIfPresent('Annual Turnover (Legacy)', fr.annual_turnover);
-  pushIfPresent('Historical Annual Revenue (Legacy)', fr.historical_annual_revenue);
+  pushIfPresent('Annual Turnover (Legacy)', fr.annual_turnover ?? otr.annual_turnover);
+  pushIfPresent('Historical Annual Revenue (Legacy)', fr.historical_annual_revenue ?? otr.historical_annual_revenue);
   pushIfPresent('Declared Monthly Revenue (Legacy)', ca.declared_monthly_revenue);
-  if (typeof fr.profitability_status === 'string' && fr.profitability_status.trim()) {
-    items.push({ label: 'Profitability Status', value: fr.profitability_status.trim() });
+  const prof = fr.profitability_status ?? otr.profitability_status;
+  if (typeof prof === 'string' && prof.trim()) {
+    items.push({ label: 'Profitability Status', value: prof.trim() });
   }
-  pushIfPresent('Current Assets (Legacy)', fr.current_assets);
-  pushIfPresent('Current Liabilities (Legacy)', fr.current_liabilities);
-  pushIfPresent('Total Debt / Existing Loans (Legacy)', fr.total_debt ?? fr.existing_loans_amount);
-  if (typeof fr.existing_loans === 'boolean') {
-    items.push({ label: 'Existing Loans Reported', value: fr.existing_loans ? 'Yes' : 'No' });
+  pushIfPresent('Current Assets (Legacy)', fr.current_assets ?? otr.current_assets);
+  pushIfPresent('Current Liabilities (Legacy)', fr.current_liabilities ?? otr.current_liabilities);
+  pushIfPresent(
+    'Total Debt / Existing Loans (Legacy)',
+    fr.total_debt ?? fr.existing_loans_amount ?? otr.total_debt ?? otr.existing_loans_amount
+  );
+  const hasLoans = fr.existing_loans ?? otr.existing_loans;
+  if (typeof hasLoans === 'boolean') {
+    items.push({ label: 'Existing Loans Reported', value: hasLoans ? 'Yes' : 'No' });
   }
 
   if (items.length === 0) return null;
@@ -71,15 +81,18 @@ export function extractLegacyPerformanceSnapshot(
 }
 
 /**
- * Parses legacy `use_of_capital` strings like `"Item (₹40L), Item 2 (₹20Cr)"` ONLY when v2.0
- * `capital_allocation_items` is absent/empty and venture is not canonical v2.0.
+ * Parses legacy `use_of_capital` strings like `"Item (₹40L), Item 2 (₹20Cr)"` ONLY when venture
+ * is non-v2.0, `capital_allocation_items` was never set (undefined, not `[]`), and nothing is redacted.
  */
 export function parseLegacyUseOfCapitalItems(
   venture: VentureDetail
 ): UseOfFundsData['allocationItems'] {
   if (isCanonicalV2Venture(venture)) return [];
   const capVal = venture.arrangement_details?.capital_and_valuation;
-  if (Array.isArray(capVal?.capital_allocation_items) && capVal.capital_allocation_items.length > 0) {
+  if (Array.isArray(capVal?.capital_allocation_items)) {
+    return [];
+  }
+  if (capVal?.partial_funding_redacted || capVal?.deployment_milestones_redacted) {
     return [];
   }
 

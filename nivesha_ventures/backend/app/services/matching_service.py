@@ -16,6 +16,7 @@ Decision Order:
 4. Preference variances & monitoring burdens surfaced as explicit TRADE_OFFS.
 """
 
+import math
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from app.models.models import (
@@ -37,27 +38,40 @@ FACILITATION_STAGES = {
 }
 
 
+def _parse_finite_positive_number(value: Any) -> Optional[float]:
+    """Convert numeric input to a finite float > 0; reject None, bool, NaN, inf, and <= 0."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num) or num <= 0:
+        return None
+    return num
+
+
 def has_valid_venture_tickets(venture: Optional[Venture]) -> bool:
-    """Return True iff venture defines positive bounded tickets within capital_target."""
+    """Return True iff venture defines finite positive bounded tickets within capital_target."""
     if venture is None:
         return False
-    v_min = venture.ticket_min
-    v_max = venture.ticket_max
-    cap = venture.capital_target
+    v_min = _parse_finite_positive_number(venture.ticket_min)
+    v_max = _parse_finite_positive_number(venture.ticket_max)
+    cap = _parse_finite_positive_number(venture.capital_target)
     if v_min is None or v_max is None or cap is None:
         return False
-    return 0 < float(v_min) <= float(v_max) <= float(cap)
+    return v_min <= v_max <= cap
 
 
 def has_valid_mandate_tickets(mandate: Optional[InvestorMandate]) -> bool:
-    """Return True iff investor mandate defines positive bounded ticket limits."""
+    """Return True iff investor mandate defines finite positive bounded ticket limits."""
     if mandate is None:
         return False
-    m_min = mandate.ticket_min
-    m_max = mandate.ticket_max
+    m_min = _parse_finite_positive_number(mandate.ticket_min)
+    m_max = _parse_finite_positive_number(mandate.ticket_max)
     if m_min is None or m_max is None:
         return False
-    return 0 < float(m_min) <= float(m_max)
+    return m_min <= m_max
 
 
 def is_match_case_stale(mc: Optional[MatchCase]) -> bool:
