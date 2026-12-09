@@ -1,17 +1,18 @@
 import type {
   CalculatedMetricItem,
   CapitalAndValuationData,
-  MoneyINRField,
   VentureDetail,
 } from '../../../shared/types';
 import { formatINR } from '../../../shared/formatters';
 import {
   extractFounderSubmittedClaims,
+  formatCalculatedMetricDisplay,
   getFounderClaimBadge,
   getProvenanceBadge,
   getReviewerFindingBadge,
   getVentureVerificationBadge,
   isCanonicalV2Venture,
+  parseStrictFormattedMoneyNumber,
   resolveBooleanStateDisplay,
   resolveMoneyFieldDisplay,
   resolveStorySectionText,
@@ -149,35 +150,6 @@ function buildGallery(venture: VentureDetail): GalleryMediaItem[] {
   });
 }
 
-function sumProvidedMoney(fields: Array<MoneyINRField | undefined | null>): {
-  sum: number | null;
-  hasRestricted: boolean;
-  allMissing: boolean;
-} {
-  let total = 0;
-  let countProvided = 0;
-  let hasRestricted = false;
-
-  for (const f of fields) {
-    if (!f) continue;
-    if (String(f.status || '') === 'REDACTED_PRE_CONSENT') {
-      hasRestricted = true;
-      continue;
-    }
-    const resolved = resolveMoneyFieldDisplay(f);
-    if (resolved.state === 'available' && resolved.numericValue !== null) {
-      total += resolved.numericValue;
-      countProvided += 1;
-    }
-  }
-
-  return {
-    sum: countProvided > 0 ? total : null,
-    hasRestricted,
-    allMissing: countProvided === 0 && !hasRestricted,
-  };
-}
-
 function pickCalculatedMetrics(
   venture: VentureDetail,
   keys: string[]
@@ -246,7 +218,7 @@ export function buildUniversalVentureModel(
   // ── Section 1: Venture Overview ──
   const story = venture.venture_story || {};
   const rawWhy = Array.isArray(story.why_reasons)
-    ? story.why_reasons.filter((r): r is string => typeof r === 'string' && r.trim().length > 0).slice(0, 3)
+    ? story.why_reasons.filter((r): r is string => typeof r === 'string' && r.trim().length > 0).slice(0, 4)
     : [];
   const overviewText = resolveStorySectionText(
     story,
@@ -431,7 +403,8 @@ export function buildUniversalVentureModel(
     sc
       ? {
           projectedIncrementalRevenue:
-            typeof sc.projected_incremental_revenue_inr === 'number'
+            typeof sc.projected_incremental_revenue_inr === 'number' &&
+            Number.isFinite(sc.projected_incremental_revenue_inr)
               ? {
                   state: 'available' as const,
                   displayText: formatINR(sc.projected_incremental_revenue_inr),
@@ -498,19 +471,68 @@ export function buildUniversalVentureModel(
   );
   const capSecured = resolveMoneyFieldDisplay(capVal.capital_secured_inr);
 
-  // Sum ONLY cash_received + signed_commitments (or explicit capital_secured_inr when mix absent).
+  // Sum ONLY complete cash_received + signed_commitments (or explicit capital_secured_inr).
   // Verbal commitments are NEVER added to secured capital or funding gap deductions.
-  const mixCalc = sumProvidedMoney([mix.cash_received_inr, mix.signed_commitments_inr]);
-  let totalSecuredValue: number | null = mixCalc.sum;
-  let totalSecuredProv = mixCalc.sum !== null ? calcProv : founderProv;
+  // Partial mix disclosure is distinguished explicitly from complete disclosure.
+  let totalSecuredValue: number | null = null;
+  let totalSecuredDisplay = 'Not Available';
+  let totalSecuredProv = missingProv;
+  let disclosureState: CapitalCompositionData['totalSecuredDeclared']['disclosureState'] = 'missing';
+  let partialDisclosureNote: string | null = null;
   let mixMismatchNote: string | null = null;
 
-  if (mixCalc.sum !== null && capSecured.state === 'available' && capSecured.numericValue !== null) {
-    if (Math.abs(mixCalc.sum - capSecured.numericValue) > 1) {
-      mixMismatchNote = `Declared capital_secured_inr (${capSecured.displayText}) differs from cash + signed commitments (${formatINR(mixCalc.sum)}). Verbal commitments are excluded.`;
+  const mixRestricted = cashRec.state === 'restricted' || signedComm.state === 'restricted';
+  const mixComplete =
+    cashRec.state === 'available' &&
+    cashRec.numericValue !== null &&
+    signedComm.state === 'available' &&
+    signedComm.numericValue !== null;
+  const mixPartial =
+    !mixRestricted &&
+    !mixComplete &&
+    (cashRec.state === 'available' || signedComm.state === 'available');
+
+  if (mixRestricted || (cashRec.state !== 'available' && signedComm.state !== 'available' && capSecured.state === 'restricted')) {
+    disclosureState = 'restricted';
+    totalSecuredDisplay = 'Disclosed Post-Consent';
+    totalSecuredProv = restrictedProv;
+  } else if (mixComplete && cashRec.numericValue !== null && signedComm.numericValue !== null) {
+    disclosureState = 'complete';
+    totalSecuredValue = cashRec.numericValue + signedComm.numericValue;
+    totalSecuredDisplay = formatINR(totalSecuredValue);
+    totalSecuredProv = calcProv;
+    if (
+      capSecured.state === 'available' &&
+      capSecured.numericValue !== null &&
+      Math.abs(totalSecuredValue - capSecured.numericValue) > 1
+    ) {
+      mixMismatchNote = `Declared capital_secured_inr (${capSecured.displayText}) differs from cash + signed commitments (${formatINR(totalSecuredValue)}). Verbal commitments are excluded.`;
     }
-  } else if (totalSecuredValue === null && capSecured.state === 'available' && capSecured.numericValue !== null) {
+  } else if (mixPartial) {
+    disclosureState = 'partial';
+    const missingPart = cashRec.state !== 'available' ? 'cash received' : 'signed commitments';
+    if (capSecured.state === 'available' && capSecured.numericValue !== null) {
+      totalSecuredValue = capSecured.numericValue;
+      totalSecuredDisplay = formatINR(capSecured.numericValue);
+      totalSecuredProv = capSecured.provenance;
+      partialDisclosureNote = `Declared secured total provided, but funding mix breakdown is partial (${missingPart} missing).`;
+      const knownPart =
+        cashRec.state === 'available' && cashRec.numericValue !== null
+          ? cashRec.numericValue
+          : signedComm.numericValue ?? 0;
+      if (knownPart - capSecured.numericValue > 1) {
+        mixMismatchNote = `Disclosed mix component (${formatINR(knownPart)}) exceeds declared capital_secured_inr (${capSecured.displayText}).`;
+      }
+    } else {
+      totalSecuredValue = null;
+      totalSecuredDisplay = 'Partial disclosure — incomplete secured mix';
+      totalSecuredProv = missingProv;
+      partialDisclosureNote = `Funding mix disclosure is partial (${missingPart} missing); total secured capital cannot be confirmed.`;
+    }
+  } else if (capSecured.state === 'available' && capSecured.numericValue !== null) {
+    disclosureState = 'complete';
     totalSecuredValue = capSecured.numericValue;
+    totalSecuredDisplay = formatINR(capSecured.numericValue);
     totalSecuredProv = capSecured.provenance;
   }
 
@@ -519,18 +541,51 @@ export function buildUniversalVentureModel(
       ? venture.capital_target
       : null;
 
+  // Remaining funding gap MUST come strictly from backend CALC-14 (never frontend fallback).
   const remainingGapCalcMetrics = pickCalculatedMetrics(venture, [
     'remaining_capital_requirement_inr',
     'CALC-14',
   ]);
   const remainingGapMetric =
     remainingGapCalcMetrics.remaining_capital_requirement_inr || remainingGapCalcMetrics['CALC-14'];
-  const computedRemainingGap =
-    extTarget !== null && totalSecuredValue !== null ? Math.max(0, extTarget - totalSecuredValue) : null;
+  const formattedGap = formatCalculatedMetricDisplay(remainingGapMetric);
+  const gapParsed =
+    remainingGapMetric?.status === 'COMPUTED'
+      ? parseStrictFormattedMoneyNumber(remainingGapMetric.value)
+      : null;
+
+  const remainingGapDisplay =
+    !remainingGapMetric
+      ? 'Not Available'
+      : remainingGapMetric.status === 'COMPUTED'
+        ? gapParsed !== null
+          ? formatINR(gapParsed)
+          : 'Not Computable'
+        : formattedGap.valueText;
+
+  const remainingGapProv =
+    remainingGapMetric?.status === 'REDACTED_PRE_CONSENT'
+      ? restrictedProv
+      : remainingGapMetric?.status === 'COMPUTED' && gapParsed !== null
+        ? calcProv
+        : missingProv;
 
   const capTableRedacted = Boolean(capVal.cap_table_redacted);
   const s5Restricted =
-    capTableRedacted || mixCalc.hasRestricted || cashRec.state === 'restricted' || signedComm.state === 'restricted';
+    capTableRedacted ||
+    disclosureState === 'restricted' ||
+    remainingGapMetric?.status === 'REDACTED_PRE_CONSENT';
+  const s5Status: SectionStatus = s5Restricted
+    ? 'restricted'
+    : extTarget === null
+      ? 'missing'
+      : disclosureState === 'partial' ||
+          disclosureState === 'missing' ||
+          !remainingGapMetric ||
+          remainingGapMetric.status !== 'COMPUTED' ||
+          gapParsed === null
+        ? 'partial'
+        : 'available';
 
   const capCompData: CapitalCompositionData = {
     externalCapitalTarget: {
@@ -547,25 +602,16 @@ export function buildUniversalVentureModel(
     },
     totalSecuredDeclared: {
       value: totalSecuredValue,
-      display:
-        totalSecuredValue !== null
-          ? formatINR(totalSecuredValue)
-          : mixCalc.hasRestricted || capSecured.state === 'restricted'
-            ? 'Disclosed Post-Consent'
-            : 'Not Available',
-      provenance: mixCalc.hasRestricted ? restrictedProv : totalSecuredValue !== null ? totalSecuredProv : missingProv,
+      display: totalSecuredDisplay,
+      provenance: totalSecuredProv,
+      disclosureState,
+      partialDisclosureNote,
       mixMismatchNote,
     },
     remainingFundingGap: {
-      display:
-        remainingGapMetric?.status === 'COMPUTED' && remainingGapMetric.value
-          ? formatINR(Number(remainingGapMetric.value))
-          : computedRemainingGap !== null
-            ? formatINR(computedRemainingGap)
-            : 'Not Available',
+      display: remainingGapDisplay,
       metric: remainingGapMetric,
-      provenance:
-        remainingGapMetric?.status === 'COMPUTED' || computedRemainingGap !== null ? calcProv : missingProv,
+      provenance: remainingGapProv,
     },
     minimumViableFunding: resolveMoneyFieldDisplay(capVal.minimum_viable_funding_inr),
     capTable: {
@@ -578,7 +624,7 @@ export function buildUniversalVentureModel(
     number: 5,
     chapter: 'MY_MONEY',
     title: 'Capital Composition & Round Status',
-    status: s5Restricted ? 'restricted' : extTarget !== null ? 'available' : 'missing',
+    status: s5Status,
     provenance: s5Restricted ? restrictedProv : extTarget !== null ? founderProv : missingProv,
     data: capCompData,
   };

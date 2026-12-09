@@ -3,8 +3,6 @@ import { formatINR } from '../../../../shared/formatters';
 import { getProvenanceBadge } from '../../../../shared/ventureDisplayHelpers';
 import type { MyMoneySimulationOutput } from '../universalTypes';
 import {
-  MY_MONEY_DISCLAIMER,
-  extractInvestorBenefits,
   formatBoundsLabel,
   inspectNumericInput,
   isRedactedValue,
@@ -83,51 +81,37 @@ export function evaluatePartialBuyoutParticipation(
   }
 
   const declaredProv = getProvenanceBadge('FOUNDER_REPORTED');
-  const systemProv = getProvenanceBadge('CALCULATED');
+  const missingProv = getProvenanceBadge('MISSING');
   const primaryShare = primaryAmt / totalSplit;
   const secondaryShare = secondaryAmt / totalSplit;
-  const investorPrimaryINR = bounds.selectedINR * primaryShare;
-  const investorSecondaryINR = bounds.selectedINR * secondaryShare;
-  const investorStakePct = (bounds.selectedINR / bounds.capitalTargetINR) * stakePct;
 
-  return {
-    arrangementKind: 'PARTIAL_BUYOUT',
-    mode: 'INR_AMOUNT',
-    calculationEnabled: true,
-    disabledReason: null,
-    disclaimer: MY_MONEY_DISCLAIMER,
-    provenance: systemProv,
-    bounds: {
-      minINR: bounds.minINR,
-      maxINR: bounds.maxINR,
-      capitalTargetINR: bounds.capitalTargetINR,
-      unitPriceINR: null,
-      totalUnits: null,
-      selectedINR: bounds.selectedINR,
-      selectedUnits: null,
-    },
-    summaryLines: [
-      { label: 'Ticket Range', value: formatBoundsLabel(bounds), provenance: declaredProv },
-      { label: 'Total Buyout Stake Offered', value: `${stakePct.toFixed(2)}%`, provenance: declaredProv },
-      { label: 'Company Primary Capex Pool', value: formatINR(primaryAmt), provenance: declaredProv },
-      { label: 'Founder/Seller Secondary Pool', value: formatINR(secondaryAmt), provenance: declaredProv },
-      {
-        label: 'Your Capital to Company (Primary)',
-        value: `${formatINR(investorPrimaryINR)} (${(primaryShare * 100).toFixed(1)}%)`,
-        provenance: systemProv,
-      },
-      {
-        label: 'Your Capital to Sellers (Secondary)',
-        value: `${formatINR(investorSecondaryINR)} (${(secondaryShare * 100).toFixed(1)}%)`,
-        provenance: systemProv,
-      },
-      {
-        label: 'Indicative Pro-Rata Buyout Stake',
-        value: `${investorStakePct.toFixed(3)}%`,
-        provenance: systemProv,
-      },
-    ],
-    mismatchFlag: null,
-    investorBenefits: extractInvestorBenefits(venture),
-  };
+  // Totals reconcile and split/stake are founder-declared; individual proportional allocation
+  // stays disabled until an explicit uniform-allocation term is defined in the contract.
+  return makeDisabledMyMoney(
+    'PARTIAL_BUYOUT',
+    venture,
+    bounds,
+    'Individual allocation basis not confirmed',
+    {
+      summaryLines: [
+        { label: 'Ticket Range', value: formatBoundsLabel(bounds), provenance: declaredProv },
+        { label: 'Total Buyout Stake Offered', value: `${stakePct.toFixed(2)}%`, provenance: declaredProv },
+        {
+          label: 'Company Primary Capex Pool',
+          value: `${formatINR(primaryAmt)} (${(primaryShare * 100).toFixed(1)}%)`,
+          provenance: declaredProv,
+        },
+        {
+          label: 'Founder/Seller Secondary Pool',
+          value: `${formatINR(secondaryAmt)} (${(secondaryShare * 100).toFixed(1)}%)`,
+          provenance: declaredProv,
+        },
+        {
+          label: 'Individual Allocation Basis',
+          value: 'Individual allocation basis not confirmed',
+          provenance: missingProv,
+        },
+      ],
+    }
+  );
 }

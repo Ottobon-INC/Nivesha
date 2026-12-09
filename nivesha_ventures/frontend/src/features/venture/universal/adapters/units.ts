@@ -34,10 +34,16 @@ function inspectSecuredCapitalForUnits(
     if (cashRes.state === 'restricted' || signedRes.state === 'restricted') {
       return { state: 'restricted' };
     }
+    if (cashRes.state === 'available' && signedRes.state === 'available') {
+      return { state: 'available', amountINR: cashRes.value + signedRes.value };
+    }
+    // Partial funding_mix (one component missing) cannot establish remaining available units.
     if (cashRes.state === 'available' || signedRes.state === 'available') {
-      const cash = cashRes.state === 'available' ? cashRes.value : 0;
-      const signed = signedRes.state === 'available' ? signedRes.value : 0;
-      return { state: 'available', amountINR: cash + signed };
+      const secCheck = inspectNumericInput(capVal.capital_secured_inr, { allowZero: true });
+      if (secCheck.state === 'restricted') {
+        return { state: 'restricted' };
+      }
+      return { state: 'absent' };
     }
   }
   const secRes = inspectNumericInput(capVal.capital_secured_inr, { allowZero: true });
@@ -125,8 +131,22 @@ function resolveUnitSetup(venture: VentureDetail): ResolvedUnitSetup {
     };
   }
 
+  if (securedInfo.state === 'absent') {
+    return {
+      eligible: false,
+      restricted: false,
+      reason: 'Unit availability not confirmed',
+      unitPriceINR,
+      totalUnits,
+      availableUnits: null,
+      minUnits: null,
+      maxAffordableUnits: null,
+      mismatchFlag: null,
+    };
+  }
+
   let availableUnits = totalUnits;
-  if (securedInfo.state === 'available' && securedInfo.amountINR > 0) {
+  if (securedInfo.amountINR > 0) {
     const remainingCapital = bounds.capitalTargetINR - securedInfo.amountINR;
     if (remainingCapital <= 0) {
       return {
@@ -216,6 +236,28 @@ export function evaluateUnitsParticipation(
     setup.minUnits === null ||
     setup.maxAffordableUnits === null
   ) {
+    if (
+      setup.unitPriceINR !== null &&
+      setup.totalUnits !== null &&
+      !setup.mismatchFlag &&
+      setup.reason === 'Unit availability not confirmed'
+    ) {
+      const prov = getProvenanceBadge('FOUNDER_REPORTED');
+      const missingProv = getProvenanceBadge('MISSING');
+      return makeDisabledMyMoney('UNITS', venture, bounds, 'Unit availability not confirmed', {
+        unitPriceINR: setup.unitPriceINR,
+        totalUnits: setup.totalUnits,
+        summaryLines: [
+          { label: 'Total Issued Units', value: `${setup.totalUnits} units`, provenance: prov },
+          { label: 'Unit Price', value: formatINR(setup.unitPriceINR), provenance: prov },
+          {
+            label: 'Unit Pool Availability',
+            value: 'Unknown — unit availability not confirmed',
+            provenance: missingProv,
+          },
+        ],
+      });
+    }
     return makeDisabledMyMoney('UNITS', venture, bounds, setup.reason || 'Terms pending founder disclosure', {
       unitPriceINR: setup.unitPriceINR,
       totalUnits: setup.totalUnits,
@@ -294,7 +336,7 @@ export function evaluateUnitsParticipation(
         label: 'IP Ownership / Rights',
         value: ipRedacted
           ? 'Disclosed Post-Consent'
-          : explicitIp || 'Not disclosed — see definitive agreement',
+          : explicitIp || 'IP terms per definitive agreement',
         provenance: ipProv,
       },
     ],

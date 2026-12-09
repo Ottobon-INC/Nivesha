@@ -1,6 +1,6 @@
 import type { InvestorBenefitItem, VentureDetail } from '../../../../shared/types';
 import { formatINR } from '../../../../shared/formatters';
-import { getProvenanceBadge } from '../../../../shared/ventureDisplayHelpers';
+import { getProvenanceBadge, isCanonicalV2Venture } from '../../../../shared/ventureDisplayHelpers';
 import type { MyMoneySimulationOutput } from '../universalTypes';
 
 export const MY_MONEY_DISCLAIMER =
@@ -146,6 +146,10 @@ export function extractInvestorBenefits(venture: VentureDetail): InvestorBenefit
     );
   }
   if (arr.investor_benefits !== undefined) {
+    return [];
+  }
+  // Legacy credit_tiers[] fallback is allowed ONLY for non-v2 ventures where investor_benefits is absent.
+  if (isCanonicalV2Venture(venture)) {
     return [];
   }
   if (Array.isArray(arr.credit_tiers)) {

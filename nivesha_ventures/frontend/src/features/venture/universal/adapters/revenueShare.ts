@@ -19,7 +19,12 @@ export function evaluateRevenueShareParticipation(
   const bounds = resolveTicketBounds(venture, requestedAmountINR);
   const rsSpec = (venture.arrangement_details?.arrangement_specific?.revenue_share || {}) as Record<string, any>;
 
-  if (bounds.hasRestricted || isRedactedValue(rsSpec)) {
+  if (
+    bounds.hasRestricted ||
+    isRedactedValue(rsSpec) ||
+    isRedactedValue(rsSpec.gross_vs_net_basis) ||
+    isRedactedValue(rsSpec.pool_allocation_basis)
+  ) {
     return makeDisabledMyMoney('REVENUE_SHARE', venture, bounds, 'Terms redacted pre-consent', {
       provenanceKind: 'RESTRICTED',
     });
@@ -50,7 +55,10 @@ export function evaluateRevenueShareParticipation(
   const poolPct = poolRes.value;
   const declaredProv = getProvenanceBadge('FOUNDER_REPORTED');
   const systemProv = getProvenanceBadge('CALCULATED');
-  const basisLabel = rsSpec.gross_vs_net_basis ? String(rsSpec.gross_vs_net_basis) : 'Basis not specified';
+  const rawBasis =
+    typeof rsSpec.gross_vs_net_basis === 'string' ? rsSpec.gross_vs_net_basis.trim() : '';
+  const hasExplicitGrossNetBasis = /(?:^|[\s_-])(GROSS|NET)(?:$|[\s_-])/i.test(rawBasis);
+  const basisLabel = rawBasis || 'Basis not specified';
   const capMult = capRes.state === 'available' ? capRes.value : null;
 
   const baseLines: MyMoneySimulationOutput['summaryLines'] = [
@@ -63,6 +71,16 @@ export function evaluateRevenueShareParticipation(
       provenance: declaredProv,
     },
   ];
+
+  if (!hasExplicitGrossNetBasis) {
+    return makeDisabledMyMoney(
+      'REVENUE_SHARE',
+      venture,
+      bounds,
+      'Revenue basis (gross/net) not confirmed',
+      { summaryLines: baseLines }
+    );
+  }
 
   if (rsSpec.pool_allocation_basis !== 'PRO_RATA_BY_COMMITMENT') {
     return makeDisabledMyMoney(
@@ -85,6 +103,19 @@ export function evaluateRevenueShareParticipation(
 
   const investorPoolPct = (bounds.selectedINR / bounds.capitalTargetINR) * poolPct;
   const maxCappedINR = capMult !== null ? bounds.selectedINR * capMult : null;
+  if (
+    !Number.isFinite(investorPoolPct) ||
+    investorPoolPct < 0 ||
+    (maxCappedINR !== null && (!Number.isFinite(maxCappedINR) || maxCappedINR < 0))
+  ) {
+    return makeDisabledMyMoney(
+      'REVENUE_SHARE',
+      venture,
+      bounds,
+      'Computed revenue share figures exceed supported numeric bounds',
+      { summaryLines: baseLines }
+    );
+  }
 
   const summaryLines: MyMoneySimulationOutput['summaryLines'] = [
     ...baseLines,

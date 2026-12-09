@@ -44,7 +44,7 @@ def _parse_finite_positive_number(value: Any) -> Optional[float]:
         return None
     try:
         num = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(num) or num <= 0:
         return None

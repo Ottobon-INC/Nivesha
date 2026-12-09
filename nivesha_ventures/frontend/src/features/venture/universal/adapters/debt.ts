@@ -19,6 +19,22 @@ const DETERMINISTIC_DEBT_STRUCTURES = new Set([
   'BULLET_MATURITY',
 ]);
 
+function isFiniteNonNegative(val: number | undefined): boolean {
+  return val === undefined || (typeof val === 'number' && Number.isFinite(val) && val >= 0);
+}
+
+function areScheduleRowsValid(rows: MyMoneyScheduleItem[] | undefined): boolean {
+  if (!rows) return true;
+  return rows.every(
+    (row) =>
+      typeof row.totalINR === 'number' &&
+      Number.isFinite(row.totalINR) &&
+      row.totalINR >= 0 &&
+      isFiniteNonNegative(row.interestINR) &&
+      isFiniteNonNegative(row.principalINR)
+  );
+}
+
 function pickFirstDefined(...candidates: unknown[]): unknown {
   for (const c of candidates) {
     if (c !== undefined) return c;
@@ -93,6 +109,9 @@ export function evaluateDebtParticipation(
   ];
 
   let schedule: MyMoneyScheduleItem[] | undefined;
+  const computedLines: MyMoneySimulationOutput['summaryLines'] = [];
+  const computedValuesToCheck: number[] = [principal];
+
   if (hasKnownScheduleType) {
     const monthlyRate = ratePct / 100 / 12;
     if (rawType === 'EMI_REDUCING_BALANCE') {
@@ -101,37 +120,51 @@ export function evaluateDebtParticipation(
           ? Math.round(principal / tenureMonths)
           : Math.round(
               (principal * monthlyRate * Math.pow(1 + monthlyRate, tenureMonths)) /
-                (Math.pow(1 + monthlyRate, tenureMonths) - 1)
+                Math.expm1(tenureMonths * Math.log1p(monthlyRate))
             );
       const totalRepayable = monthlyRate === 0 ? principal : emi * tenureMonths;
-      summaryLines.push({ label: 'Estimated Monthly EMI', value: formatINR(emi), provenance: calcProv });
-      summaryLines.push({
-        label: 'Estimated Total Payout (Pre-Tax)',
-        value: formatINR(totalRepayable),
-        provenance: calcProv,
-      });
+      const totalInterestOut = Math.max(0, totalRepayable - principal);
+      computedValuesToCheck.push(emi, totalRepayable, totalInterestOut);
+      computedLines.push(
+        { label: 'Estimated Monthly EMI', value: formatINR(emi), provenance: calcProv },
+        {
+          label: 'Estimated Total Payout (Pre-Tax)',
+          value: formatINR(totalRepayable),
+          provenance: calcProv,
+        }
+      );
       schedule = [
         { periodLabel: `Months 1–${tenureMonths} (EMI)`, totalINR: emi },
         {
           periodLabel: 'Total Scheduled Outflow',
           principalINR: principal,
-          interestINR: Math.max(0, totalRepayable - principal),
+          interestINR: totalInterestOut,
           totalINR: totalRepayable,
         },
       ];
     } else if (rawType === 'SIMPLE_MONTHLY_BULLET' || rawType === 'INTEREST_ONLY_BALLOON') {
       const monthlyInterest = Math.round(principal * monthlyRate);
       const totalInterest = Math.round(principal * (ratePct / 100) * (tenureMonths / 12));
-      summaryLines.push({
-        label: 'Estimated Monthly Interest',
-        value: formatINR(monthlyInterest),
-        provenance: calcProv,
-      });
-      summaryLines.push({
-        label: 'Maturity Principal Bullet',
-        value: formatINR(principal),
-        provenance: calcProv,
-      });
+      const maturityBulletTotal = monthlyInterest + principal;
+      const totalScheduledPayout = principal + totalInterest;
+      computedValuesToCheck.push(
+        monthlyInterest,
+        totalInterest,
+        maturityBulletTotal,
+        totalScheduledPayout
+      );
+      computedLines.push(
+        {
+          label: 'Estimated Monthly Interest',
+          value: formatINR(monthlyInterest),
+          provenance: calcProv,
+        },
+        {
+          label: 'Maturity Principal Bullet',
+          value: formatINR(principal),
+          provenance: calcProv,
+        }
+      );
       schedule = [];
       if (tenureMonths > 1) {
         schedule.push({
@@ -146,19 +179,20 @@ export function evaluateDebtParticipation(
           periodLabel: `Month ${tenureMonths} (Maturity Bullet)`,
           interestINR: monthlyInterest,
           principalINR: principal,
-          totalINR: monthlyInterest + principal,
+          totalINR: maturityBulletTotal,
         },
         {
           periodLabel: 'Total Scheduled Payout',
           interestINR: totalInterest,
           principalINR: principal,
-          totalINR: principal + totalInterest,
+          totalINR: totalScheduledPayout,
         }
       );
     } else if (rawType === 'BULLET_MATURITY') {
       const totalInterest = Math.round(principal * (ratePct / 100) * (tenureMonths / 12));
       const maturityTotal = principal + totalInterest;
-      summaryLines.push({
+      computedValuesToCheck.push(totalInterest, maturityTotal);
+      computedLines.push({
         label: 'Estimated Maturity Payout',
         value: formatINR(maturityTotal),
         provenance: calcProv,
@@ -172,6 +206,19 @@ export function evaluateDebtParticipation(
         },
       ];
     }
+
+    const allFiniteNonNegative =
+      computedValuesToCheck.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0) &&
+      areScheduleRowsValid(schedule);
+    if (!allFiniteNonNegative) {
+      return makeDisabledMyMoney(
+        'DEBT',
+        venture,
+        bounds,
+        'Computed repayment figures exceed supported numeric bounds'
+      );
+    }
+    summaryLines.push(...computedLines);
   } else {
     summaryLines.push({
       label: 'Schedule Note',

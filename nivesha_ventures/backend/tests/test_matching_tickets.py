@@ -20,6 +20,7 @@ from app.models.models import (
     VerificationStatus,
 )
 from app.services.matching_service import (
+    _parse_finite_positive_number,
     evaluate_match,
     has_valid_mandate_tickets,
     has_valid_venture_tickets,
@@ -250,8 +251,11 @@ def test_non_finite_bool_and_sub_10l_tickets_and_recomputation(ticket_env):
         v_valid = db.query(Venture).filter(Venture.id == "tkt-ven-valid").first()
         m_valid = db.query(InvestorMandate).filter(InvestorMandate.id == "tkt-man-valid").first()
 
-        # NaN / Inf / -Inf / bool inputs rejected cleanly on both venture and mandate
-        for bad_val in (float("nan"), float("inf"), float("-inf"), True, False, -50000.0, 0.0):
+        # NaN / Inf / -Inf / Overflow / bool inputs rejected cleanly on both venture and mandate
+        assert _parse_finite_positive_number(10**400) is None
+        assert _parse_finite_positive_number(-(10**400)) is None
+
+        for bad_val in (float("nan"), float("inf"), float("-inf"), 10**400, True, False, -50000.0, 0.0):
             v_probe = Venture(
                 id="tkt-probe-v",
                 founder_id="tkt-fnd-1",

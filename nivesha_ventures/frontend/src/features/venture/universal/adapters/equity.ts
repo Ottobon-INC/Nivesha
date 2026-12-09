@@ -3,8 +3,6 @@ import { formatINR } from '../../../../shared/formatters';
 import { getProvenanceBadge } from '../../../../shared/ventureDisplayHelpers';
 import type { MyMoneySimulationOutput } from '../universalTypes';
 import {
-  MY_MONEY_DISCLAIMER,
-  extractInvestorBenefits,
   inspectNumericInput,
   isRedactedValue,
   makeDisabledMyMoney,
@@ -98,42 +96,32 @@ export function evaluateEquityParticipation(
     return makeDisabledMyMoney('EQUITY', venture, bounds, 'Terms pending founder disclosure');
   }
 
-  const amount = bounds.selectedINR;
-  const investorEquityPct = Math.round((amount / effectivePostMoney) * 10000) / 100;
   const prov = getProvenanceBadge('FOUNDER_REPORTED');
-  const calcProv = getProvenanceBadge('CALCULATED');
   const projProv = getProvenanceBadge('PROJECTION');
+  const missingProv = getProvenanceBadge('MISSING');
 
+  // Contract does not yet define an explicit field confirming direct primary issuance
+  // with uniform investor pricing; display founder-reported valuation/dilution and keep calc disabled.
   const summaryLines: MyMoneySimulationOutput['summaryLines'] = [
-    { label: 'Selected Equity Commitment', value: formatINR(amount), provenance: prov },
     ...(preMoney !== null
       ? [{ label: 'Founder Pre-Money Valuation', value: formatINR(preMoney), provenance: prov }]
       : []),
-    {
-      label: 'Calculated Post-Money Valuation',
-      value: formatINR(effectivePostMoney),
-      provenance: calcProv,
-    },
-    { label: 'Implied Investor Equity Stake', value: `${investorEquityPct}%`, provenance: calcProv },
+    ...(statedDilution !== null
+      ? [{ label: 'Founder Stated Primary Dilution', value: `${statedDilution}%`, provenance: prov }]
+      : []),
     { label: 'Exit & Return Timing', value: 'Uncertain / Exit-Dependent', provenance: projProv },
+    {
+      label: 'Issuance & Uniform Terms',
+      value: 'Primary issuance and uniform terms not confirmed',
+      provenance: missingProv,
+    },
   ];
 
-  return {
-    arrangementKind: 'EQUITY',
-    mode: 'INR_AMOUNT',
-    calculationEnabled: true,
-    disclaimer: MY_MONEY_DISCLAIMER,
-    provenance: calcProv,
-    bounds: {
-      minINR: bounds.minINR,
-      maxINR: bounds.maxINR,
-      capitalTargetINR: capTarget,
-      unitPriceINR: null,
-      totalUnits: null,
-      selectedINR: amount,
-      selectedUnits: null,
-    },
-    summaryLines,
-    investorBenefits: extractInvestorBenefits(venture),
-  };
+  return makeDisabledMyMoney(
+    'EQUITY',
+    venture,
+    bounds,
+    'Primary issuance and uniform terms not confirmed',
+    { summaryLines }
+  );
 }

@@ -197,6 +197,8 @@ export interface CapitalCompositionData {
     value: number | null;
     display: string;
     provenance: ProvenanceBadgeSpec;
+    disclosureState: 'complete' | 'partial' | 'missing' | 'restricted';
+    partialDisclosureNote?: string | null;
     mixMismatchNote?: string | null;
   };
   remainingFundingGap: {

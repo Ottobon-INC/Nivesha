@@ -40,6 +40,36 @@ export interface FormattedMetricDisplay {
   note: string;
 }
 
+const PLAIN_NUMERIC_RE = /^[+-]?\d+(?:\.\d+)?$/;
+const INTERNATIONAL_GROUPED_RE = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+const INDIAN_GROUPED_RE = /^[+-]?\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?$/;
+
+/**
+ * Strictly parse finite numbers or properly grouped Indian/international numeric strings.
+ * Rejects malformed strings (e.g. "1,2,,3", "12abc", ""), booleans, NaN, and Infinity.
+ */
+export function parseStrictFormattedMoneyNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (
+    !PLAIN_NUMERIC_RE.test(trimmed) &&
+    !INTERNATIONAL_GROUPED_RE.test(trimmed) &&
+    !INDIAN_GROUPED_RE.test(trimmed)
+  ) {
+    return null;
+  }
+  const num = Number(trimmed.replace(/,/g, ''));
+  return Number.isFinite(num) ? num : null;
+}
+
 export function formatCalculatedMetricDisplay(
   metric: CalculatedMetricItem | undefined
 ): FormattedMetricDisplay {
@@ -99,9 +129,17 @@ export function formatCalculatedMetricDisplay(
     };
   }
 
-  const num = Number(metric.value);
+  const num = parseStrictFormattedMoneyNumber(metric.value);
   let valueText = String(metric.value);
-  if (metric.unit === 'INR' && Number.isFinite(num)) {
+  if (metric.unit === 'INR') {
+    if (num === null) {
+      return {
+        valueText: 'Not Computable',
+        statusLabel: 'Invalid Inputs',
+        tone: 'risk',
+        note: note || 'Supplied metric value is malformed.',
+      };
+    }
     valueText = formatINR(num);
   } else if (metric.unit === 'PERCENT') {
     valueText = `${metric.value}%`;
@@ -125,11 +163,11 @@ export function formatMoneyINRDisplay(field: MoneyINRField | RedactableMoneyINRF
   if (st === 'REDACTED_PRE_CONSENT') return 'Disclosed Post-Consent';
   if (st === 'NOT_APPLICABLE') return field.na_reason ? `N/A (${field.na_reason})` : 'Not Applicable';
   if (st === 'PENDING_EVIDENCE') return 'Pending Evidence';
-  if (st !== 'PROVIDED' || field.value === null || field.value === undefined || field.value === '') {
+  if (st !== 'PROVIDED') {
     return 'Not Available';
   }
-  const num = Number(String(field.value).replace(/,/g, ''));
-  return Number.isFinite(num) ? formatINR(num) : String(field.value);
+  const num = parseStrictFormattedMoneyNumber(field.value);
+  return num !== null ? formatINR(num) : 'Not Available';
 }
 
 export interface NormalizedFounderClaim {
@@ -412,12 +450,20 @@ export function resolveMoneyFieldDisplay(
     };
   }
 
-  if (st === 'PROVIDED' && field.value !== null && field.value !== undefined && field.value !== '') {
-    const num = Number(String(field.value).replace(/,/g, ''));
+  if (st === 'PROVIDED') {
+    const num = parseStrictFormattedMoneyNumber(field.value);
+    if (num === null) {
+      return {
+        state: 'missing',
+        displayText: 'Not Available',
+        numericValue: null,
+        provenance: getProvenanceBadge('MISSING'),
+      };
+    }
     return {
       state: 'available',
-      displayText: formatMoneyINRDisplay(field),
-      numericValue: Number.isFinite(num) ? num : null,
+      displayText: formatINR(num),
+      numericValue: num,
       provenance: getProvenanceBadge(options?.isProjection ? 'PROJECTION' : 'FOUNDER_REPORTED'),
     };
   }
