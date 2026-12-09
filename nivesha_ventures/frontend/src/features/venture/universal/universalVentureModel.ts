@@ -1,0 +1,1056 @@
+import type {
+  CalculatedMetricItem,
+  CapitalAndValuationData,
+  VentureDetail,
+} from '../../../shared/types';
+import { formatINR } from '../../../shared/formatters';
+import {
+  extractFounderSubmittedClaims,
+  formatCalculatedMetricDisplay,
+  getFounderClaimBadge,
+  getProvenanceBadge,
+  getReviewerFindingBadge,
+  getVentureVerificationBadge,
+  isCanonicalV2Venture,
+  parseStrictFormattedMoneyNumber,
+  resolveBooleanStateDisplay,
+  resolveMoneyFieldDisplay,
+  resolveStorySectionText,
+} from '../../../shared/ventureDisplayHelpers';
+import { evaluateDebtParticipation } from './adapters/debt';
+import { evaluateEquityParticipation } from './adapters/equity';
+import { evaluateHybridParticipation } from './adapters/hybrid';
+import {
+  evaluateLegacyV1Arrangement,
+  extractLegacyPerformanceSnapshot,
+  parseLegacyUseOfCapitalItems,
+} from './adapters/legacyV1';
+import { evaluatePartialBuyoutParticipation } from './adapters/partialBuyout';
+import { evaluateRevenueShareParticipation } from './adapters/revenueShare';
+import { makeDisabledMyMoney, resolveTicketBounds } from './adapters/sharedAdapterHelpers';
+import { evaluateUnitsParticipation, isUnitModeEligible } from './adapters/units';
+import type {
+  BuildUniversalVentureOptions,
+  BusinessPerformanceData,
+  BusinessReadinessData,
+  CapitalCompositionData,
+  ConnectWithFounderData,
+  FollowYourMoneyData,
+  FounderAndTeamData,
+  GalleryMediaItem,
+  InvestorCompatibilityData,
+  InvestorRightsAndExitData,
+  MarketAndGrowthData,
+  MyMoneySimulationOutput,
+  ReturnsAndDownsideData,
+  RevenueEcosystemData,
+  SectionStatus,
+  TrustEvidenceAndRisksData,
+  UniversalChapterKey,
+  UniversalSectionEnvelope,
+  UniversalVentureViewModel,
+  UseOfFundsData,
+  VentureOverviewData,
+} from './universalTypes';
+
+const MAX_GALLERY_IMAGES = 6;
+
+const OUTCOME_LABELS: Record<string, string> = {
+  POTENTIALLY_SUITABLE: 'Potentially Suitable',
+  UNSUITABLE: 'Unsuitable (Mandatory Mismatch)',
+  NEEDS_MORE_INFORMATION: 'Needs More Information',
+};
+
+function normalizeArrangementTag(raw: string | undefined | null): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_')
+    .trim();
+}
+
+function selectMyMoneySimulation(
+  venture: VentureDetail,
+  options?: BuildUniversalVentureOptions
+): MyMoneySimulationOutput {
+  const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  const tag = normalizeArrangementTag(venture.proposed_arrangement);
+  const spec = arr.arrangement_specific;
+  const hasComponents =
+    Array.isArray(arr.funding_components) && arr.funding_components.length > 0;
+
+  if (
+    isUnitModeEligible(venture) ||
+    tag.includes('UNIT') ||
+    arr.unit_price !== undefined ||
+    arr.total_units !== undefined
+  ) {
+    return evaluateUnitsParticipation(venture, options?.selectedUnits);
+  }
+
+  if (tag.includes('HYBRID') || (hasComponents && !tag)) {
+    return evaluateHybridParticipation(venture, options?.selectedAmountINR);
+  }
+  if (tag.includes('BUYOUT') || spec?.partial_buyout) {
+    return evaluatePartialBuyoutParticipation(venture, options?.selectedAmountINR);
+  }
+  if (tag.includes('REVENUE') || tag.includes('REV_SHARE') || spec?.revenue_share) {
+    return evaluateRevenueShareParticipation(venture, options?.selectedAmountINR);
+  }
+  if (tag.includes('EQUITY') || tag.includes('SAFE') || spec?.equity) {
+    return evaluateEquityParticipation(venture, options?.selectedAmountINR);
+  }
+  if (
+    tag.includes('DEBT') ||
+    tag.includes('LOAN') ||
+    tag.includes('NOTE') ||
+    spec?.debt
+  ) {
+    // If legacy venture only has narrative text and no structured debt terms, route to legacyV1 cleanly
+    const debt = spec?.debt;
+    const hasStructuredRate =
+      debt?.interest_rate_pct != null ||
+      debt?.offered_interest_rate != null ||
+      arr.offered_interest_rate != null ||
+      arr.offered_return_rate != null;
+    if (!isCanonicalV2Venture(venture) && !hasStructuredRate) {
+      return evaluateLegacyV1Arrangement(venture, options?.selectedAmountINR);
+    }
+    return evaluateDebtParticipation(venture, options?.selectedAmountINR);
+  }
+
+  if (!isCanonicalV2Venture(venture)) {
+    return evaluateLegacyV1Arrangement(venture, options?.selectedAmountINR);
+  }
+
+  const bounds = resolveTicketBounds(venture, options?.selectedAmountINR);
+  return makeDisabledMyMoney(
+    'UNKNOWN',
+    venture,
+    bounds,
+    bounds.hasRestricted ? 'Terms redacted pre-consent' : 'Terms pending founder disclosure',
+    { provenanceKind: bounds.hasRestricted ? 'RESTRICTED' : 'MISSING' }
+  );
+}
+
+function buildGallery(venture: VentureDetail): GalleryMediaItem[] {
+  const urls = Array.isArray(venture.gallery_urls)
+    ? venture.gallery_urls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).slice(0, MAX_GALLERY_IMAGES)
+    : [];
+  const captions = Array.isArray(venture.custom_answers?.gallery_captions)
+    ? venture.custom_answers.gallery_captions
+    : [];
+
+  return urls.map((url, idx) => {
+    const matched = captions.find((c) => c?.url === url) || captions[idx];
+    return {
+      url,
+      caption: matched?.caption ?? null,
+      imageryType: String(matched?.imagery_type || 'ACTUAL_SITE'),
+    };
+  });
+}
+
+function pickCalculatedMetrics(
+  venture: VentureDetail,
+  keys: string[]
+): Record<string, CalculatedMetricItem> {
+  const src = venture.calculated_metrics?.metrics || {};
+  const out: Record<string, CalculatedMetricItem> = {};
+  for (const k of keys) {
+    if (src[k]) {
+      out[k] = src[k];
+    }
+  }
+  return out;
+}
+
+function resolveIndustryReadiness(venture: VentureDetail): BusinessReadinessData {
+  const metricsMap = venture.custom_answers?.industry_metrics || {};
+  const normalizedSector = String(venture.sector || '').trim().toLowerCase().replace(/[\s/]+/g, '_');
+
+  let matchedKey = '';
+  let items = metricsMap[venture.sector]?.readiness;
+  if (Array.isArray(items) && items.length > 0) {
+    matchedKey = venture.sector;
+  } else {
+    for (const [k, block] of Object.entries(metricsMap)) {
+      if (k.toLowerCase().replace(/[\s/]+/g, '_') === normalizedSector && Array.isArray(block?.readiness)) {
+        matchedKey = k;
+        items = block.readiness;
+        break;
+      }
+    }
+    if ((!items || items.length === 0)) {
+      for (const [k, block] of Object.entries(metricsMap)) {
+        if (Array.isArray(block?.readiness) && block.readiness.length > 0) {
+          matchedKey = k;
+          items = block.readiness;
+          break;
+        }
+      }
+    }
+  }
+
+  const approvals = Array.isArray(venture.venture_story?.governance_risk_exit?.pending_regulatory_approvals)
+    ? venture.venture_story!.governance_risk_exit!.pending_regulatory_approvals!
+    : [];
+
+  const readinessItems = Array.isArray(items) ? items : [];
+  return {
+    sectorKey: matchedKey || venture.sector || 'General',
+    readinessItems,
+    pendingRegulatoryApprovals: approvals,
+    usesGeneralDiligenceFallback: readinessItems.length === 0,
+  };
+}
+
+export function buildUniversalVentureModel(
+  venture: VentureDetail,
+  options?: BuildUniversalVentureOptions
+): UniversalVentureViewModel {
+  const isV2 = isCanonicalV2Venture(venture);
+  const founderProv = getProvenanceBadge('FOUNDER_REPORTED');
+  const calcProv = getProvenanceBadge('CALCULATED');
+  const projProv = getProvenanceBadge('PROJECTION');
+  const missingProv = getProvenanceBadge('MISSING');
+  const restrictedProv = getProvenanceBadge('RESTRICTED');
+
+  // ── Section 1: Venture Overview ──
+  const story = venture.venture_story || {};
+  const rawWhy = Array.isArray(story.why_reasons)
+    ? story.why_reasons.filter((r): r is string => typeof r === 'string' && r.trim().length > 0).slice(0, 4)
+    : [];
+  const overviewText = resolveStorySectionText(
+    story,
+    'venture_overview',
+    venture.business_context || venture.tag_line || ''
+  );
+  const gallery = buildGallery(venture);
+  const overviewData: VentureOverviewData = {
+    companyName: venture.company_name,
+    tagLine: venture.tag_line,
+    businessContext: overviewText,
+    sector: venture.sector,
+    location: venture.location,
+    stage: venture.stage,
+    verificationBadge: getVentureVerificationBadge(venture.verification_status),
+    whyReasons: rawWhy,
+    gallery,
+    isCanonicalV2: isV2,
+  };
+  const s1: UniversalSectionEnvelope<VentureOverviewData> = {
+    id: 'venture_overview',
+    number: 1,
+    chapter: 'OVERVIEW',
+    title: 'Venture Overview',
+    status: overviewText || rawWhy.length > 0 ? 'available' : 'partial',
+    provenance: founderProv,
+    data: overviewData,
+  };
+
+  // ── Section 2: Investor Compatibility ──
+  const mc = options?.matchCase || null;
+  const compatData: InvestorCompatibilityData = mc
+    ? {
+        evaluated: true,
+        outcome: mc.outcome,
+        outcomeLabel: OUTCOME_LABELS[mc.outcome] || mc.outcome,
+        reasons: mc.compatibility_reasons || [],
+        mandatoryMismatches: mc.mandatory_mismatches || [],
+        tradeOffs: mc.trade_offs || [],
+        missingInformation: mc.missing_information || [],
+        ruleResults: mc.rule_results || [],
+      }
+    : {
+        evaluated: false,
+        outcome: 'NEEDS_MORE_INFORMATION',
+        outcomeLabel: 'Save your investment mandate to check fit',
+        reasons: [],
+        mandatoryMismatches: [],
+        tradeOffs: [],
+        missingInformation: ['No match evaluation recorded yet for your mandate.'],
+        ruleResults: [],
+      };
+  const s2: UniversalSectionEnvelope<InvestorCompatibilityData> = {
+    id: 'investor_compatibility',
+    number: 2,
+    chapter: 'OVERVIEW',
+    title: 'Investor Compatibility',
+    status: mc
+      ? mc.outcome === 'NEEDS_MORE_INFORMATION'
+        ? 'partial'
+        : 'available'
+      : 'missing',
+    provenance: mc ? calcProv : missingProv,
+    data: compatData,
+  };
+
+  // ── Section 3: Business Performance & Financials ──
+  const finRecPeriods = Array.isArray(venture.financial_records?.periods)
+    ? venture.financial_records!.periods!
+    : [];
+  const otrPeriods = Array.isArray(venture.operating_track_record?.annual_financials)
+    ? venture.operating_track_record!.annual_financials!
+    : [];
+  const rawPeriods = finRecPeriods.length > 0 ? finRecPeriods : otrPeriods;
+  const periods = rawPeriods.map((p: any) => {
+    const isProj = p.data_classification === 'PROJECTION' || p.period_type === 'PROJECTION';
+    return {
+      period: String(p.period || ''),
+      periodType: String(p.period_type || 'FULL_FY'),
+      dataClassification: String(p.data_classification || 'HISTORICAL'),
+      revenue: resolveMoneyFieldDisplay(p.revenue_inr, { isProjection: isProj }),
+      ebitda: resolveMoneyFieldDisplay(p.ebitda_inr, { isProjection: isProj }),
+      netProfit: resolveMoneyFieldDisplay(p.net_profit_inr, { isProjection: isProj }),
+      operatingCashFlow: resolveMoneyFieldDisplay(p.operating_cash_flow_inr, { isProjection: isProj }),
+    };
+  });
+
+  const cp = venture.operating_track_record?.current_position || {};
+  const debtSchedRedacted = Boolean(
+    cp.scheduled_debt_repayments?.redacted ||
+      String(cp.scheduled_debt_repayments?.status || '') === 'REDACTED_PRE_CONSENT'
+  );
+  const contingentAmt = resolveMoneyFieldDisplay(cp.contingent_liabilities?.amount_inr);
+  const legacySnapshot = periods.length === 0 ? extractLegacyPerformanceSnapshot(venture) : null;
+
+  const perfCalcMetrics = pickCalculatedMetrics(venture, [
+    'revenue_growth_pct',
+    'cagr_pct',
+    'growth_potential_pct',
+    'ebitda_margin_pct',
+    'net_profit_margin_pct',
+    'break_even_revenue_inr',
+    'debt_to_equity_ratio',
+    'current_ratio',
+    'dscr',
+    'CALC-01',
+    'CALC-02',
+    'CALC-03',
+    'CALC-04',
+    'CALC-05',
+    'CALC-06',
+    'CALC-07',
+    'CALC-08',
+    'CALC-09',
+  ]);
+
+  const hasAnyRedactedPerf =
+    debtSchedRedacted ||
+    periods.some(
+      (p: BusinessPerformanceData['periods'][number]) =>
+        p.revenue.state === 'restricted' ||
+        p.ebitda.state === 'restricted' ||
+        p.netProfit.state === 'restricted' ||
+        p.operatingCashFlow.state === 'restricted'
+    );
+
+  const s3Status: SectionStatus = hasAnyRedactedPerf
+    ? 'restricted'
+    : periods.length > 0
+      ? 'available'
+      : legacySnapshot
+        ? 'partial'
+        : 'missing';
+
+  const perfData: BusinessPerformanceData = {
+    periods,
+    currentPosition: {
+      asOfDate: cp.as_of_date ?? null,
+      cashAndEquivalents: resolveMoneyFieldDisplay(cp.cash_and_equivalents_inr),
+      currentAssets: resolveMoneyFieldDisplay(cp.current_assets_inr),
+      currentLiabilities: resolveMoneyFieldDisplay(cp.current_liabilities_inr),
+      totalDebt: resolveMoneyFieldDisplay(cp.total_debt_inr),
+      shareholdersEquity: resolveMoneyFieldDisplay(cp.shareholders_equity_inr),
+      workingCapitalRequirement: resolveMoneyFieldDisplay(cp.working_capital_requirement_inr),
+      contingentLiabilitiesNote:
+        cp.contingent_liabilities?.has_contingent_liabilities === false
+          ? 'None reported (Founder-reported)'
+          : cp.contingent_liabilities?.has_contingent_liabilities === true
+            ? `${contingentAmt.displayText}${cp.contingent_liabilities?.description ? ` — ${cp.contingent_liabilities.description}` : ''}`
+            : null,
+      debtScheduleRedacted: debtSchedRedacted,
+    },
+    calculatedMetrics: perfCalcMetrics,
+    legacySnapshot,
+  };
+  const s3: UniversalSectionEnvelope<BusinessPerformanceData> = {
+    id: 'business_performance',
+    number: 3,
+    chapter: 'OVERVIEW',
+    title: 'Business Performance & Financials',
+    status: s3Status,
+    provenance: hasAnyRedactedPerf
+      ? restrictedProv
+      : periods.length > 0 || legacySnapshot
+        ? founderProv
+        : missingProv,
+    data: perfData,
+  };
+
+  // ── Section 4: Market & Growth Outlook ──
+  const gp = venture.growth_plan || {};
+  const mm = gp.market_model || {};
+  const gd = gp.growth_drivers || {};
+  const scenariosRedacted = Boolean(gd.scenarios?.redacted || (gp as any).scenarios_redacted);
+  const rawComps = Array.isArray(mm.comparables) ? mm.comparables : [];
+  const comparables = rawComps.map((c) => ({
+    ...c,
+    attributionLabel: `${c.source || 'Source unspecified'}${c.period ? ` · ${c.period}` : ''}`,
+  }));
+
+  const mapScenario = (sc: any) =>
+    sc
+      ? {
+          projectedIncrementalRevenue:
+            typeof sc.projected_incremental_revenue_inr === 'number' &&
+            Number.isFinite(sc.projected_incremental_revenue_inr)
+              ? {
+                  state: 'available' as const,
+                  displayText: formatINR(sc.projected_incremental_revenue_inr),
+                  numericValue: sc.projected_incremental_revenue_inr,
+                  provenance: projProv,
+                }
+              : resolveMoneyFieldDisplay(sc.projected_incremental_revenue_inr, { isProjection: true }),
+          marginPct:
+            typeof sc.projected_ebitda_margin_pct === 'number'
+              ? sc.projected_ebitda_margin_pct
+              : typeof sc.expected_ebitda_margin_pct === 'number'
+                ? sc.expected_ebitda_margin_pct
+                : null,
+          assumptions: sc.assumptions ?? null,
+        }
+      : undefined;
+
+  const marketData: MarketAndGrowthData = {
+    marketDemand: {
+      sam: resolveMoneyFieldDisplay(mm.estimated_market_demand?.sam_inr),
+      catchment: mm.estimated_market_demand?.catchment ?? null,
+      rationale: mm.estimated_market_demand?.rationale ?? null,
+    },
+    competitors: Array.isArray(mm.major_competitors) ? mm.major_competitors : [],
+    competitiveAdvantages: Array.isArray(mm.competitive_advantages) ? mm.competitive_advantages : [],
+    comparables,
+    researchSources: mm.research_sources_and_date?.sources ?? null,
+    researchDate: mm.research_sources_and_date?.assessment_date ?? null,
+    scenariosRedacted,
+    scenariosNote: gd.scenarios?.note ?? null,
+    scenarios: scenariosRedacted
+      ? {}
+      : {
+          base: mapScenario(gd.scenarios?.base),
+          optimistic: mapScenario(gd.scenarios?.optimistic),
+          downside: mapScenario(gd.scenarios?.downside),
+        },
+    growthDriversSummary: gd.key_growth_assumptions ?? null,
+  };
+  const hasMarketContent =
+    marketData.marketDemand.sam.state === 'available' ||
+    marketData.competitors.length > 0 ||
+    marketData.comparables.length > 0 ||
+    Boolean(marketData.growthDriversSummary) ||
+    Boolean(marketData.scenarios.base);
+  const s4: UniversalSectionEnvelope<MarketAndGrowthData> = {
+    id: 'market_and_growth',
+    number: 4,
+    chapter: 'OVERVIEW',
+    title: 'Market & Growth Outlook',
+    status: scenariosRedacted ? 'restricted' : hasMarketContent ? 'available' : 'missing',
+    provenance: scenariosRedacted ? restrictedProv : hasMarketContent ? projProv : missingProv,
+    data: marketData,
+  };
+
+  // ── Section 5: Capital Composition (Verbal Commitments EXCLUDED from Secured) ──
+  const capVal: CapitalAndValuationData = venture.arrangement_details?.capital_and_valuation || {};
+  const mix = capVal.funding_mix || {};
+  const cashRec = resolveMoneyFieldDisplay(mix.cash_received_inr);
+  const signedComm = resolveMoneyFieldDisplay(mix.signed_commitments_inr);
+  const verbalComm = resolveMoneyFieldDisplay(mix.verbal_commitments_inr);
+  const promoterContrib = resolveMoneyFieldDisplay(
+    venture.continuity_plan?.founder_governance?.personal_capital_invested_inr
+  );
+  const capSecured = resolveMoneyFieldDisplay(capVal.capital_secured_inr);
+
+  // Sum ONLY complete cash_received + signed_commitments (or explicit capital_secured_inr).
+  // Verbal commitments are NEVER added to secured capital or funding gap deductions.
+  // Partial mix disclosure is distinguished explicitly from complete disclosure.
+  let totalSecuredValue: number | null = null;
+  let totalSecuredDisplay = 'Not Available';
+  let totalSecuredProv = missingProv;
+  let disclosureState: CapitalCompositionData['totalSecuredDeclared']['disclosureState'] = 'missing';
+  let partialDisclosureNote: string | null = null;
+  let mixMismatchNote: string | null = null;
+
+  const mixRestricted = cashRec.state === 'restricted' || signedComm.state === 'restricted';
+  const mixComplete =
+    cashRec.state === 'available' &&
+    cashRec.numericValue !== null &&
+    signedComm.state === 'available' &&
+    signedComm.numericValue !== null;
+  const mixPartial =
+    !mixRestricted &&
+    !mixComplete &&
+    (cashRec.state === 'available' || signedComm.state === 'available');
+
+  if (mixRestricted || (cashRec.state !== 'available' && signedComm.state !== 'available' && capSecured.state === 'restricted')) {
+    disclosureState = 'restricted';
+    totalSecuredDisplay = 'Disclosed Post-Consent';
+    totalSecuredProv = restrictedProv;
+  } else if (mixComplete && cashRec.numericValue !== null && signedComm.numericValue !== null) {
+    disclosureState = 'complete';
+    totalSecuredValue = cashRec.numericValue + signedComm.numericValue;
+    totalSecuredDisplay = formatINR(totalSecuredValue);
+    totalSecuredProv = calcProv;
+    if (
+      capSecured.state === 'available' &&
+      capSecured.numericValue !== null &&
+      Math.abs(totalSecuredValue - capSecured.numericValue) > 1
+    ) {
+      mixMismatchNote = `Declared capital_secured_inr (${capSecured.displayText}) differs from cash + signed commitments (${formatINR(totalSecuredValue)}). Verbal commitments are excluded.`;
+    }
+  } else if (mixPartial) {
+    disclosureState = 'partial';
+    const missingPart = cashRec.state !== 'available' ? 'cash received' : 'signed commitments';
+    if (capSecured.state === 'available' && capSecured.numericValue !== null) {
+      totalSecuredValue = capSecured.numericValue;
+      totalSecuredDisplay = formatINR(capSecured.numericValue);
+      totalSecuredProv = capSecured.provenance;
+      partialDisclosureNote = `Declared secured total provided, but funding mix breakdown is partial (${missingPart} missing).`;
+      const knownPart =
+        cashRec.state === 'available' && cashRec.numericValue !== null
+          ? cashRec.numericValue
+          : signedComm.numericValue ?? 0;
+      if (knownPart - capSecured.numericValue > 1) {
+        mixMismatchNote = `Disclosed mix component (${formatINR(knownPart)}) exceeds declared capital_secured_inr (${capSecured.displayText}).`;
+      }
+    } else {
+      totalSecuredValue = null;
+      totalSecuredDisplay = 'Partial disclosure — incomplete secured mix';
+      totalSecuredProv = missingProv;
+      partialDisclosureNote = `Funding mix disclosure is partial (${missingPart} missing); total secured capital cannot be confirmed.`;
+    }
+  } else if (capSecured.state === 'available' && capSecured.numericValue !== null) {
+    disclosureState = 'complete';
+    totalSecuredValue = capSecured.numericValue;
+    totalSecuredDisplay = formatINR(capSecured.numericValue);
+    totalSecuredProv = capSecured.provenance;
+  }
+
+  const extTarget =
+    typeof venture.capital_target === 'number' && Number.isFinite(venture.capital_target) && venture.capital_target > 0
+      ? venture.capital_target
+      : null;
+
+  // Remaining funding gap MUST come strictly from backend CALC-14 (never frontend fallback).
+  const remainingGapCalcMetrics = pickCalculatedMetrics(venture, [
+    'remaining_capital_requirement_inr',
+    'CALC-14',
+  ]);
+  const remainingGapMetric =
+    remainingGapCalcMetrics.remaining_capital_requirement_inr || remainingGapCalcMetrics['CALC-14'];
+  const formattedGap = formatCalculatedMetricDisplay(remainingGapMetric);
+  const gapParsed =
+    remainingGapMetric?.status === 'COMPUTED'
+      ? parseStrictFormattedMoneyNumber(remainingGapMetric.value)
+      : null;
+
+  const remainingGapDisplay =
+    !remainingGapMetric
+      ? 'Not Available'
+      : remainingGapMetric.status === 'COMPUTED'
+        ? gapParsed !== null
+          ? formatINR(gapParsed)
+          : 'Not Computable'
+        : formattedGap.valueText;
+
+  const remainingGapProv =
+    remainingGapMetric?.status === 'REDACTED_PRE_CONSENT'
+      ? restrictedProv
+      : remainingGapMetric?.status === 'COMPUTED' && gapParsed !== null
+        ? calcProv
+        : missingProv;
+
+  const capTableRedacted = Boolean(capVal.cap_table_redacted);
+  const s5Restricted =
+    capTableRedacted ||
+    disclosureState === 'restricted' ||
+    remainingGapMetric?.status === 'REDACTED_PRE_CONSENT';
+  const s5Status: SectionStatus = s5Restricted
+    ? 'restricted'
+    : extTarget === null
+      ? 'missing'
+      : disclosureState === 'partial' ||
+          disclosureState === 'missing' ||
+          !remainingGapMetric ||
+          remainingGapMetric.status !== 'COMPUTED' ||
+          gapParsed === null
+        ? 'partial'
+        : 'available';
+
+  const capCompData: CapitalCompositionData = {
+    externalCapitalTarget: {
+      value: extTarget,
+      display: extTarget !== null ? formatINR(extTarget) : 'Not Available',
+      provenance: extTarget !== null ? founderProv : missingProv,
+    },
+    promoterContribution: promoterContrib,
+    cashReceived: cashRec,
+    signedCommitments: signedComm,
+    verbalCommitments: {
+      display: verbalComm,
+      note: 'Non-binding verbal interest — excluded from secured capital and funding gap calculations.',
+    },
+    totalSecuredDeclared: {
+      value: totalSecuredValue,
+      display: totalSecuredDisplay,
+      provenance: totalSecuredProv,
+      disclosureState,
+      partialDisclosureNote,
+      mixMismatchNote,
+    },
+    remainingFundingGap: {
+      display: remainingGapDisplay,
+      metric: remainingGapMetric,
+      provenance: remainingGapProv,
+    },
+    minimumViableFunding: resolveMoneyFieldDisplay(capVal.minimum_viable_funding_inr),
+    capTable: {
+      redacted: capTableRedacted,
+      rows: capTableRedacted || !Array.isArray(capVal.cap_table) ? [] : capVal.cap_table,
+    },
+  };
+  const s5: UniversalSectionEnvelope<CapitalCompositionData> = {
+    id: 'capital_composition',
+    number: 5,
+    chapter: 'MY_MONEY',
+    title: 'Capital Composition & Round Status',
+    status: s5Status,
+    provenance: s5Restricted ? restrictedProv : extTarget !== null ? founderProv : missingProv,
+    data: capCompData,
+  };
+
+  // ── Section 6: Use of Funds & Milestones ──
+  const v2Allocation = Array.isArray(capVal.capital_allocation_items)
+    ? capVal.capital_allocation_items.map((a) => ({
+        item: a.item,
+        category: a.category,
+        amountINR: typeof a.amount_inr === 'number' && Number.isFinite(a.amount_inr) ? a.amount_inr : null,
+        amountDisplay:
+          typeof a.amount_inr === 'number' && Number.isFinite(a.amount_inr) ? formatINR(a.amount_inr) : 'Not Available',
+        timingMonth: a.timing_month ?? null,
+      }))
+    : [];
+  const legacyAllocation = v2Allocation.length === 0 ? parseLegacyUseOfCapitalItems(venture) : [];
+  const allocationItems = v2Allocation.length > 0 ? v2Allocation : legacyAllocation;
+  const partialRedacted = Boolean(capVal.partial_funding_redacted);
+  const milestonesRedacted = Boolean(capVal.deployment_milestones_redacted);
+  const useOfFundsData: UseOfFundsData = {
+    allocationItems,
+    estimatedFromLegacy: v2Allocation.length === 0 && legacyAllocation.length > 0,
+    contingencyAllocation: resolveMoneyFieldDisplay(capVal.contingency_allocation_inr),
+    partialFundingStrategy: {
+      redacted: partialRedacted,
+      text: partialRedacted ? null : (capVal.partial_funding_strategy ?? null),
+    },
+    deploymentMilestones: {
+      redacted: milestonesRedacted,
+      items:
+        milestonesRedacted || !Array.isArray(capVal.deployment_milestones)
+          ? []
+          : capVal.deployment_milestones.map((m) => ({
+              milestone: m.milestone,
+              monthTarget: m.month_target,
+              amountINR: typeof m.amount_inr === 'number' ? m.amount_inr : null,
+              unlockCondition: m.unlock_condition,
+            })),
+    },
+    deploymentTimelineMonths: capVal.deployment_timeline_months ?? null,
+  };
+  const s6Restricted = partialRedacted || milestonesRedacted;
+  const s6: UniversalSectionEnvelope<UseOfFundsData> = {
+    id: 'use_of_funds',
+    number: 6,
+    chapter: 'MY_MONEY',
+    title: 'Use of Funds & Deployment Milestones',
+    status: s6Restricted
+      ? 'restricted'
+      : allocationItems.length > 0
+        ? useOfFundsData.estimatedFromLegacy
+          ? 'partial'
+          : 'available'
+        : 'missing',
+    provenance: s6Restricted ? restrictedProv : allocationItems.length > 0 ? founderProv : missingProv,
+    data: useOfFundsData,
+  };
+
+  // ── Section 7: Interactive "My Money" Simulation ──
+  const myMoney = selectMyMoneySimulation(venture, options);
+  const s7Status: SectionStatus =
+    myMoney.provenance.kind === 'RESTRICTED'
+      ? 'restricted'
+      : myMoney.calculationEnabled
+        ? 'available'
+        : myMoney.summaryLines.length > 0 || Boolean(myMoney.tranches?.length) || Boolean(myMoney.mismatchFlag)
+          ? 'partial'
+          : 'missing';
+  const s7: UniversalSectionEnvelope<MyMoneySimulationOutput> = {
+    id: 'interactive_my_money',
+    number: 7,
+    chapter: 'MY_MONEY',
+    title: 'Interactive Participation ("My Money")',
+    status: s7Status,
+    provenance: myMoney.provenance,
+    statusReason: myMoney.disabledReason ?? myMoney.mismatchFlag ?? undefined,
+    data: myMoney,
+  };
+
+  // ── Section 8: Follow Your Money (Payout Mechanics & Priority) ──
+  const rets = venture.arrangement_details?.returns || {};
+  const pDefs = rets.payout_definitions || {};
+  const pTime = rets.payout_timeline || {};
+  const addObl = rets.additional_capital_obligations || {};
+  const addOblRedacted = Boolean(
+    addObl.redacted || String(addObl.amount_inr?.status || '') === 'REDACTED_PRE_CONSENT'
+  );
+  const followData: FollowYourMoneyData = {
+    payoutDefinitions: {
+      eligiblePoolDefinition: pDefs.eligible_pool_definition ?? null,
+      permittedDeductions: pDefs.permitted_deductions ?? null,
+      priorityOrder: pDefs.priority_order ?? null,
+    },
+    payoutTimeline: {
+      firstPayoutExpected: pTime.first_payout_expected ?? null,
+      fullRecoveryExpected: pTime.full_recovery_expected ?? null,
+      isExitDependent: typeof pTime.is_exit_dependent === 'boolean' ? pTime.is_exit_dependent : undefined,
+    },
+    waterfallRecoveryOrder: pDefs.priority_order ?? (rets as any).waterfall_recovery_order ?? null,
+    additionalCapitalObligations: {
+      hasObligations: typeof addObl.has_obligations === 'boolean' ? addObl.has_obligations : null,
+      redacted: addOblRedacted,
+      amount: resolveMoneyFieldDisplay(addObl.amount_inr),
+      obligationDate: addOblRedacted ? null : (addObl.obligation_date ?? null),
+      note: addOblRedacted ? null : (addObl.note ?? null),
+    },
+    repaymentConflictNote:
+      (rets as any).repayment_conflict_note ?? venture.arrangement_details?.repayment_conflict_note ?? null,
+  };
+  const hasFollowContent = Boolean(
+    followData.payoutDefinitions.eligiblePoolDefinition ||
+      followData.payoutDefinitions.priorityOrder ||
+      followData.payoutTimeline.firstPayoutExpected ||
+      typeof followData.additionalCapitalObligations.hasObligations === 'boolean'
+  );
+  const s8: UniversalSectionEnvelope<FollowYourMoneyData> = {
+    id: 'follow_your_money',
+    number: 8,
+    chapter: 'MY_MONEY',
+    title: 'Follow Your Money (Payout Rules & Priority)',
+    status: addOblRedacted ? 'restricted' : hasFollowContent ? 'available' : 'missing',
+    provenance: addOblRedacted ? restrictedProv : hasFollowContent ? founderProv : missingProv,
+    data: followData,
+  };
+
+  // ── Section 9: Revenue Ecosystem ──
+  const revItems =
+    mm.revenue_breakdown !== undefined
+      ? Array.isArray(mm.revenue_breakdown)
+        ? mm.revenue_breakdown
+        : []
+      : venture.operating_track_record?.product_lines || [];
+  const revBreakdown = revItems.map((pl) => ({
+    name: pl.name,
+    annualRevenueINR: typeof pl.annual_revenue_inr === 'number' ? pl.annual_revenue_inr : null,
+    sharePct: pl.derived_revenue_share_pct ?? null,
+    note: pl.unit_economics_note,
+  }));
+  const rawPlanned = Array.isArray((venture.arrangement_details as any)?.planned_revenue_channels)
+    ? ((venture.arrangement_details as any).planned_revenue_channels as Array<any>)
+    : [];
+  const plannedChannels = rawPlanned.map((ch, idx) => ({
+    id: String(ch?.id || `channel-${idx + 1}`),
+    title: String(ch?.title || ch?.name || 'Revenue Channel'),
+    detail: String(ch?.detail || ch?.description || ''),
+    statusLabel: String(ch?.statusLabel || ch?.status || 'Founder-reported'),
+  }));
+  const revEcoData: RevenueEcosystemData = {
+    revenueBreakdown: revBreakdown,
+    customerConcentration: mm.customer_concentration || venture.operating_track_record?.top_customers_summary,
+    plannedChannels,
+  };
+  const hasRevEco = revBreakdown.length > 0 || plannedChannels.length > 0;
+  const s9: UniversalSectionEnvelope<RevenueEcosystemData> = {
+    id: 'revenue_ecosystem',
+    number: 9,
+    chapter: 'RETURNS',
+    title: 'Revenue Ecosystem & Customer Channels',
+    status: hasRevEco ? 'available' : 'missing',
+    provenance: hasRevEco ? founderProv : missingProv,
+    data: revEcoData,
+  };
+
+  // ── Section 10: Return Projections & Downside ──
+  const returnCalc = pickCalculatedMetrics(venture, [
+    'roi_pct',
+    'irr_xirr_pct',
+    'payback_period_years',
+    'npv_inr',
+    'CALC-10',
+    'CALC-11',
+    'CALC-12',
+    'CALC-13',
+  ]);
+  const downsideRedacted = Boolean((rets as any).downside_redacted);
+  const returnsDownsideData: ReturnsAndDownsideData = {
+    calculatedReturnMetrics: returnCalc,
+    returnAssumptions: rets.return_assumptions ?? null,
+    expectedPaymentSources: Array.isArray(rets.expected_payment_sources) ? rets.expected_payment_sources : [],
+    payoutFrequency: rets.payout_frequency ?? venture.arrangement_details?.payout_frequency ?? null,
+    downsideAssumptions: downsideRedacted
+      ? null
+      : (gd.scenarios?.downside?.assumptions ?? (rets as any).downside_assumptions ?? null),
+    downsideRedacted,
+  };
+  const hasReturnsContent =
+    Object.keys(returnCalc).length > 0 ||
+    Boolean(returnsDownsideData.returnAssumptions) ||
+    returnsDownsideData.expectedPaymentSources.length > 0;
+  const s10: UniversalSectionEnvelope<ReturnsAndDownsideData> = {
+    id: 'returns_and_downside',
+    number: 10,
+    chapter: 'RETURNS',
+    title: 'Return Projections & Downside Sensitivity',
+    status: downsideRedacted ? 'restricted' : hasReturnsContent ? 'available' : 'missing',
+    provenance: downsideRedacted ? restrictedProv : hasReturnsContent ? projProv : missingProv,
+    data: returnsDownsideData,
+  };
+
+  // ── Section 11: Founder, Team & Governance ──
+  const fg = venture.continuity_plan?.founder_governance || {};
+  const execItems = Array.isArray(fg.execution_history?.items) ? fg.execution_history!.items! : [];
+  const ownerRedacted = Boolean((fg as any).founder_ownership_redacted);
+  const ownerVal =
+    !ownerRedacted && typeof fg.founder_ownership_pct === 'number' && Number.isFinite(fg.founder_ownership_pct)
+      ? fg.founder_ownership_pct
+      : null;
+
+  const teamData: FounderAndTeamData = {
+    founderName: venture.founder_name,
+    founderTitle: venture.founder_title ?? null,
+    industryExperienceYears:
+      typeof fg.industry_experience_years === 'number' ? fg.industry_experience_years : null,
+    executionHistory: execItems.map((it) => ({
+      projectOrBusiness: it.project_or_business,
+      role: it.role,
+      period: it.year_or_period || it.period,
+      outcomeSummary: it.outcome_summary,
+      similarity: it.similarity_to_current_venture,
+      outcomeBand: it.outcome_band ?? null,
+      resultMetric: it.result_metric ?? null,
+    })),
+    noPriorHistoryReason: fg.execution_history?.no_prior_history_na_reason ?? null,
+    founderOwnershipPct: {
+      redacted: ownerRedacted,
+      value: ownerVal,
+      display: ownerRedacted
+        ? 'Disclosed Post-Consent'
+        : ownerVal !== null
+          ? `${ownerVal}%`
+          : 'Not Available',
+    },
+    managementTeam: {
+      isSoloOperator:
+        typeof fg.management_team?.is_solo_operator === 'boolean'
+          ? fg.management_team.is_solo_operator
+          : null,
+      members: Array.isArray(fg.management_team?.members)
+        ? fg.management_team!.members!.map((m) => ({
+            name: m.name,
+            role: m.role,
+            responsibilities: m.responsibilities,
+            fullTime: Boolean(m.full_time),
+          }))
+        : [],
+    },
+    successionPlan: fg.succession_plan ?? null,
+  };
+  const s11: UniversalSectionEnvelope<FounderAndTeamData> = {
+    id: 'founder_and_team',
+    number: 11,
+    chapter: 'TRUST',
+    title: 'Founder, Execution History & Team',
+    status: ownerRedacted ? 'restricted' : execItems.length > 0 || teamData.industryExperienceYears !== null ? 'available' : 'partial',
+    provenance: ownerRedacted ? restrictedProv : founderProv,
+    data: teamData,
+  };
+
+  // ── Section 12: Business Readiness & Compliance ──
+  const readinessData = resolveIndustryReadiness(venture);
+  const s12: UniversalSectionEnvelope<BusinessReadinessData> = {
+    id: 'business_readiness',
+    number: 12,
+    chapter: 'TRUST',
+    title: 'Business Readiness & Sector Approvals',
+    status:
+      readinessData.readinessItems.length > 0 || readinessData.pendingRegulatoryApprovals.length > 0
+        ? 'available'
+        : 'partial',
+    provenance: founderProv,
+    data: readinessData,
+  };
+
+  // ── Section 13: Investor Rights & Exit Path ──
+  const gre = story.governance_risk_exit || {};
+  const exitCondRedacted = Boolean(gre.exit_conditions_redacted || (gre as any).exit_conditions_and_dependencies === 'REDACTED_PRE_CONSENT');
+  const rightsData: InvestorRightsAndExitData = {
+    reportingFrequency: gre.investor_reporting_frequency ?? null,
+    updateCadence: (fg as any).update_cadence ?? null,
+    investorInvolvementPref: (fg as any).investor_involvement_pref ?? null,
+    infoAccessRights: gre.info_access_rights,
+    disputeResolutionMechanism: gre.dispute_resolution_mechanism ?? null,
+    proposedExitMechanism: gre.proposed_exit_mechanism ?? null,
+    exitConditions: {
+      redacted: exitCondRedacted,
+      text: exitCondRedacted ? null : (gre.exit_conditions_and_dependencies ?? null),
+    },
+  };
+  const hasRightsContent = Boolean(
+    rightsData.reportingFrequency ||
+      rightsData.disputeResolutionMechanism ||
+      rightsData.proposedExitMechanism ||
+      rightsData.exitConditions.text
+  );
+  const s13: UniversalSectionEnvelope<InvestorRightsAndExitData> = {
+    id: 'investor_rights_and_exit',
+    number: 13,
+    chapter: 'TRUST',
+    title: 'Investor Rights, Governance & Exit Path',
+    status: exitCondRedacted ? 'restricted' : hasRightsContent ? 'available' : 'missing',
+    provenance: exitCondRedacted ? restrictedProv : hasRightsContent ? founderProv : missingProv,
+    data: rightsData,
+  };
+
+  // ── Section 14: Trust, Evidence & Material Risks (ALWAYS PRESENT) ──
+  const ddf = venture.due_diligence_findings || {};
+  const findingKeys: Array<[string, string]> = [
+    ['financials', 'Financial Records'],
+    ['legal_compliance', 'Legal & Compliance'],
+    ['founders_team', 'Founders & Team'],
+    ['market_customers', 'Market & Customers'],
+    ['business_model', 'Business Model'],
+  ];
+  const diligenceFindings = findingKeys.map(([key, label]) => ({
+    key,
+    label,
+    badge: getReviewerFindingBadge((ddf as any)[key] || (venture.diligence_brief as any)?.[key]),
+  }));
+  const claims = extractFounderSubmittedClaims(venture).map((claim) => ({
+    claim,
+    badge: getFounderClaimBadge(claim),
+  }));
+  const riskRegister = Array.isArray(gre.risk_register) ? gre.risk_register : [];
+  const litigationState = resolveBooleanStateDisplay(gre.legal_disputes?.pending_litigation, {
+    trueLabel: 'Yes — litigation disclosed',
+    falseLabel: 'No pending litigation disclosed',
+    nullLabel: 'Litigation status not disclosed',
+  });
+  const legalDetailsRedacted = Boolean(gre.legal_disputes?.details_redacted);
+  const trustData: TrustEvidenceAndRisksData = {
+    verificationBadge: getVentureVerificationBadge(venture.verification_status),
+    diligenceFindings,
+    founderClaims: claims,
+    riskRegister,
+    legalDisputes: {
+      pendingLitigationState: litigationState,
+      detailsRedacted: legalDetailsRedacted,
+      details: legalDetailsRedacted ? null : (gre.legal_disputes?.details ?? null),
+    },
+    missingInformation: Array.isArray(venture.missing_information) ? venture.missing_information : [],
+    contradictions: Array.isArray((ddf as any).contradictions) ? (ddf as any).contradictions : [],
+  };
+  const s14: UniversalSectionEnvelope<TrustEvidenceAndRisksData> = {
+    id: 'trust_evidence_and_risks',
+    number: 14,
+    chapter: 'TRUST',
+    title: 'Trust, Evidence & Material Risks',
+    status: legalDetailsRedacted
+      ? 'restricted'
+      : riskRegister.length > 0 || claims.length > 0
+        ? 'available'
+        : 'partial',
+    provenance: legalDetailsRedacted ? restrictedProv : founderProv,
+    data: trustData,
+  };
+
+  // ── Section 15: Connect with Founder & Q&A ──
+  const qaItems = Array.isArray(venture.custom_answers?.investor_qa)
+    ? venture.custom_answers!.investor_qa!
+    : [];
+  const connStatus = venture.connection_status ?? null;
+  const connectData: ConnectWithFounderData = {
+    connectionId: venture.connection_id ?? null,
+    connectionStatus: connStatus,
+    canRequestConnection: !connStatus || connStatus === 'DECLINED',
+    canMessageDirectly: connStatus === 'APPROVED' || connStatus === 'CONNECTED',
+    canBookAppointment: connStatus === 'APPROVED' || connStatus === 'CONNECTED',
+    clarificationItems: qaItems,
+  };
+  const s15: UniversalSectionEnvelope<ConnectWithFounderData> = {
+    id: 'connect_with_founder',
+    number: 15,
+    chapter: 'CONNECT',
+    title: 'Connect with Founder & Clarifications',
+    status: 'available',
+    provenance: founderProv,
+    data: connectData,
+  };
+
+  const allSections: Array<UniversalSectionEnvelope<unknown>> = [
+    s1,
+    s2,
+    s3,
+    s4,
+    s5,
+    s6,
+    s7,
+    s8,
+    s9,
+    s10,
+    s11,
+    s12,
+    s13,
+    s14,
+    s15,
+  ];
+
+  const chapters: Array<{ key: UniversalChapterKey; label: string; sectionNumbers: number[] }> = [
+    { key: 'OVERVIEW', label: 'Chapter 1 · Opportunity & Fit', sectionNumbers: [1, 2, 3, 4] },
+    { key: 'MY_MONEY', label: 'Chapter 2 · Capital & Participation', sectionNumbers: [5, 6, 7, 8] },
+    { key: 'RETURNS', label: 'Chapter 3 · Revenue & Returns', sectionNumbers: [9, 10] },
+    { key: 'TRUST', label: 'Chapter 4 · People, Governance & Risk', sectionNumbers: [11, 12, 13, 14] },
+    { key: 'CONNECT', label: 'Chapter 5 · Engagement & Q&A', sectionNumbers: [15] },
+  ];
+
+  return {
+    ventureId: venture.id,
+    venture,
+    chapters,
+    sections: {
+      ventureOverview: s1,
+      investorCompatibility: s2,
+      businessPerformance: s3,
+      marketAndGrowth: s4,
+      capitalComposition: s5,
+      useOfFunds: s6,
+      interactiveMyMoney: s7,
+      followYourMoney: s8,
+      revenueEcosystem: s9,
+      returnsAndDownside: s10,
+      founderAndTeam: s11,
+      businessReadiness: s12,
+      investorRightsAndExit: s13,
+      trustEvidenceAndRisks: s14,
+      connectWithFounder: s15,
+    },
+    allSections,
+  };
+}

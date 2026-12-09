@@ -3,6 +3,7 @@ import type {
   CalculatedMetricItem,
   FounderEvidenceClaimItem,
   MoneyINRField,
+  RedactableMoneyINRField,
   VentureCard,
   VentureDetail,
 } from './types';
@@ -37,6 +38,36 @@ export interface FormattedMetricDisplay {
   statusLabel: string;
   tone: MetricDisplayTone;
   note: string;
+}
+
+const PLAIN_NUMERIC_RE = /^[+-]?\d+(?:\.\d+)?$/;
+const INTERNATIONAL_GROUPED_RE = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+const INDIAN_GROUPED_RE = /^[+-]?\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?$/;
+
+/**
+ * Strictly parse finite numbers or properly grouped Indian/international numeric strings.
+ * Rejects malformed strings (e.g. "1,2,,3", "12abc", ""), booleans, NaN, and Infinity.
+ */
+export function parseStrictFormattedMoneyNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (
+    !PLAIN_NUMERIC_RE.test(trimmed) &&
+    !INTERNATIONAL_GROUPED_RE.test(trimmed) &&
+    !INDIAN_GROUPED_RE.test(trimmed)
+  ) {
+    return null;
+  }
+  const num = Number(trimmed.replace(/,/g, ''));
+  return Number.isFinite(num) ? num : null;
 }
 
 export function formatCalculatedMetricDisplay(
@@ -98,9 +129,17 @@ export function formatCalculatedMetricDisplay(
     };
   }
 
-  const num = Number(metric.value);
+  const num = parseStrictFormattedMoneyNumber(metric.value);
   let valueText = String(metric.value);
-  if (metric.unit === 'INR' && Number.isFinite(num)) {
+  if (metric.unit === 'INR') {
+    if (num === null) {
+      return {
+        valueText: 'Not Computable',
+        statusLabel: 'Invalid Inputs',
+        tone: 'risk',
+        note: note || 'Supplied metric value is malformed.',
+      };
+    }
     valueText = formatINR(num);
   } else if (metric.unit === 'PERCENT') {
     valueText = `${metric.value}%`;
@@ -118,17 +157,17 @@ export function formatCalculatedMetricDisplay(
   };
 }
 
-export function formatMoneyINRDisplay(field: MoneyINRField | null | undefined): string {
+export function formatMoneyINRDisplay(field: MoneyINRField | RedactableMoneyINRField | null | undefined): string {
   if (!field || typeof field !== 'object') return 'Not Available';
   const st = String(field.status || '').toUpperCase();
   if (st === 'REDACTED_PRE_CONSENT') return 'Disclosed Post-Consent';
   if (st === 'NOT_APPLICABLE') return field.na_reason ? `N/A (${field.na_reason})` : 'Not Applicable';
   if (st === 'PENDING_EVIDENCE') return 'Pending Evidence';
-  if (st !== 'PROVIDED' || field.value === null || field.value === undefined || field.value === '') {
+  if (st !== 'PROVIDED') {
     return 'Not Available';
   }
-  const num = Number(String(field.value).replace(/,/g, ''));
-  return Number.isFinite(num) ? formatINR(num) : String(field.value);
+  const num = parseStrictFormattedMoneyNumber(field.value);
+  return num !== null ? formatINR(num) : 'Not Available';
 }
 
 export interface NormalizedFounderClaim {
@@ -153,8 +192,8 @@ export function extractFounderSubmittedClaims(
     const submissionStatus: NormalizedFounderClaim['submissionStatus'] = isRedacted
       ? 'REDACTED_PRE_CONSENT'
       : rawSub === 'PENDING_EVIDENCE' || rawSub === 'UNRESOLVED_CHECK' || rawSub === 'OPEN_QUESTION'
-      ? 'PENDING_EVIDENCE'
-      : 'SUBMITTED';
+        ? 'PENDING_EVIDENCE'
+        : 'SUBMITTED';
 
     return {
       id: String(c.claim_id || c.claim_key || `claim-${idx}`),
@@ -258,10 +297,10 @@ export function getReviewerFindingBadge(
     norm.status === 'VERIFIED'
       ? 'Checked against supporting records.'
       : norm.status === 'PARTIALLY_VERIFIED'
-      ? 'Partly checked; follow-up items remain.'
-      : norm.status === 'OPEN_QUESTION'
-      ? 'Open question flagged by platform reviewer.'
-      : 'Not yet reviewed by Nivesha';
+        ? 'Partly checked; follow-up items remain.'
+        : norm.status === 'OPEN_QUESTION'
+          ? 'Open question flagged by platform reviewer.'
+          : 'Not yet reviewed by Nivesha';
 
   return {
     status: norm.status,
@@ -309,4 +348,170 @@ export function resolveStorySectionText(
     return [structured, narrative ? `Founder Note: ${narrative}` : ''].filter(Boolean).join('\n\n');
   }
   return fallback;
+}
+
+export type ProvenanceKind =
+  | 'FOUNDER_REPORTED'
+  | 'CHECKED'
+  | 'PARTLY_CHECKED'
+  | 'CALCULATED'
+  | 'PROJECTION'
+  | 'MISSING'
+  | 'RESTRICTED';
+
+export interface ProvenanceBadgeSpec {
+  kind: ProvenanceKind;
+  label: string;
+  tone: TrustTone | 'locked';
+  bg: string;
+  color: string;
+  border: string;
+}
+
+export function getProvenanceBadge(kind: ProvenanceKind): ProvenanceBadgeSpec {
+  if (kind === 'CHECKED') {
+    const v = getVentureVerificationBadge('VERIFIED');
+    return { kind, label: v.label, tone: v.tone, bg: v.bg, color: v.color, border: v.border };
+  }
+  if (kind === 'PARTLY_CHECKED') {
+    const p = normalizeReviewerFindingStatus('PARTIALLY_VERIFIED');
+    return { kind, label: p.label, tone: p.tone, ...TRUST_TONE_STYLES.partial };
+  }
+  if (kind === 'CALCULATED') {
+    return { kind, label: 'Calculated', tone: 'verified', ...TRUST_TONE_STYLES.verified };
+  }
+  if (kind === 'PROJECTION') {
+    return { kind, label: 'Projection', tone: 'partial', ...TRUST_TONE_STYLES.partial };
+  }
+  if (kind === 'RESTRICTED') {
+    return {
+      kind,
+      label: 'Disclosed Post-Consent',
+      tone: 'locked',
+      bg: '#fff7ed',
+      color: '#9a3412',
+      border: '#fed7aa',
+    };
+  }
+  if (kind === 'MISSING') {
+    return { kind, label: 'Missing', tone: 'neutral', ...TRUST_TONE_STYLES.neutral };
+  }
+  return { kind: 'FOUNDER_REPORTED', label: 'Founder-reported', tone: 'neutral', ...TRUST_TONE_STYLES.neutral };
+}
+
+export type ResolvedFieldState = 'available' | 'missing' | 'not_applicable' | 'restricted';
+
+export interface ResolvedMoneyDisplay {
+  state: ResolvedFieldState;
+  displayText: string;
+  numericValue: number | null;
+  provenance: ProvenanceBadgeSpec;
+  naReason?: string | null;
+}
+
+/** Resolve a MoneyINRField cleanly without fabricating defaults for missing or restricted values. */
+export function resolveMoneyFieldDisplay(
+  field: MoneyINRField | RedactableMoneyINRField | null | undefined,
+  options?: { isProjection?: boolean }
+): ResolvedMoneyDisplay {
+  if (!field || typeof field !== 'object') {
+    return {
+      state: 'missing',
+      displayText: 'Not Available',
+      numericValue: null,
+      provenance: getProvenanceBadge('MISSING'),
+    };
+  }
+
+  const st = String(field.status || '').toUpperCase();
+  if (st === 'REDACTED_PRE_CONSENT') {
+    return {
+      state: 'restricted',
+      displayText: 'Disclosed Post-Consent',
+      numericValue: null,
+      provenance: getProvenanceBadge('RESTRICTED'),
+    };
+  }
+  if (st === 'NOT_APPLICABLE') {
+    return {
+      state: 'not_applicable',
+      displayText: field.na_reason ? `N/A (${field.na_reason})` : 'Not Applicable',
+      numericValue: null,
+      naReason: field.na_reason ?? null,
+      provenance: getProvenanceBadge('FOUNDER_REPORTED'),
+    };
+  }
+  if (st === 'PENDING_EVIDENCE' || st === 'NOT_AVAILABLE') {
+    return {
+      state: 'missing',
+      displayText: st === 'PENDING_EVIDENCE' ? 'Pending Evidence' : 'Not Available',
+      numericValue: null,
+      provenance: getProvenanceBadge('MISSING'),
+    };
+  }
+
+  if (st === 'PROVIDED') {
+    const num = parseStrictFormattedMoneyNumber(field.value);
+    if (num === null) {
+      return {
+        state: 'missing',
+        displayText: 'Not Available',
+        numericValue: null,
+        provenance: getProvenanceBadge('MISSING'),
+      };
+    }
+    return {
+      state: 'available',
+      displayText: formatINR(num),
+      numericValue: num,
+      provenance: getProvenanceBadge(options?.isProjection ? 'PROJECTION' : 'FOUNDER_REPORTED'),
+    };
+  }
+
+  return {
+    state: 'missing',
+    displayText: 'Not Available',
+    numericValue: null,
+    provenance: getProvenanceBadge('MISSING'),
+  };
+}
+
+/** Preserve real boolean false vs missing null/undefined. */
+export function resolveBooleanStateDisplay(
+  val: boolean | null | undefined,
+  labels?: { trueLabel?: string; falseLabel?: string; nullLabel?: string }
+): { state: 'available' | 'missing'; label: string } {
+  if (val === true) {
+    return { state: 'available', label: labels?.trueLabel ?? 'Yes' };
+  }
+  if (val === false) {
+    return { state: 'available', label: labels?.falseLabel ?? 'No' };
+  }
+  return { state: 'missing', label: labels?.nullLabel ?? 'Not Disclosed' };
+}
+
+/** Format numeric INR amounts safely; returns explicit missing label when null/non-finite. */
+export function formatOptionalINR(
+  value: number | null | undefined,
+  missingLabel: string = 'Not Available'
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return missingLabel;
+  }
+  return formatINR(value);
+}
+
+/** Return True when a venture explicitly carries canonical schema_version: "2.0" blocks. */
+export function isCanonicalV2Venture(
+  venture: Partial<VentureDetail> | Partial<VentureCard> | null | undefined
+): boolean {
+  if (!venture) return false;
+  const vDetail = venture as Partial<VentureDetail>;
+  return Boolean(
+    venture.operating_track_record?.schema_version === '2.0' ||
+    venture.growth_plan?.schema_version === '2.0' ||
+    venture.continuity_plan?.schema_version === '2.0' ||
+    vDetail.custom_answers?.schema_version === '2.0' ||
+    vDetail.calculated_metrics?.schema_version === '2.0'
+  );
 }

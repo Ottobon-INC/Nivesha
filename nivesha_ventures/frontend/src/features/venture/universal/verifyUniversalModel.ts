@@ -1,0 +1,1116 @@
+import type { CalculatedMetricItem, MoneyINRField, VentureDetail } from '../../../shared/types';
+import {
+  formatMoneyINRDisplay,
+  formatOptionalINR,
+  isCanonicalV2Venture,
+  parseStrictFormattedMoneyNumber,
+  resolveBooleanStateDisplay,
+  resolveMoneyFieldDisplay,
+} from '../../../shared/ventureDisplayHelpers';
+import { extractInvestorBenefits, parseAnnualRateInput } from './adapters/sharedAdapterHelpers';
+import { isUnitModeEligible } from './adapters/units';
+import { buildUniversalVentureModel } from './universalVentureModel';
+
+function assert(condition: unknown, message: string): void {
+  if (!condition) {
+    throw new Error(`Assertion failed: ${message}`);
+  }
+}
+
+function assertEqual<T>(actual: T, expected: T, message: string): void {
+  if (actual !== expected) {
+    throw new Error(
+      `Assertion failed (${message}): expected ${String(expected)}, got ${String(actual)}`
+    );
+  }
+}
+
+function makeCalc14(
+  status: CalculatedMetricItem['status'],
+  value: string | null,
+  confidentiality: string = 'PUBLIC_SUMMARY'
+): CalculatedMetricItem {
+  return {
+    status,
+    value,
+    unit: 'INR',
+    formula_version: '2.0',
+    measurement_period: 'CURRENT_ROUND',
+    assumptions: ['Total Capital Target minus Capital Already Secured'],
+    source_inputs: ['venture.capital_target', 'capital_and_valuation.capital_secured_inr'],
+    confidentiality,
+  };
+}
+
+function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
+  return {
+    id: 'ven-test-01',
+    founder_id: 'usr-founder-01',
+    founder_name: 'Asha Menon',
+    founder_title: 'Managing Director',
+    company_name: 'Test Venture Pvt Ltd',
+    tag_line: 'Real cashflow enterprise in regional India',
+    business_context: 'Operating industrial supplier expanding capacity.',
+    sector: 'Manufacturing',
+    location: 'Kochi, Kerala',
+    stage: 'Operating',
+    capital_target: 10000000,
+    ticket_min: 500000,
+    ticket_max: 2500000,
+    currency: 'INR',
+    capital_structures: ['DEBT'],
+    verification_status: 'PARTIALLY_VERIFIED',
+    traction_metrics: [],
+    created_at: '2026-01-10T00:00:00Z',
+    proposed_arrangement: 'Structured Debt',
+    diligence_brief: {},
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: { schema_version: '2.0' },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+    version: 1,
+    ...overrides,
+  };
+}
+
+// 1. Film demo & Unit-based participation (R-01, R-02, R-08, T-F06, M-01..M-08)
+{
+  const film = baseVenture({
+    id: 'ven-film-test',
+    sector: 'Media & Film',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    capital_target: 12000000,
+    ticket_min: 300000,
+    ticket_max: 3000000,
+    gallery_urls: ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7'],
+    custom_answers: {
+      schema_version: '2.0',
+      gallery_captions: [
+        { url: 'u1', caption: 'Soundstage', imagery_type: 'ACTUAL_SITE' },
+        { url: 'u2', caption: 'Mood board', imagery_type: 'ILLUSTRATIVE_MOOD' },
+      ],
+      industry_metrics: {
+        film: {
+          readiness: [
+            { key: 'script', label: 'Locked shooting script', status: 'done', target_date: '2026-02-01' },
+          ],
+        },
+      },
+      investor_qa: [
+        {
+          id: 'qa-1',
+          question: 'OTT rights held separately?',
+          status: 'ANSWERED',
+          founder_response: 'Yes, non-exclusive theatrical split.',
+        },
+      ],
+    },
+    arrangement_details: {
+      unit_price: 300000,
+      total_units: 40,
+      ip_ownership_retained_by_founder: '80% producer / 20% syndicate streaming pool per term sheet',
+      investor_benefits: [
+        {
+          tier_name: 'Associate Co-Producer',
+          min_investment_inr: 600000,
+          benefit_summary: 'Credit slate + premiere screening',
+        },
+      ],
+      capital_and_valuation: {
+        funding_mix: {
+          cash_received_inr: { status: 'PROVIDED', value: 1500000 },
+          signed_commitments_inr: { status: 'PROVIDED', value: 1500000 },
+          verbal_commitments_inr: { status: 'PROVIDED', value: 5000000 },
+        },
+      },
+    },
+    calculated_metrics: {
+      schema_version: '2.0',
+      metrics: {
+        remaining_capital_requirement_inr: makeCalc14('COMPUTED', '9000000.00'),
+      },
+    },
+    venture_story: {
+      why_reasons: ['Completed principal cast commitment', 'Regional theatrical pre-sale LOI'],
+      governance_risk_exit: {
+        risk_register: [
+          {
+            category: 'Distribution',
+            description: 'Release window shift',
+            mitigation: 'Two distributor backs',
+            severity: 'MEDIUM',
+          },
+        ],
+      },
+    },
+  });
+
+  const model = buildUniversalVentureModel(film, { selectedUnits: 2 });
+  assertEqual(model.allSections.length, 15, 'Must produce all 15 sections');
+  assertEqual(model.sections.ventureOverview.data.gallery.length, 6, 'Gallery must cap at 6 images');
+  assertEqual(model.sections.ventureOverview.data.whyReasons.length, 2, 'M-01 whyReasons count');
+  assertEqual(model.sections.interactiveMyMoney.data.arrangementKind, 'UNITS', 'Film adapter kind');
+  assertEqual(model.sections.interactiveMyMoney.data.mode, 'UNITS', 'Film adapter mode');
+  assertEqual(model.sections.interactiveMyMoney.data.bounds.selectedINR, 600000, '2 units * 3L');
+  assertEqual(
+    model.sections.interactiveMyMoney.data.ipRightsText,
+    '80% producer / 20% syndicate streaming pool per term sheet',
+    'R-08: Film IP text must reflect explicit disclosure'
+  );
+  assertEqual(model.sections.interactiveMyMoney.data.investorBenefits.length, 1, 'R-08: M-08 benefits');
+  assertEqual(model.sections.businessReadiness.data.readinessItems.length, 1, 'R-08: M-05 readiness');
+  assertEqual(model.sections.connectWithFounder.data.clarificationItems.length, 1, 'R-08: investor_qa');
+  assertEqual(
+    model.sections.connectWithFounder.data.clarificationItems[0].question,
+    'OTT rights held separately?',
+    'R-08: investor_qa question preserved'
+  );
+  assert(
+    model.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Unit Pool Capacity' && l.value.includes('30 available of 40 total issued')
+    ),
+    'T-F06: must distinguish available units (30) from total issued (40)'
+  );
+  assertEqual(
+    model.sections.capitalComposition.data.totalSecuredDeclared.value,
+    3000000,
+    'Verbal 50L excluded from secured (15L + 15L = 30L)'
+  );
+  assertEqual(
+    model.sections.capitalComposition.data.totalSecuredDeclared.disclosureState,
+    'complete',
+    'R-05: complete secured disclosure state'
+  );
+  assertEqual(
+    model.sections.capitalComposition.data.remainingFundingGap.display,
+    '₹90 Lakh',
+    'R-05: uses backend CALC-14 value'
+  );
+  assertEqual(
+    model.sections.capitalComposition.data.remainingFundingGap.provenance.kind,
+    'CALCULATED',
+    'R-05: CALC-14 provenance'
+  );
+
+  // R-01: M-01 why_reasons max 4 (4 shown when 4 supplied; first 4 shown when 5 supplied)
+  const fourReasonsModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-m01-4',
+      venture_story: { why_reasons: ['Reason 1', 'Reason 2', 'Reason 3', 'Reason 4'] },
+    })
+  );
+  assertEqual(fourReasonsModel.sections.ventureOverview.data.whyReasons.length, 4, 'R-01: 4 reasons -> all 4 shown');
+  assertEqual(fourReasonsModel.sections.ventureOverview.data.whyReasons[3], 'Reason 4', 'R-01: 4th reason preserved');
+
+  const fiveReasonsModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-m01-5',
+      venture_story: { why_reasons: ['R1', 'R2', 'R3', 'R4', 'R5'] },
+    })
+  );
+  assertEqual(fiveReasonsModel.sections.ventureOverview.data.whyReasons.length, 4, 'R-01: 5 reasons -> max 4 shown');
+  assertEqual(fiveReasonsModel.sections.ventureOverview.data.whyReasons.join(','), 'R1,R2,R3,R4', 'R-01: first 4 reasons kept');
+
+  // R-02: 40 total units, no commitment info -> availability unknown, calculation disabled, total units & price shown
+  const unknownAvailUnits = baseVenture({
+    id: 'ven-unit-no-commitments',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    capital_target: 12000000,
+    ticket_min: 300000,
+    ticket_max: 3000000,
+    arrangement_details: {
+      unit_price: 300000,
+      total_units: 40,
+    },
+  });
+  assertEqual(isUnitModeEligible(unknownAvailUnits), false, 'R-02: unknown availability is not calculation-eligible');
+  const unknownAvailModel = buildUniversalVentureModel(unknownAvailUnits, { selectedUnits: 2 });
+  assertEqual(unknownAvailModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'R-02: calculation disabled');
+  assertEqual(
+    unknownAvailModel.sections.interactiveMyMoney.data.disabledReason,
+    'Unit availability not confirmed',
+    'R-02: explicit disabled reason'
+  );
+  assertEqual(unknownAvailModel.sections.interactiveMyMoney.data.bounds.totalUnits, 40, 'R-02: totalUnits preserved');
+  assertEqual(unknownAvailModel.sections.interactiveMyMoney.data.bounds.unitPriceINR, 300000, 'R-02: unitPriceINR preserved');
+  assertEqual(unknownAvailModel.sections.interactiveMyMoney.data.bounds.selectedUnits, null, 'R-02: selectedUnits null');
+  assert(
+    unknownAvailModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Total Issued Units' && l.value.includes('40')
+    ),
+    'R-02: shows total units in summaryLines'
+  );
+  assert(
+    unknownAvailModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Unit Price' && l.value.includes('3')
+    ),
+    'R-02: shows unit price in summaryLines'
+  );
+
+  // T-F06 + R-08: multi-unit eligibility with confirmed 0 commitments & missing IP -> "IP terms per definitive agreement" / MISSING
+  const smallUnit = baseVenture({
+    id: 'ven-unit-small',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    capital_target: 5000000,
+    ticket_min: 500000,
+    ticket_max: 2500000,
+    arrangement_details: {
+      unit_price: 100000,
+      total_units: 50,
+      capital_and_valuation: {
+        capital_secured_inr: { status: 'PROVIDED', value: 0 },
+      },
+    },
+  });
+  assertEqual(isUnitModeEligible(smallUnit), true, 'T-F06: unitPrice < ticket_min still eligible via multi-unit qty');
+  const smallUnitModel = buildUniversalVentureModel(smallUnit);
+  assertEqual(smallUnitModel.sections.interactiveMyMoney.data.bounds.selectedUnits, 5, 'Defaults to min 5 units');
+  assertEqual(smallUnitModel.sections.interactiveMyMoney.data.ipRightsText, null, 'T-F06: never invent missing IP terms');
+  const missingIpLine = smallUnitModel.sections.interactiveMyMoney.data.summaryLines.find(
+    (l) => l.label === 'IP Ownership / Rights'
+  );
+  assertEqual(
+    missingIpLine?.value,
+    'IP terms per definitive agreement',
+    'R-08: missing film IP defaults to IP terms per definitive agreement'
+  );
+  assertEqual(missingIpLine?.provenance.kind, 'MISSING', 'R-08: missing film IP carries MISSING provenance');
+  assert(!String(missingIpLine?.value || '').includes('0%'), 'R-08: never hardcodes 0% IP');
+
+  // T-F06: reject non-finite or non-integer selection & unit mismatch with capital target
+  const badSelModel = buildUniversalVentureModel(smallUnit, { selectedUnits: Number.POSITIVE_INFINITY });
+  assertEqual(badSelModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'T-F06: reject Infinity unit selection');
+
+  const unitMismatch = baseVenture({
+    ...smallUnit,
+    id: 'ven-unit-mismatch',
+    capital_target: 9900000, // 50 * 1L != 99L
+  });
+  const mismatchUnitModel = buildUniversalVentureModel(unitMismatch);
+  assertEqual(mismatchUnitModel.sections.interactiveMyMoney.data.arrangementKind, 'UNITS', 'T-F06: stays UNITS, does not leak to EQUITY');
+  assertEqual(mismatchUnitModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'T-F06: mismatched unit total disables calc');
+
+  // R-07 + T-F08: v2 never falls back to credit_tiers; non-v2 falls back only when investor_benefits absent; cleared [] never resurrects
+  const v2AbsentBenefits = baseVenture({
+    ...smallUnit,
+    id: 'ven-v2-absent-benefits',
+    arrangement_details: {
+      unit_price: 100000,
+      total_units: 50,
+      credit_tiers: [{ tier: 'Legacy Tier', perks: 'Must stay hidden on v2' }],
+    },
+  });
+  assertEqual(
+    extractInvestorBenefits(v2AbsentBenefits).length,
+    0,
+    'R-07: canonical v2 venture never falls back to legacy credit_tiers[]'
+  );
+
+  const v1FallbackBenefits = baseVenture({
+    id: 'ven-v1-fallback-benefits',
+    custom_answers: {},
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    arrangement_details: {
+      credit_tiers: [{ tier: 'Patron', min_investment: '₹5L', perks: 'Premiere pass' }],
+    },
+  });
+  assertEqual(
+    extractInvestorBenefits(v1FallbackBenefits).length,
+    1,
+    'R-07: non-v2 venture reads legacy credit_tiers[] when investor_benefits is absent'
+  );
+
+  const clearedBenefits = baseVenture({
+    id: 'ven-cleared-benefits',
+    custom_answers: {},
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    arrangement_details: {
+      investor_benefits: [],
+      credit_tiers: [{ tier: 'Legacy Tier', perks: 'Should stay hidden' }],
+    },
+  });
+  assertEqual(
+    extractInvestorBenefits(clearedBenefits).length,
+    0,
+    'R-07/T-F08: cleared investor_benefits [] must not resurrect legacy credit_tiers on non-v2'
+  );
+}
+
+// 2. Debt Rate Parsing (T-F01), Debt Boundary Checks (R-10), & Malabar Legacy v1.0 (R-07, R-08)
+{
+  // T-F01 rate parser tests
+  assertEqual(parseAnnualRateInput(-5).state, 'missing', 'T-F01: reject negative number');
+  assertEqual(parseAnnualRateInput('-5%').state, 'missing', 'T-F01: reject negative string');
+  assertEqual(parseAnnualRateInput('10-14% p.a.').state, 'missing', 'T-F01: reject ambiguous range');
+  assertEqual(parseAnnualRateInput('1.5% per month').state, 'missing', 'T-F01: reject monthly rate');
+  assertEqual(parseAnnualRateInput('1.5%/mo').state, 'missing', 'T-F01: reject /mo rate');
+  assertEqual(parseAnnualRateInput('12% + 2%').state, 'missing', 'T-F01: reject composite string');
+  assertEqual(parseAnnualRateInput(Number.NaN).state, 'missing', 'T-F01: reject NaN');
+  assertEqual(parseAnnualRateInput('14% p.a.').state, 'available', 'T-F01: accept explicit p.a.');
+  assertEqual(parseAnnualRateInput(0).state, 'available', 'T-F01: accept explicit 0% interest');
+
+  // R-10: 0% EMI boundary
+  const zeroInterestEmi = baseVenture({
+    id: 'ven-debt-zero',
+    proposed_arrangement: 'DEBT',
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 0, tenure_months: 10, repayment_structure_type: 'EMI_REDUCING_BALANCE' },
+      },
+    },
+  });
+  const zeroModel = buildUniversalVentureModel(zeroInterestEmi, { selectedAmountINR: 500000 });
+  assertEqual(zeroModel.sections.interactiveMyMoney.data.calculationEnabled, true, 'R-10: 0% EMI supported');
+  assertEqual(zeroModel.sections.interactiveMyMoney.data.schedule?.[0].totalINR, 50000, 'R-10: 0% EMI = 5L/10 = 50k');
+
+  // R-10: 1-month tenure boundary (EMI + SIMPLE_MONTHLY_BULLET)
+  const oneMonthEmi = baseVenture({
+    id: 'ven-debt-1mo-emi',
+    proposed_arrangement: 'DEBT',
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 12, tenure_months: 1, repayment_structure_type: 'EMI_REDUCING_BALANCE' },
+      },
+    },
+  });
+  const oneMoEmiModel = buildUniversalVentureModel(oneMonthEmi, { selectedAmountINR: 1000000 });
+  assertEqual(oneMoEmiModel.sections.interactiveMyMoney.data.calculationEnabled, true, 'R-10: 1-month EMI enabled');
+  assert(
+    (oneMoEmiModel.sections.interactiveMyMoney.data.schedule || []).every(
+      (r) => Number.isFinite(r.totalINR) && r.totalINR >= 0
+    ),
+    'R-10: 1-month EMI schedule rows finite & non-negative'
+  );
+
+  const oneMonthBullet = baseVenture({
+    id: 'ven-debt-1mo',
+    proposed_arrangement: 'DEBT',
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 12, tenure_months: 1, repayment_structure_type: 'SIMPLE_MONTHLY_BULLET' },
+      },
+    },
+  });
+  const oneMoModel = buildUniversalVentureModel(oneMonthBullet, { selectedAmountINR: 1000000 });
+  assertEqual(oneMoModel.sections.interactiveMyMoney.data.schedule?.length, 2, 'R-10: 1-month bullet emits 2 rows only');
+
+  // R-10: tiny rate boundary (0.0001% and 1e-18% must produce finite non-negative EMI, never NaN/Infinity)
+  for (const tinyRate of [0.0001, 1e-18]) {
+    const tinyRateDebt = baseVenture({
+      id: `ven-debt-tiny-${String(tinyRate)}`,
+      proposed_arrangement: 'DEBT',
+      arrangement_details: {
+        arrangement_specific: {
+          debt: { interest_rate_pct: tinyRate, tenure_months: 12, repayment_structure_type: 'EMI_REDUCING_BALANCE' },
+        },
+      },
+    });
+    const tinyModel = buildUniversalVentureModel(tinyRateDebt, { selectedAmountINR: 1200000 });
+    assertEqual(tinyModel.sections.interactiveMyMoney.data.calculationEnabled, true, `R-10: tiny rate ${tinyRate} finite`);
+    assert(
+      (tinyModel.sections.interactiveMyMoney.data.schedule || []).every(
+        (r) =>
+          Number.isFinite(r.totalINR) &&
+          r.totalINR >= 0 &&
+          (r.interestINR === undefined || (Number.isFinite(r.interestINR) && r.interestINR >= 0)) &&
+          (r.principalINR === undefined || (Number.isFinite(r.principalINR) && r.principalINR >= 0))
+      ),
+      `R-10: tiny rate ${tinyRate} produces finite non-negative schedule rows`
+    );
+  }
+
+  // R-10: very large principal boundary (finite realistic large principal passes; overflowing 1e308 disables cleanly)
+  const largeFiniteDebt = baseVenture({
+    id: 'ven-debt-large-finite',
+    proposed_arrangement: 'DEBT',
+    capital_target: 1000000000,
+    ticket_min: 100000000,
+    ticket_max: 500000000,
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 12, tenure_months: 36, repayment_structure_type: 'EMI_REDUCING_BALANCE' },
+      },
+    },
+  });
+  const largeFiniteModel = buildUniversalVentureModel(largeFiniteDebt, { selectedAmountINR: 100000000 });
+  assertEqual(largeFiniteModel.sections.interactiveMyMoney.data.calculationEnabled, true, 'R-10: ₹10Cr debt enabled');
+
+  const overflowDebt = baseVenture({
+    id: 'ven-debt-overflow',
+    proposed_arrangement: 'DEBT',
+    capital_target: 1e308,
+    ticket_min: 1e308,
+    ticket_max: 1e308,
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 100, tenure_months: 24, repayment_structure_type: 'BULLET_MATURITY' },
+      },
+    },
+  });
+  const overflowModel = buildUniversalVentureModel(overflowDebt, { selectedAmountINR: 1e308 });
+  assertEqual(overflowModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'R-10: overflowing principal disables calc');
+  assertEqual(overflowModel.sections.interactiveMyMoney.data.schedule, undefined, 'R-10: overflowing debt omits schedule');
+
+  // T-F01: Custom / non-integer tenure checks
+  const customDebt = baseVenture({
+    id: 'ven-debt-custom',
+    proposed_arrangement: 'DEBT',
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 14, tenure_months: 12, repayment_structure_type: 'CUSTOM' },
+      },
+    },
+  });
+  assertEqual(
+    buildUniversalVentureModel(customDebt).sections.interactiveMyMoney.data.schedule,
+    undefined,
+    'T-F01: CUSTOM repayment structure must not generate schedule'
+  );
+
+  // R-07 + R-08 + T-F08: Malabar legacy v1.0
+  const legacyDebt = baseVenture({
+    id: 'ven-malabar-sim',
+    proposed_arrangement: 'Structured Working Capital Debt',
+    custom_answers: { declared_monthly_revenue: 1850000 },
+    operating_track_record: {
+      annual_turnover: 22000000,
+      profitability_status: 'Operating profitable 4 years',
+      total_debt: 3500000,
+    },
+    growth_plan: {},
+    continuity_plan: {},
+    financial_records: undefined,
+    arrangement_details: {
+      instrument: 'Working Capital Note',
+      expected_return_profile: '14% illustrative coupon discussed during diligence',
+      tenure: '36 months',
+      use_of_capital: 'Cold chain upgrades (₹60,00,000), Working capital stock (₹40,00,000)',
+    },
+  });
+
+  assertEqual(isCanonicalV2Venture(legacyDebt), false, 'Malabar v1.0 check');
+  const legacyModel = buildUniversalVentureModel(legacyDebt);
+  assertEqual(legacyModel.sections.interactiveMyMoney.data.arrangementKind, 'LEGACY_V1', 'Legacy adapter');
+  assertEqual(legacyModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'Legacy calc off');
+  assertEqual(legacyModel.sections.interactiveMyMoney.data.schedule, undefined, 'Legacy no fake schedule');
+  assertEqual(
+    legacyModel.sections.businessPerformance.data.legacySnapshot?.label,
+    'Founder-reported legacy snapshot',
+    'R-08: Legacy snapshot label'
+  );
+  assertEqual(legacyModel.sections.useOfFunds.data.estimatedFromLegacy, true, 'Estimated legacy alloc flag');
+  assertEqual(legacyModel.sections.useOfFunds.data.allocationItems.length, 2, 'R-08: Parsed legacy alloc count');
+
+  // R-07: Canonical v2 venture with no periods must NEVER fall back to legacy financial snapshot
+  const v2NoPeriods = baseVenture({
+    id: 'ven-v2-no-legacy-snap',
+    custom_answers: { schema_version: '2.0', declared_monthly_revenue: 999999 },
+    operating_track_record: { schema_version: '2.0', annual_turnover: 55000000 },
+  });
+  assertEqual(
+    buildUniversalVentureModel(v2NoPeriods).sections.businessPerformance.data.legacySnapshot,
+    null,
+    'R-07: canonical v2 never falls back to legacy performance snapshot'
+  );
+}
+
+// 3. Equity Contract Gating (R-04) & Partial Buyout Contract Gating (R-03)
+{
+  // R-04: No explicit primary-issuance + uniform-pricing field exists -> keep disabled, show valuation/dilution
+  const eqValid = baseVenture({
+    id: 'ven-eq-valid',
+    proposed_arrangement: 'Private Equity Direct Issue',
+    capital_target: 10000000,
+    ticket_min: 1000000,
+    ticket_max: 5000000,
+    arrangement_details: {
+      arrangement_specific: {
+        equity: { pre_money_valuation_inr: 40000000, primary_dilution_pct: 20 },
+      },
+    },
+  });
+  const validModel = buildUniversalVentureModel(eqValid, { selectedAmountINR: 2500000 });
+  assertEqual(validModel.sections.interactiveMyMoney.data.arrangementKind, 'EQUITY', 'Equity kind');
+  assertEqual(
+    validModel.sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'R-04: disabled until primary issuance & uniform terms field exists in contract'
+  );
+  assertEqual(
+    validModel.sections.interactiveMyMoney.data.disabledReason,
+    'Primary issuance and uniform terms not confirmed',
+    'R-04: explicit disabled reason'
+  );
+  assertEqual(validModel.sections.interactiveMyMoney.data.mismatchFlag ?? null, null, 'R-08: No mismatch on consistent terms');
+  assert(
+    validModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Founder Pre-Money Valuation' && l.provenance.kind === 'FOUNDER_REPORTED'
+    ),
+    'R-04: still displays founder-reported valuation'
+  );
+  assert(
+    validModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Founder Stated Primary Dilution' && l.value === '20%'
+    ),
+    'R-04: still displays founder-reported dilution'
+  );
+  assert(
+    !validModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Implied Investor Equity Stake'
+    ),
+    'R-04: must not compute implied investor equity %'
+  );
+
+  // R-08: Equity valuation-vs-dilution mismatch check restored
+  const eqMismatch = baseVenture({
+    ...eqValid,
+    id: 'ven-eq-mismatch',
+    arrangement_details: {
+      arrangement_specific: {
+        equity: { pre_money_valuation_inr: 40000000, primary_dilution_pct: 35 },
+      },
+    },
+  });
+  const mismatchModel = buildUniversalVentureModel(eqMismatch, { selectedAmountINR: 2500000 });
+  assertEqual(mismatchModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'R-08: Mismatch disables calc');
+  assert(
+    Boolean(mismatchModel.sections.interactiveMyMoney.data.mismatchFlag?.includes('mismatch')),
+    'R-08: Mismatch message reported'
+  );
+
+  // T-F02: reject convertible / SAFE / secondary under primary issuance formula
+  const safeEq = baseVenture({
+    ...eqValid,
+    id: 'ven-eq-safe',
+    arrangement_details: {
+      arrangement_specific: {
+        equity: { instrument: 'SAFE Note', pre_money_valuation_inr: 40000000 },
+      },
+    },
+  });
+  assertEqual(
+    buildUniversalVentureModel(safeEq).sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'T-F02: SAFE/Convertible must disable primary equity formula'
+  );
+
+  // R-03: Partial Buyout keeps totals reconciliation + displays split & stake, disables individual allocation
+  const pbExactWithZeroPrimary = baseVenture({
+    id: 'ven-pb-valid',
+    proposed_arrangement: 'Partial Buyout + Expansion',
+    capital_target: 10000000,
+    ticket_min: 1000000,
+    ticket_max: 5000000,
+    arrangement_details: {
+      arrangement_specific: {
+        partial_buyout: { primary_capex_inr: 0, secondary_buyout_inr: 10000000, buyout_stake_pct: 20 },
+      },
+    },
+  });
+  const pbModel = buildUniversalVentureModel(pbExactWithZeroPrimary, { selectedAmountINR: 2000000 });
+  assertEqual(pbModel.sections.interactiveMyMoney.data.arrangementKind, 'PARTIAL_BUYOUT', 'Partial buyout kind');
+  assertEqual(
+    pbModel.sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'R-03: individual allocation disabled pending uniform-allocation contract field'
+  );
+  assertEqual(
+    pbModel.sections.interactiveMyMoney.data.disabledReason,
+    'Individual allocation basis not confirmed',
+    'R-03: explicit disabled reason'
+  );
+  assertEqual(pbModel.sections.interactiveMyMoney.data.mismatchFlag ?? null, null, 'R-03: reconciled totals have no mismatch');
+  assert(
+    pbModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Total Buyout Stake Offered' && l.value === '20.00%'
+    ),
+    'R-03: displays declared buyout stake'
+  );
+  assert(
+    pbModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Company Primary Capex Pool' && l.value.includes('0.0%')
+    ),
+    'R-03: displays declared primary split'
+  );
+  assert(
+    pbModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label === 'Founder/Seller Secondary Pool' && l.value.includes('100.0%')
+    ),
+    'R-03: displays declared secondary split'
+  );
+  assert(
+    !pbModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label.includes('Your Capital to') || l.label.includes('Indicative Pro-Rata')
+    ),
+    'R-03: must not compute individual proportional split'
+  );
+
+  const pbMismatch = baseVenture({
+    ...pbExactWithZeroPrimary,
+    id: 'ven-pb-mismatch',
+    arrangement_details: {
+      arrangement_specific: {
+        partial_buyout: { primary_capex_inr: 4000000, secondary_buyout_inr: 4000000, buyout_stake_pct: 20 },
+      },
+    },
+  });
+  const pbMismatchModel = buildUniversalVentureModel(pbMismatch, { selectedAmountINR: 2000000 });
+  assertEqual(
+    pbMismatchModel.sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'T-F03: inconsistent primary+secondary sum MUST disable simulation'
+  );
+  assertEqual(
+    pbMismatchModel.sections.interactiveMyMoney.data.disabledReason,
+    'Allocation terms inconsistent with capital target',
+    'R-03: totals reconciliation mismatch preserved'
+  );
+}
+
+// 4. Revenue-share venture (R-10 gross/net gating + PRO_RATA_BY_COMMITMENT vs FIXED_POOL)
+{
+  const rsMissingBasis = baseVenture({
+    id: 'ven-rs-no-basis',
+    proposed_arrangement: 'Revenue Share Note',
+    capital_target: 10000000,
+    ticket_min: 500000,
+    ticket_max: 2500000,
+    arrangement_details: {
+      arrangement_specific: {
+        revenue_share: {
+          revenue_share_pct: 8,
+          pool_allocation_basis: 'PRO_RATA_BY_COMMITMENT',
+          payout_cap_multiple: 1.5,
+        },
+      },
+    },
+  });
+  const missingBasisModel = buildUniversalVentureModel(rsMissingBasis, { selectedAmountINR: 2000000 });
+  assertEqual(missingBasisModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'R-10: missing gross/net disables RS');
+  assertEqual(
+    missingBasisModel.sections.interactiveMyMoney.data.disabledReason,
+    'Revenue basis (gross/net) not confirmed',
+    'R-10: explicit missing basis reason'
+  );
+
+  const rsProRata = baseVenture({
+    ...rsMissingBasis,
+    id: 'ven-rs-prorata',
+    arrangement_details: {
+      arrangement_specific: {
+        revenue_share: {
+          revenue_share_pct: 8,
+          pool_allocation_basis: 'PRO_RATA_BY_COMMITMENT',
+          gross_vs_net_basis: 'GROSS',
+          payout_cap_multiple: 1.5,
+        },
+      },
+    },
+  });
+  const proModel = buildUniversalVentureModel(rsProRata, { selectedAmountINR: 2000000 });
+  assertEqual(proModel.sections.interactiveMyMoney.data.calculationEnabled, true, 'Pro-rata RS calc on');
+  assert(
+    proModel.sections.interactiveMyMoney.data.summaryLines.some(
+      (l) => l.label.includes('Investor Revenue Share') && l.value.includes('1.6000%')
+    ),
+    'R-08: Pro-rata investor RS share computed accurately'
+  );
+
+  const rsFixed = baseVenture({
+    ...rsProRata,
+    id: 'ven-rs-fixed',
+    arrangement_details: {
+      arrangement_specific: {
+        revenue_share: {
+          revenue_share_pct: 8,
+          pool_allocation_basis: 'FIXED_POOL',
+          gross_vs_net_basis: 'NET',
+          payout_cap_multiple: 1.5,
+        },
+      },
+    },
+  });
+  const nonProModel = buildUniversalVentureModel(rsFixed, { selectedAmountINR: 2000000 });
+  assertEqual(nonProModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'Fixed RS pool calc off');
+  assertEqual(
+    nonProModel.sections.interactiveMyMoney.data.disabledReason,
+    'Terms require confirmation for individual share',
+    'R-08: Non pro-rata explicit message'
+  );
+}
+
+// 5. Hybrid venture (T-F04/T-F05: strict validation, reconcile total, unblended tranches, disable unapproved pro-rata)
+{
+  const hybrid = baseVenture({
+    id: 'ven-hybrid',
+    proposed_arrangement: 'Hybrid Debt + Revenue Share',
+    capital_target: 10000000,
+    ticket_min: 1000000,
+    ticket_max: 5000000,
+    arrangement_details: {
+      funding_components: [
+        {
+          component_name: 'Senior Debt Tranche',
+          instrument_type: 'DEBT',
+          amount_inr: 6000000,
+          rate_pct: 12,
+          tenure_months: 24,
+          payment_priority: 1,
+        },
+        {
+          component_name: 'Revenue Kicker Tranche',
+          instrument_type: 'REVENUE_SHARE',
+          amount_inr: 4000000,
+          revenue_share_pct: 3,
+          payment_priority: 2,
+        },
+      ],
+    },
+  });
+  const hybridModel = buildUniversalVentureModel(hybrid, { selectedAmountINR: 2000000 });
+  assertEqual(hybridModel.sections.interactiveMyMoney.data.tranches?.length, 2, 'Two tranches displayed');
+  assertEqual(
+    hybridModel.sections.interactiveMyMoney.data.tranches?.[0].allocatedINR,
+    null,
+    'T-F04/T-F05: do not distribute investor amount pro-rata without canonical allocation rule'
+  );
+  assertEqual(hybridModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'T-F04/T-F05: disabled pending rule');
+
+  // R-08: empty funding_components[] disabled with explicit reason
+  const hybridMissing = baseVenture({
+    ...hybrid,
+    id: 'ven-hybrid-empty',
+    arrangement_details: { funding_components: [] },
+  });
+  const hybridDisabled = buildUniversalVentureModel(hybridMissing);
+  assertEqual(hybridDisabled.sections.interactiveMyMoney.data.calculationEnabled, false, 'R-08: Empty hybrid disabled');
+  assertEqual(
+    hybridDisabled.sections.interactiveMyMoney.data.disabledReason,
+    'Terms pending founder disclosure',
+    'R-08: Empty hybrid reason'
+  );
+
+  // T-F04/T-F05: invalid tranche must NEVER be silently dropped
+  const hybridBadTranche = baseVenture({
+    ...hybrid,
+    id: 'ven-hybrid-bad-tranche',
+    arrangement_details: {
+      funding_components: [
+        { component_name: 'Tranche A', instrument_type: 'DEBT', amount_inr: 6000000 },
+        { component_name: 'Tranche B', instrument_type: 'EQUITY', amount_inr: null },
+      ],
+    },
+  });
+  const badTrancheModel = buildUniversalVentureModel(hybridBadTranche);
+  assertEqual(badTrancheModel.sections.interactiveMyMoney.data.tranches, undefined, 'T-F04: invalid tranche fails whole hybrid');
+  assert(
+    Boolean(badTrancheModel.sections.interactiveMyMoney.data.disabledReason?.includes('invalid or incomplete tranche')),
+    'T-F04: explicit invalid tranche error'
+  );
+
+  // T-F04/T-F05: sum != capital_target disables cleanly with mismatchFlag
+  const hybridSumMismatch = baseVenture({
+    ...hybrid,
+    id: 'ven-hybrid-mismatch',
+    capital_target: 15000000,
+  });
+  const sumMismatchModel = buildUniversalVentureModel(hybridSumMismatch);
+  assertEqual(sumMismatchModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'T-F04: mismatch disables');
+  assert(
+    Boolean(sumMismatchModel.sections.interactiveMyMoney.data.mismatchFlag?.includes('differs from external capital target')),
+    'T-F04: explicit mismatchFlag'
+  );
+}
+
+// 6. Pre-revenue venture, money helper validation (R-06), Capital Composition CALC-14 (R-05), & cleared canonical fields (R-07/T-F08)
+{
+  const preRev = baseVenture({
+    id: 'ven-prerev',
+    proposed_arrangement: 'Early Seed Equity',
+    financial_records: {
+      periods: [
+        {
+          period: 'FY 2025-26',
+          period_type: 'FULL_FY',
+          period_end: '2026-03-31',
+          data_classification: 'HISTORICAL',
+          revenue_inr: { status: 'NOT_APPLICABLE', value: null, na_reason: 'Pre-revenue R&D phase' },
+          direct_costs_inr: { status: 'PROVIDED', value: 0 },
+          fixed_opex_inr: { status: 'PROVIDED', value: 0 },
+          variable_opex_inr: { status: 'PROVIDED', value: 0 },
+          ebitda_inr: { status: 'PROVIDED', value: 0 },
+          interest_expense_inr: { status: 'PROVIDED', value: 0 },
+          net_profit_inr: { status: 'PROVIDED', value: 0 },
+          operating_cash_flow_inr: { status: 'PROVIDED', value: 0 },
+        },
+      ],
+    },
+    arrangement_details: {
+      arrangement_specific: {
+        equity: { pre_money_valuation_inr: 30000000, primary_dilution_pct: 25 },
+      },
+      returns: {
+        payout_timeline: { is_exit_dependent: false },
+        additional_capital_obligations: { has_obligations: false },
+      },
+    },
+    venture_story: {
+      governance_risk_exit: {
+        legal_disputes: { pending_litigation: false },
+        risk_register: [],
+      },
+    },
+  });
+
+  const model = buildUniversalVentureModel(preRev);
+  const fy = model.sections.businessPerformance.data.periods[0];
+  assertEqual(fy.revenue.state, 'not_applicable', 'N/A state preserved');
+  assertEqual(fy.revenue.naReason, 'Pre-revenue R&D phase', 'N/A reason preserved');
+  assertEqual(fy.ebitda.numericValue, 0, 'Real zero EBITDA preserved');
+  assertEqual(
+    model.sections.trustEvidenceAndRisks.data.legalDisputes.pendingLitigationState.label,
+    'No pending litigation disclosed',
+    'R-08: Real false pending_litigation preserved'
+  );
+  assertEqual(model.sections.followYourMoney.data.additionalCapitalObligations.hasObligations, false, 'Real false obligations');
+  assertEqual(model.sections.followYourMoney.data.payoutTimeline.isExitDependent, false, 'R-08: Real false exit dep');
+  assertEqual(formatOptionalINR(0), '₹0', 'formatOptionalINR(0)');
+  assertEqual(resolveBooleanStateDisplay(false).state, 'available', 'boolean false state');
+  assertEqual(resolveMoneyFieldDisplay({ status: 'PROVIDED', value: 0 }).numericValue, 0, 'money field 0');
+
+  // R-06: strict money display helpers (valid Indian/international vs malformed strings & non-finite numbers)
+  assertEqual(parseStrictFormattedMoneyNumber('10,00,000'), 1000000, 'R-06: Indian comma grouping accepted');
+  assertEqual(parseStrictFormattedMoneyNumber('1,234,567.50'), 1234567.5, 'R-06: International comma grouping accepted');
+  assertEqual(resolveMoneyFieldDisplay({ status: 'PROVIDED', value: '25,00,000' }).state, 'available', 'R-06: valid Indian string available');
+  for (const badMoney of ['1,2,,3', '12abc', '', '   ', '1,23,4', 'NaN', Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const res = resolveMoneyFieldDisplay({ status: 'PROVIDED', value: badMoney as unknown as string });
+    assertEqual(res.state, 'missing', `R-06: malformed "${String(badMoney)}" must be missing, never available`);
+    assertEqual(res.numericValue, null, `R-06: malformed "${String(badMoney)}" numericValue is null`);
+    assertEqual(formatMoneyINRDisplay({ status: 'PROVIDED', value: badMoney as unknown as string }), 'Not Available', `R-06: formatMoneyINRDisplay rejects "${String(badMoney)}"`);
+  }
+
+  // R-05: Capital composition CALC-14 & partial disclosure tests
+  // 1) Missing backend metric (must NOT compute frontend fallback extTarget - totalSecured)
+  const capMissingMetric = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-cap-missing-metric',
+      capital_target: 10000000,
+      arrangement_details: {
+        capital_and_valuation: {
+          funding_mix: {
+            cash_received_inr: { status: 'PROVIDED', value: 2000000 },
+            signed_commitments_inr: { status: 'PROVIDED', value: 1000000 },
+          },
+        },
+      },
+    })
+  );
+  assertEqual(capMissingMetric.sections.capitalComposition.data.remainingFundingGap.display, 'Not Available', 'R-05: missing CALC-14 never falls back');
+  assertEqual(capMissingMetric.sections.capitalComposition.data.remainingFundingGap.provenance.kind, 'MISSING', 'R-05: missing CALC-14 provenance');
+
+  // 2) Insufficient inputs / invalid inputs backend metric -> never replaced with frontend fallback
+  const capInsuffMetric = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-cap-insuff-metric',
+      capital_target: 10000000,
+      arrangement_details: {
+        capital_and_valuation: {
+          capital_secured_inr: { status: 'PROVIDED', value: 4000000 },
+        },
+      },
+      calculated_metrics: {
+        schema_version: '2.0',
+        metrics: {
+          remaining_capital_requirement_inr: makeCalc14('INSUFFICIENT_INPUTS', null),
+        },
+      },
+    })
+  );
+  assertEqual(capInsuffMetric.sections.capitalComposition.data.remainingFundingGap.display, 'Insufficient Inputs', 'R-05: INSUFFICIENT_INPUTS preserved');
+  assertEqual(capInsuffMetric.sections.capitalComposition.data.remainingFundingGap.provenance.kind, 'MISSING', 'R-05: INSUFFICIENT_INPUTS provenance');
+
+  // 3) Restricted backend metric -> restricted state, no fallback
+  const capRestrictedMetric = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-cap-restricted-metric',
+      capital_target: 10000000,
+      arrangement_details: {
+        capital_and_valuation: {
+          capital_secured_inr: { status: 'PROVIDED', value: 4000000 },
+        },
+      },
+      calculated_metrics: {
+        schema_version: '2.0',
+        metrics: {
+          remaining_capital_requirement_inr: makeCalc14('REDACTED_PRE_CONSENT', null, 'POST_CONSENT'),
+        },
+      },
+    })
+  );
+  assertEqual(capRestrictedMetric.sections.capitalComposition.status, 'restricted', 'R-05: restricted CALC-14 restricts S5');
+  assertEqual(capRestrictedMetric.sections.capitalComposition.data.remainingFundingGap.display, 'Disclosed Post-Consent', 'R-05: restricted CALC-14 text');
+  assertEqual(capRestrictedMetric.sections.capitalComposition.data.remainingFundingGap.provenance.kind, 'RESTRICTED', 'R-05: restricted CALC-14 provenance');
+
+  // 4) Partial secured-capital disclosure (cash_received provided, signed_commitments missing)
+  const capPartialDisclosure = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-cap-partial',
+      capital_target: 10000000,
+      arrangement_details: {
+        capital_and_valuation: {
+          funding_mix: {
+            cash_received_inr: { status: 'PROVIDED', value: 1500000 },
+            signed_commitments_inr: { status: 'NOT_AVAILABLE', value: null },
+          },
+        },
+      },
+      calculated_metrics: {
+        schema_version: '2.0',
+        metrics: {
+          remaining_capital_requirement_inr: makeCalc14('INSUFFICIENT_INPUTS', null),
+        },
+      },
+    })
+  );
+  assertEqual(capPartialDisclosure.sections.capitalComposition.status, 'partial', 'R-05: partial disclosure sets S5 partial');
+  assertEqual(capPartialDisclosure.sections.capitalComposition.data.totalSecuredDeclared.disclosureState, 'partial', 'R-05: partial disclosure state');
+  assertEqual(capPartialDisclosure.sections.capitalComposition.data.totalSecuredDeclared.value, null, 'R-05: partial mix does not fabricate total');
+  assert(
+    Boolean(capPartialDisclosure.sections.capitalComposition.data.totalSecuredDeclared.partialDisclosureNote),
+    'R-05: partial disclosure note provided'
+  );
+
+  // T-F08: intentionally cleared canonical arrays on non-v2 deal must not resurrect v1 fields
+  const clearedNonV2 = baseVenture({
+    id: 'ven-cleared-v2-arrays',
+    operating_track_record: { annual_financials: [], product_lines: [{ name: 'Old Line', annual_revenue_inr: 500000 }] },
+    growth_plan: { market_model: { revenue_breakdown: [] } },
+    continuity_plan: {},
+    custom_answers: {},
+    financial_records: { annual_turnover: 9999999 },
+    arrangement_details: {
+      use_of_capital: 'Old Capex (₹50,00,000)',
+      capital_and_valuation: { capital_allocation_items: [] },
+    },
+  });
+  const clearedModel = buildUniversalVentureModel(clearedNonV2);
+  assertEqual(clearedModel.sections.businessPerformance.data.legacySnapshot, null, 'T-F08: cleared annual_financials [] blocks legacy snapshot');
+  assertEqual(clearedModel.sections.useOfFunds.data.allocationItems.length, 0, 'T-F08: cleared capital_allocation_items [] blocks legacy use_of_capital');
+  assertEqual(clearedModel.sections.revenueEcosystem.data.revenueBreakdown.length, 0, 'T-F08: cleared revenue_breakdown [] blocks product_lines');
+}
+
+// 7. Missing tickets venture
+{
+  const noTickets = baseVenture({
+    id: 'ven-no-tickets',
+    ticket_min: null,
+    ticket_max: null,
+    proposed_arrangement: 'Structured Debt',
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 14, tenure_months: 24, repayment_structure_type: 'EMI_REDUCING_BALANCE' },
+      },
+    },
+  });
+  const model = buildUniversalVentureModel(noTickets);
+  assertEqual(model.sections.interactiveMyMoney.data.calculationEnabled, false, 'Missing tickets disables My Money');
+  assertEqual(model.sections.interactiveMyMoney.data.mode, 'DISABLED', 'R-08: Mode disabled');
+  assertEqual(model.sections.interactiveMyMoney.data.disabledReason, 'Terms pending founder disclosure', 'R-08: Explicit reason');
+  assertEqual(model.sections.interactiveMyMoney.data.provenance.kind, 'MISSING', 'T-F07: Missing provenance distinct from Restricted');
+}
+
+// 8. Confidentiality isolation & restricted vs missing provenance (T-F07 & R-08)
+{
+  const redactedMoneyField = { status: 'REDACTED_PRE_CONSENT', value: null } as unknown as MoneyINRField;
+  const unrelatedRedactedDebt = baseVenture({
+    id: 'ven-redacted-unrelated',
+    proposed_arrangement: 'Structured Debt',
+    operating_track_record: {
+      schema_version: '2.0',
+      current_position: {
+        scheduled_debt_repayments: { status: 'NOT_AVAILABLE', redacted: true },
+      },
+    },
+    growth_plan: {
+      schema_version: '2.0',
+      growth_drivers: {
+        scenarios: { redacted: true, note: 'Disclosed post-consent' },
+      },
+    },
+    continuity_plan: {
+      schema_version: '2.0',
+      founder_governance: {
+        founder_ownership_redacted: true,
+        founder_ownership_pct: null,
+      },
+    },
+    arrangement_details: {
+      arrangement_specific: {
+        debt: { interest_rate_pct: 14, tenure_months: 24, repayment_structure_type: 'EMI_REDUCING_BALANCE' },
+      },
+      capital_and_valuation: {
+        cap_table_redacted: true,
+        partial_funding_redacted: true,
+        deployment_milestones_redacted: true,
+        funding_mix: {
+          cash_received_inr: redactedMoneyField,
+        },
+      },
+      returns: {
+        downside_redacted: true,
+        additional_capital_obligations: {
+          redacted: true,
+          amount_inr: redactedMoneyField,
+        },
+      },
+    },
+    venture_story: {
+      governance_risk_exit: {
+        exit_conditions_redacted: true,
+        legal_disputes: { pending_litigation: true, details_redacted: true },
+      },
+    },
+  });
+
+  const modelUnrelated = buildUniversalVentureModel(unrelatedRedactedDebt);
+  assertEqual(modelUnrelated.sections.businessPerformance.status, 'restricted', 'R-08: S3 restricted');
+  assertEqual(modelUnrelated.sections.marketAndGrowth.status, 'restricted', 'R-08: S4 restricted');
+  assertEqual(modelUnrelated.sections.capitalComposition.status, 'restricted', 'R-08: S5 restricted');
+  assertEqual(modelUnrelated.sections.useOfFunds.status, 'restricted', 'R-08: S6 restricted');
+  assertEqual(modelUnrelated.sections.followYourMoney.status, 'restricted', 'R-08: S8 restricted');
+  assertEqual(modelUnrelated.sections.returnsAndDownside.status, 'restricted', 'R-08: S10 restricted');
+  assertEqual(modelUnrelated.sections.founderAndTeam.status, 'restricted', 'R-08: S11 restricted');
+  assertEqual(modelUnrelated.sections.investorRightsAndExit.status, 'restricted', 'R-08: S13 restricted');
+  assertEqual(modelUnrelated.sections.trustEvidenceAndRisks.status, 'restricted', 'R-08: S14 restricted');
+  assertEqual(modelUnrelated.sections.trustEvidenceAndRisks.data.legalDisputes.detailsRedacted, true, 'R-08: S14 detailsRedacted');
+  assertEqual(
+    modelUnrelated.sections.interactiveMyMoney.data.calculationEnabled,
+    true,
+    'T-F07: unrelated cap_table/obligations redaction MUST NOT disable Structured Debt calculation'
+  );
+
+  // Now redact a contributing calculation input -> My Money must disable with RESTRICTED provenance
+  const inputRedacted = baseVenture({
+    id: 'ven-redacted-input',
+    proposed_arrangement: 'Structured Debt',
+    arrangement_details: {
+      arrangement_specific: {
+        debt: {
+          interest_rate_pct: redactedMoneyField as unknown as number,
+          tenure_months: 24,
+          repayment_structure_type: 'EMI_REDUCING_BALANCE',
+        },
+      },
+    },
+  });
+  const modelInputRedacted = buildUniversalVentureModel(inputRedacted);
+  assertEqual(modelInputRedacted.sections.interactiveMyMoney.status, 'restricted', 'R-08: S7 restricted when rate redacted');
+  assertEqual(modelInputRedacted.sections.interactiveMyMoney.data.calculationEnabled, false, 'R-08: S7 disabled when input redacted');
+  assertEqual(modelInputRedacted.sections.interactiveMyMoney.data.provenance.kind, 'RESTRICTED', 'T-F07: distinct RESTRICTED provenance');
+}
+
+console.log('verifyUniversalModel: ALL 8 SCENARIOS PASSED');
