@@ -1,3 +1,7 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from fastapi import HTTPException
 import pytest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -5,7 +9,19 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.services.financial_metrics_service import parse_experience_years_input
+from app.api.onboarding import (
+    ANALYZE_RATE_LIMIT_MAX_REQUESTS,
+    ANALYZE_RATE_LIMIT_WINDOW_SECONDS,
+    _ANALYZE_MAX_TRACKED_KEYS,
+    _analyze_rate_buckets,
+    _enforce_analyze_rate_limit,
+    reset_analyze_rate_limits,
+)
+from app.services.financial_metrics_service import (
+    parse_experience_years_input,
+    parse_non_negative_percentage,
+    parse_positive_finite_inr,
+)
 from app.api.auth import create_local_token, hash_password
 from app.main import app
 from app.models.database import Base, get_db
@@ -1334,3 +1350,998 @@ def test_f01_f04_experience_validation_and_authoritative_bucket(isolated_track1_
     assert isolated_track1_client.patch("/api/onboarding/founder-profile", json={"experience_years": 5}, headers=rev_hdr).status_code == 403
     assert isolated_track1_client.post("/api/onboarding/submit", json={"answers": {**base_answers, "experience_years": 5}}, headers=inv_hdr).status_code == 403
     assert isolated_track1_client.post("/api/onboarding/submit", json={"venture_id": v_no_exp_id, "answers": {**base_answers, "experience_years": 5}}, headers=f2_hdr).status_code == 403
+
+
+def test_f02_f03_f05_capital_ticket_and_analyze_security(isolated_track1_client, monkeypatch):
+    """Verify F-02 capital integrity, non-conflicting F-03 floor/ticket bounds, and F-05 analyze auth/size/rate-limit."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+    f2_hdr = _auth_header("usr-t1-founder-2", "FOUNDER")
+    inv_hdr = _auth_header("usr-t1-investor", "INVESTOR")
+    rev_hdr = _auth_header("usr-t1-reviewer", "REVIEWER")
+
+    reset_analyze_rate_limits()
+    try:
+        # F-05: Unauthenticated (401) & non-Founder roles (403) rejected; authenticated Founder allowed (200)
+        assert isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}).status_code == 401
+        assert isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}, headers=inv_hdr).status_code == 403
+        assert isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}, headers=rev_hdr).status_code == 403
+
+        # Request-size protections: > 60 keys -> 422, > 32KB JSON -> 422, Content-Length > 65536 -> 413
+        assert (
+            isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                json={"answers": {f"k_{i}": i for i in range(65)}},
+                headers=f1_hdr,
+            ).status_code
+            == 422
+        )
+        assert (
+            isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                json={"answers": {"oversized_note": "x" * 33000}},
+                headers=f1_hdr,
+            ).status_code
+            == 422
+        )
+        assert (
+            isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                json={"answers": {"ok": 1}},
+                headers={**f1_hdr, "Content-Length": "70000"},
+            ).status_code
+            == 413
+        )
+        # Actual body > 65536 bytes with falsified small Content-Length must ALSO be rejected (413)
+        spoofed_oversized_body = json.dumps({"answers": {}, "extra_pad": "y" * 70000}).encode("utf-8")
+        assert (
+            isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                content=spoofed_oversized_body,
+                headers={
+                    **f1_hdr,
+                    "Content-Type": "application/json",
+                    "Content-Length": "12",
+                },
+            ).status_code
+            == 413
+        )
+
+        # F-02: Missing, null, and empty capital must NOT fabricate ₹10L in /analyze
+        for empty_ans in ({}, {"capital_target": None}, {"capital_target": ""}, {"capital_target": "   "}):
+            ana_missing = isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                json={"answers": empty_ans},
+                headers=f1_hdr,
+            )
+            assert ana_missing.status_code == 200
+            blocks = ana_missing.json()["prefilled_story_blocks"]
+            assert blocks["capital_target"] is None
+            assert blocks["capital_target_status"] == "MISSING_INPUT"
+            assert ana_missing.json()["ticket_guardrail"] is None
+
+        # Advisory guardrail for < ₹10L still functions on /analyze
+        ana_low = isolated_track1_client.post(
+            "/api/onboarding/analyze",
+            json={"answers": {"capital_target": 500000}},
+            headers=f1_hdr,
+        )
+        assert ana_low.status_code == 200
+        assert ana_low.json()["prefilled_story_blocks"]["capital_target"] == 500000.0
+        assert ana_low.json()["ticket_guardrail"]["triggered"] is True
+
+        # Malformed, zero, negative, boolean, NaN, and infinity rejected cleanly (422, never 500) on /analyze
+        reset_analyze_rate_limits()
+        for bad_cap in ("abc", 0, "0", -500000, True, False, "NaN", "inf", "-inf", "Infinity"):
+            assert (
+                isolated_track1_client.post(
+                    "/api/onboarding/analyze",
+                    json={"answers": {"capital_target": bad_cap}},
+                    headers=f1_hdr,
+                ).status_code
+                == 422
+            )
+        for non_finite in (float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(ValueError):
+                parse_positive_finite_inr(non_finite, field_name="capital_target")
+
+        # F-05 Rate limiting: threshold (10/window) -> HTTP 429 with Retry-After, per-user isolation, and recovery
+        reset_analyze_rate_limits()
+        fake_clock = [1000.0]
+        monkeypatch.setattr("app.api.onboarding.time.monotonic", lambda: fake_clock[0])
+
+        for _ in range(ANALYZE_RATE_LIMIT_MAX_REQUESTS):
+            r_ok = isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}, headers=f1_hdr)
+            assert r_ok.status_code == 200
+
+        r_blocked = isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}, headers=f1_hdr)
+        assert r_blocked.status_code == 429
+        assert int(r_blocked.headers["Retry-After"]) >= 1
+
+        # Different founder's bucket remains unaffected
+        assert isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}, headers=f2_hdr).status_code == 200
+
+        # Window expiry restores access cleanly
+        fake_clock[0] += ANALYZE_RATE_LIMIT_WINDOW_SECONDS + 1.0
+        assert isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}, headers=f1_hdr).status_code == 200
+
+        # F-05 Concurrency & Bounded Storage checks (test _enforce_analyze_rate_limit directly across threads
+        # to avoid sharing a single non-thread-safe in-memory SQLite TestClient Session in get_current_user)
+        reset_analyze_rate_limits()
+        monkeypatch.setattr("app.api.onboarding.time.monotonic", lambda: 2000.0)
+
+        def _hit_limiter(_: int) -> int:
+            try:
+                _enforce_analyze_rate_limit("user:concurrent-founder")
+                return 200
+            except HTTPException as exc:
+                return exc.status_code
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            concurrent_statuses = list(pool.map(_hit_limiter, range(15)))
+        assert concurrent_statuses.count(200) == ANALYZE_RATE_LIMIT_MAX_REQUESTS
+        assert concurrent_statuses.count(429) == 5
+
+        reset_analyze_rate_limits()
+        now_clock = [3000.0]
+        monkeypatch.setattr("app.api.onboarding.time.monotonic", lambda: now_clock[0])
+        for i in range(_ANALYZE_MAX_TRACKED_KEYS + 100):
+            _enforce_analyze_rate_limit(f"user:churn-{i}")
+        assert len(_analyze_rate_buckets) <= _ANALYZE_MAX_TRACKED_KEYS
+        now_clock[0] += ANALYZE_RATE_LIMIT_WINDOW_SECONDS + 5.0
+        _enforce_analyze_rate_limit("user:after-expiry")
+        assert len(_analyze_rate_buckets) == 1
+
+        # F-02 & F-03 on /submit: Reject missing, malformed, zero, negative, boolean, non-finite, and < ₹10L with ZERO DB mutations
+        base_valid = {
+            "role_archetype": "Business owner",
+            "experience_years": 4,
+            "core_expertise": ["Operations"],
+            "continuity_backup_plan": "Trained Manager",
+            "three_year_goal": "Scale capacity",
+            "biggest_bottleneck": "Equipment capital",
+            "capital_target": 1000000,
+            "proposed_arrangement": "DEBT",
+            "sector": "MANUFACTURING",
+            "location": "Pune",
+            "stage": "EARLY_OPERATIONS",
+            "company_name": "Closure Test Ventures",
+        }
+        for bad_sub_ans in (
+            {"role_archetype": "Business owner", "experience_years": 4, "proposed_arrangement": "DEBT"},
+            {**base_valid, "capital_target": None},
+            {**base_valid, "capital_target": ""},
+            {**base_valid, "capital_target": "abc"},
+            {**base_valid, "capital_target": 0},
+            {**base_valid, "capital_target": -250000},
+            {**base_valid, "capital_target": True},
+            {**base_valid, "capital_target": False},
+            {**base_valid, "capital_target": "NaN"},
+            {**base_valid, "capital_target": "inf"},
+            {**base_valid, "capital_target": 500000},  # below ₹10L platform floor at submission
+        ):
+            r_bad_sub = isolated_track1_client.post(
+                "/api/onboarding/submit",
+                json={"answers": bad_sub_ans},
+                headers=f1_hdr,
+            )
+            assert r_bad_sub.status_code == 422
+
+        # Zero DB mutations after failed /submit attempts
+        assert isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).status_code == 404
+        assert isolated_track1_client.get("/api/ventures/me", headers=f1_hdr).json() == []
+
+        # Exact ₹10,00,000 accepted on /submit WITHOUT fabricating ticket_min or ticket_max
+        r_exact_10l = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            json={"answers": {**base_valid, "create_new_venture": True, "capital_target": 1000000}},
+            headers=f1_hdr,
+        )
+        assert r_exact_10l.status_code == 200
+        v_10l_id = r_exact_10l.json()["venture_id"]
+        v_10l = isolated_track1_client.get(f"/api/ventures/{v_10l_id}", headers=f1_hdr).json()
+        assert v_10l["capital_target"] == 1000000.0
+        assert v_10l["ticket_min"] is None
+        assert v_10l["ticket_max"] is None
+        assert any("ticket" in msg.lower() and "missing" in msg.lower() for msg in v_10l["missing_information"])
+
+        # Incomplete ticket (only ticket_min=5L supplied) does NOT fabricate ticket_max=capital_target
+        r_partial_min = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            json={
+                "answers": {
+                    **base_valid,
+                    "create_new_venture": True,
+                    "company_name": "Partial Ticket Min Only",
+                    "capital_target": 2000000,
+                    "ticket_min": 500000,
+                }
+            },
+            headers=f1_hdr,
+        )
+        assert r_partial_min.status_code == 200
+        v_partial = isolated_track1_client.get(f"/api/ventures/{r_partial_min.json()['venture_id']}", headers=f1_hdr).json()
+        assert v_partial["ticket_min"] == 500000.0
+        assert v_partial["ticket_max"] is None
+        assert any("ticket_max" in msg.lower() for msg in v_partial["missing_information"])
+
+        # Explicit valid Founder tickets via /onboarding/submit preserved (including < ₹10L tickets)
+        r_explicit_submit = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            json={
+                "answers": {
+                    **base_valid,
+                    "create_new_venture": True,
+                    "company_name": "Explicit Ticket Submit Co",
+                    "capital_target": 2500000,
+                    "ticket_min": 500000,
+                    "ticket_max": 1500000,
+                }
+            },
+            headers=f1_hdr,
+        )
+        assert r_explicit_submit.status_code == 200
+        v_exp = isolated_track1_client.get(f"/api/ventures/{r_explicit_submit.json()['venture_id']}", headers=f1_hdr).json()
+        assert v_exp["ticket_min"] == 500000.0
+        assert v_exp["ticket_max"] == 1500000.0
+        assert not any("ticket" in msg.lower() for msg in v_exp["missing_information"])
+
+        # Invalid tickets via /onboarding/submit rejected 422 before any DB mutation
+        profile_before_bad_tickets = isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).json()
+        ventures_count_before = len(isolated_track1_client.get("/api/ventures/me", headers=f1_hdr).json())
+        for bad_ticket_ans in (
+            {**base_valid, "create_new_venture": True, "capital_target": 2000000, "ticket_min": 0},
+            {**base_valid, "create_new_venture": True, "capital_target": 2000000, "ticket_min": -100000},
+            {**base_valid, "create_new_venture": True, "capital_target": 2000000, "ticket_max": False},
+            {**base_valid, "create_new_venture": True, "capital_target": 2000000, "ticket_min": "abc"},
+            {**base_valid, "create_new_venture": True, "capital_target": 2000000, "ticket_max": "NaN"},
+            {**base_valid, "create_new_venture": True, "capital_target": 2000000, "ticket_min": 1500000, "ticket_max": 1000000},
+            {**base_valid, "create_new_venture": True, "capital_target": 2000000, "ticket_max": 2500000},
+        ):
+            assert (
+                isolated_track1_client.post(
+                    "/api/onboarding/submit",
+                    json={"answers": bad_ticket_ans},
+                    headers=f1_hdr,
+                ).status_code
+                == 422
+            )
+        assert isolated_track1_client.get("/api/onboarding/founder-profile", headers=f1_hdr).json() == profile_before_bad_tickets
+        assert len(isolated_track1_client.get("/api/ventures/me", headers=f1_hdr).json()) == ventures_count_before
+
+        # F-03: Valid individual investor tickets < ₹10L (e.g. ₹5L) allowed on /ventures; invalid ticket bounds -> 422
+        r_valid_5l_ticket = isolated_track1_client.post(
+            "/api/ventures",
+            json={
+                "company_name": "Micro-Ticket Industrial Unit",
+                "tag_line": "CNC expansion",
+                "business_context": "Precision job shop",
+                "sector": "MANUFACTURING",
+                "location": "Pune",
+                "stage": "EARLY_OPERATIONS",
+                "capital_target": 3000000,
+                "ticket_min": 500000,
+                "ticket_max": 1800000,
+            },
+            headers=f1_hdr,
+        )
+        assert r_valid_5l_ticket.status_code == 201
+        v_custom_id = r_valid_5l_ticket.json()["id"]
+        assert r_valid_5l_ticket.json()["ticket_min"] == 500000.0
+        assert r_valid_5l_ticket.json()["ticket_max"] == 1800000.0
+
+        # Draft venture < ₹10L preserved cleanly via POST /ventures and onboarding/submit update
+        r_draft = isolated_track1_client.post(
+            "/api/ventures",
+            json={
+                "company_name": "Early Draft Venture",
+                "tag_line": "Draft",
+                "business_context": "Pre-seed prototype",
+                "sector": "MANUFACTURING",
+                "location": "Pune",
+                "stage": "PRE_REVENUE_PROJECT",
+                "capital_target": 500000,
+                "ticket_min": 100000,
+                "ticket_max": 500000,
+                "verification_status": "DRAFT",
+            },
+            headers=f1_hdr,
+        )
+        assert r_draft.status_code == 201
+        draft_id = r_draft.json()["id"]
+        assert (
+            isolated_track1_client.post(
+                "/api/onboarding/submit",
+                json={"venture_id": draft_id, "answers": {**base_valid, "capital_target": 600000}},
+                headers=f1_hdr,
+            ).status_code
+            == 200
+        )
+
+        # Invalid ticket bounds & < ₹10L non-DRAFT venture rejected 422
+        for bad_v_payload in (
+            {"capital_target": 500000},
+            {"capital_target": 2000000, "ticket_min": 1500000, "ticket_max": 1000000},
+            {"capital_target": 2000000, "ticket_min": 2500000},
+            {"capital_target": 2000000, "ticket_max": 2500000},
+            {"capital_target": 2000000, "ticket_min": 0},
+        ):
+            assert (
+                isolated_track1_client.post(
+                    "/api/ventures",
+                    json={
+                        "company_name": "Bad Ticket Co",
+                        "tag_line": "Tag",
+                        "business_context": "Ctx",
+                        "sector": "MANUFACTURING",
+                        "location": "Pune",
+                        "stage": "EARLY_OPERATIONS",
+                        **bad_v_payload,
+                    },
+                    headers=f1_hdr,
+                ).status_code
+                == 422
+            )
+
+        # Preserving legitimate custom terms when raising capital_target via onboarding/submit;
+        # rejecting reduction below configured ticket_max (both /submit and PATCH /ventures)
+        r_raise_keep = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            json={"venture_id": v_custom_id, "answers": {**base_valid, "capital_target": "40,00,000"}},
+            headers=f1_hdr,
+        )
+        assert r_raise_keep.status_code == 200
+        v_after_raise = isolated_track1_client.get(f"/api/ventures/{v_custom_id}", headers=f1_hdr).json()
+        assert v_after_raise["capital_target"] == 4000000.0
+        assert v_after_raise["ticket_min"] == 500000.0
+        assert v_after_raise["ticket_max"] == 1800000.0
+
+        # Capital reduction to 1,200,000 (< ticket_max 1,800,000) rejected cleanly (422) without mutating venture,
+        # unless valid replacement ticket terms (<= 1,200,000) are explicitly supplied
+        assert (
+            isolated_track1_client.post(
+                "/api/onboarding/submit",
+                json={"venture_id": v_custom_id, "answers": {**base_valid, "capital_target": 1200000}},
+                headers=f1_hdr,
+            ).status_code
+            == 422
+        )
+        assert (
+            isolated_track1_client.patch(
+                f"/api/ventures/{v_custom_id}",
+                json={"capital_target": 1200000},
+                headers=f1_hdr,
+            ).status_code
+            == 422
+        )
+        v_unchanged = isolated_track1_client.get(f"/api/ventures/{v_custom_id}", headers=f1_hdr).json()
+        assert v_unchanged["capital_target"] == 4000000.0
+
+        # Valid capital reduction >= ticket_max (40L -> 20L, still >= 18L ticket_max) succeeds & preserves terms
+        assert (
+            isolated_track1_client.patch(
+                f"/api/ventures/{v_custom_id}",
+                json={"capital_target": 2000000},
+                headers=f1_hdr,
+            ).status_code
+            == 200
+        )
+        v_reduced = isolated_track1_client.get(f"/api/ventures/{v_custom_id}", headers=f1_hdr).json()
+        assert v_reduced["capital_target"] == 2000000.0
+        assert v_reduced["ticket_min"] == 500000.0
+        assert v_reduced["ticket_max"] == 1800000.0
+
+        # Lowering capital_target below old ticket_max WITH explicit valid replacement ticket terms succeeds
+        r_replace_tickets = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            json={
+                "venture_id": v_custom_id,
+                "answers": {
+                    **base_valid,
+                    "capital_target": 1200000,
+                    "ticket_min": 250000,
+                    "ticket_max": 900000,
+                },
+            },
+            headers=f1_hdr,
+        )
+        assert r_replace_tickets.status_code == 200
+        v_replaced = isolated_track1_client.get(f"/api/ventures/{v_custom_id}", headers=f1_hdr).json()
+        assert v_replaced["capital_target"] == 1200000.0
+        assert v_replaced["ticket_min"] == 250000.0
+        assert v_replaced["ticket_max"] == 900000.0
+        assert not any("ticket" in msg.lower() for msg in v_replaced["missing_information"])
+    finally:
+        reset_analyze_rate_limits()
+
+
+def test_c01_strict_numeric_validation_and_boolean_coercion(isolated_track1_client):
+    """Verify C-01 strict INR parsing, overflow protection, and API-level boolean rejection."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+
+    # Valid Indian and international formatting preserved
+    for valid_raw, expected in (
+        ("10,00,000", 1000000.0),
+        ("1,00,00,000.50", 10000000.5),
+        ("40,00,000", 4000000.0),
+        ("1,000,000", 1000000.0),
+        ("1,000", 1000.0),
+        ("1000000.25", 1000000.25),
+        (Decimal("2500000"), 2500000.0),
+    ):
+        assert parse_positive_finite_inr(valid_raw, field_name="capital_target") == expected
+
+    # Malformed commas, underscores, ambiguous strings, overflow, booleans, non-finite, zero/negatives rejected
+    for bad_val in (
+        "1,,000",
+        ",1000",
+        "1000,",
+        "1,2,3",
+        "1,00,00",
+        "1,0000",
+        "0,100",
+        "1_000_000",
+        "1e6",
+        "+1000000",
+        ".5",
+        "1000.",
+        "10 00 000",
+        "0",
+        "0.00",
+        0,
+        -500,
+        "-500",
+        True,
+        False,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        10**400,
+        Decimal("1e500"),
+        Decimal("sNaN"),
+        "1" * 500,
+        "1e500",
+    ):
+        with pytest.raises(ValueError):
+            parse_positive_finite_inr(bad_val, field_name="capital_target")
+
+    # API-level boolean & malformed coercion tests on POST /api/ventures and PATCH /api/ventures/{id}
+    base_venture = {
+        "company_name": "C01 Venture Co",
+        "tag_line": "Precision unit",
+        "business_context": "Expansion",
+        "sector": "MANUFACTURING",
+        "location": "Pune",
+        "stage": "EARLY_OPERATIONS",
+        "capital_target": 2500000,
+    }
+    for bad_create in (
+        {**base_venture, "capital_target": True, "verification_status": "DRAFT"},
+        {**base_venture, "capital_target": False, "verification_status": "DRAFT"},
+        {**base_venture, "ticket_min": True},
+        {**base_venture, "ticket_max": False},
+        {**base_venture, "ticket_min": "1,,000"},
+    ):
+        assert isolated_track1_client.post("/api/ventures", json=bad_create, headers=f1_hdr).status_code == 422
+
+    created = isolated_track1_client.post("/api/ventures", json=base_venture, headers=f1_hdr)
+    assert created.status_code == 201
+    vid = created.json()["id"]
+
+    for bad_patch in (
+        {"capital_target": True},
+        {"capital_target": False},
+        {"ticket_min": True},
+        {"ticket_max": True},
+        {"ticket_min": False},
+        {"ticket_max": False},
+        {"ticket_min": ""},
+        {"capital_target": "1,0000"},
+    ):
+        assert isolated_track1_client.patch(f"/api/ventures/{vid}", json=bad_patch, headers=f1_hdr).status_code == 422
+
+    # Extreme integer overflow (10**400) in raw JSON produces controlled 422 (never 500)
+    reset_analyze_rate_limits()
+    huge_int_json = b'{"answers": {"capital_target": ' + (b"9" * 400) + b"}}"
+    r_huge = isolated_track1_client.post(
+        "/api/onboarding/analyze",
+        content=huge_int_json,
+        headers={**f1_hdr, "Content-Type": "application/json"},
+    )
+    assert r_huge.status_code == 422
+    reset_analyze_rate_limits()
+
+
+def test_c02_c03_explicit_null_tickets_and_system_missing_information(isolated_track1_client):
+    """Verify C-02 omitted vs explicit null clearing & C-03 system-derived missing_information."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+
+    create_resp = isolated_track1_client.post(
+        "/api/ventures",
+        json={
+            "company_name": "C02 Ticket Semantics Unit",
+            "tag_line": "Initial tagline",
+            "business_context": "Expansion",
+            "sector": "MANUFACTURING_DEBT",
+            "location": "Pune",
+            "stage": "EARLY_OPERATIONS",
+            "capital_target": 3000000,
+            "ticket_min": 500000,
+            "ticket_max": 1500000,
+            "proposed_arrangement": "DEBT",
+            "capital_structures": ["DEBT"],
+            "missing_information": ["Need FY25 audit"],
+        },
+        headers=f1_hdr,
+    )
+    assert create_resp.status_code == 201
+    vid = create_resp.json()["id"]
+    assert create_resp.json()["missing_information"] == ["Need FY25 audit"]
+
+    # Helper to mark venture VERIFIED + MatchCase APPROVED_FOR_FACILITATION + Connection reviewer_approved
+    def _seed_approved_state() -> int:
+        db_s = TestingSessionLocal()
+        try:
+            v_obj = db_s.query(Venture).filter(Venture.id == vid).first()
+            mc_obj = db_s.query(MatchCase).filter(MatchCase.venture_id == vid, MatchCase.mandate_id == "mand-t1-1").first()
+            assert v_obj is not None and mc_obj is not None
+            v_obj.verification_status = VerificationStatus.VERIFIED
+            mc_obj.review_stage = ReviewStage.APPROVED_FOR_FACILITATION
+            conn_obj = db_s.query(Connection).filter(Connection.venture_id == vid).first()
+            if conn_obj is None:
+                conn_obj = Connection(
+                    id="conn-c02-c03",
+                    venture_id=vid,
+                    investor_id="usr-t1-investor",
+                    status=ConnectionStatus.CONNECTED,
+                    requested_by=UserRole.INVESTOR,
+                    investor_consent=True,
+                    founder_consent=True,
+                    reviewer_approved=True,
+                )
+                db_s.add(conn_obj)
+            else:
+                conn_obj.status = ConnectionStatus.CONNECTED
+                conn_obj.reviewer_approved = True
+            db_s.commit()
+            return v_obj.version
+        finally:
+            db_s.close()
+
+    # 1. Omitted ticket_min/ticket_max on PATCH and /onboarding/submit preserves existing bounds
+    patch_omit = isolated_track1_client.patch(
+        f"/api/ventures/{vid}",
+        json={"tag_line": "Cosmetic tagline update"},
+        headers=f1_hdr,
+    )
+    assert patch_omit.status_code == 200
+    assert patch_omit.json()["ticket_min"] == 500000.0
+    assert patch_omit.json()["ticket_max"] == 1500000.0
+
+    sub_omit = isolated_track1_client.post(
+        "/api/onboarding/submit",
+        json={
+            "venture_id": vid,
+            "answers": {
+                "capital_target": 3200000,
+                "proposed_arrangement": "DEBT",
+            },
+        },
+        headers=f1_hdr,
+    )
+    assert sub_omit.status_code == 200
+    v_after_sub_omit = isolated_track1_client.get(f"/api/ventures/{vid}", headers=f1_hdr).json()
+    assert v_after_sub_omit["ticket_min"] == 500000.0
+    assert v_after_sub_omit["ticket_max"] == 1500000.0
+
+    # 2. Explicit null on /onboarding/submit clears ticket_min (does NOT silently restore 500000),
+    # invalidates stale approvals, and recomputes matches
+    pre_ver = _seed_approved_state()
+    sub_clear_min = isolated_track1_client.post(
+        "/api/onboarding/submit",
+        json={
+            "venture_id": vid,
+            "answers": {
+                "capital_target": 3200000,
+                "proposed_arrangement": "DEBT",
+                "ticket_min": None,
+            },
+        },
+        headers=f1_hdr,
+    )
+    assert sub_clear_min.status_code == 200
+    v_cleared_min = isolated_track1_client.get(f"/api/ventures/{vid}", headers=f1_hdr).json()
+    assert v_cleared_min["ticket_min"] is None
+    assert v_cleared_min["ticket_max"] == 1500000.0
+    assert "ticket_min" not in v_cleared_min["custom_answers"]
+    assert "Need FY25 audit" in v_cleared_min["missing_information"]
+    assert any("ticket_min" in msg.lower() for msg in v_cleared_min["missing_information"])
+    assert v_cleared_min["verification_status"] == "UNDER_REVIEW"
+    assert v_cleared_min["version"] > pre_ver
+
+    db = TestingSessionLocal()
+    try:
+        mc_check = db.query(MatchCase).filter(MatchCase.venture_id == vid, MatchCase.mandate_id == "mand-t1-1").first()
+        conn_check = db.query(Connection).filter(Connection.id == "conn-c02-c03").first()
+        assert mc_check.review_stage == ReviewStage.AWAITING_REVIEW
+        assert mc_check.outcome == MatchOutcome.NEEDS_MORE_INFORMATION
+        assert mc_check.venture_version == v_cleared_min["version"]
+        assert conn_check.reviewer_approved is False
+    finally:
+        db.close()
+
+    # 3. C-03: missing_information-only PATCH CANNOT remove system ticket-missing indicator
+    patch_clear_missing = isolated_track1_client.patch(
+        f"/api/ventures/{vid}",
+        json={"missing_information": []},
+        headers=f1_hdr,
+    )
+    assert patch_clear_missing.status_code == 200
+    assert any("ticket_min" in msg.lower() for msg in patch_clear_missing.json()["missing_information"])
+
+    patch_business_note = isolated_track1_client.patch(
+        f"/api/ventures/{vid}",
+        json={"missing_information": ["Need GST certificate"]},
+        headers=f1_hdr,
+    )
+    assert patch_business_note.status_code == 200
+    notes = patch_business_note.json()["missing_information"]
+    assert "Need GST certificate" in notes
+    assert any("ticket_min" in msg.lower() for msg in notes)
+
+    patch_null_missing = isolated_track1_client.patch(
+        f"/api/ventures/{vid}",
+        json={"missing_information": None},
+        headers=f1_hdr,
+    )
+    assert patch_null_missing.status_code == 200
+    assert any("ticket_min" in msg.lower() for msg in patch_null_missing.json()["missing_information"])
+
+    # 4. Restore tickets, re-approve, then clear both via PATCH /ventures/{id} with explicit null
+    assert (
+        isolated_track1_client.patch(
+            f"/api/ventures/{vid}",
+            json={"ticket_min": 500000, "ticket_max": 1500000, "missing_information": ["Need GST certificate"]},
+            headers=f1_hdr,
+        ).status_code
+        == 200
+    )
+    pre_ver_2 = _seed_approved_state()
+    patch_clear_both = isolated_track1_client.patch(
+        f"/api/ventures/{vid}",
+        json={"ticket_min": None, "ticket_max": None},
+        headers=f1_hdr,
+    )
+    assert patch_clear_both.status_code == 200
+    v_cleared_both = patch_clear_both.json()
+    assert v_cleared_both["ticket_min"] is None
+    assert v_cleared_both["ticket_max"] is None
+    assert "Need GST certificate" in v_cleared_both["missing_information"]
+    assert any("ticket_min and ticket_max" in msg.lower() for msg in v_cleared_both["missing_information"])
+    assert v_cleared_both["verification_status"] == "UNDER_REVIEW"
+    assert v_cleared_both["version"] > pre_ver_2
+
+
+def test_c04_c06_analyzer_no_synthetic_terms_and_malformed_types(isolated_track1_client):
+    """Verify C-04 zero synthetic financial defaults & C-06 malformed types / raw NaN/Infinity handling."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+    reset_analyze_rate_limits()
+    try:
+        # C-04: Empty answers produce ZERO synthetic financial/deal defaults
+        ana_empty = isolated_track1_client.post("/api/onboarding/analyze", json={"answers": {}}, headers=f1_hdr)
+        assert ana_empty.status_code == 200
+        body = ana_empty.json()
+        blocks = body["prefilled_story_blocks"]
+        assert blocks["capital_target"] is None
+        assert blocks["capital_target_status"] == "MISSING_INPUT"
+        assert blocks["proposed_arrangement"] is None
+        assert blocks["proposed_arrangement_status"] == "MISSING_INPUT"
+        assert blocks["collateral_type"] is None
+        assert blocks["collateral_type_status"] == "MISSING_INPUT"
+        assert blocks["offered_return_rate"] is None
+        assert blocks["equity_dilution_willingness"] is None
+        assert blocks["investor_involvement"] is None
+        assert blocks["update_cadence"] is None
+        assert blocks["three_year_goal"] is None
+        assert blocks["biggest_bottleneck"] is None
+        assert blocks["continuity_note"] is None
+        assert blocks["use_of_funds_summary"] is None
+        assert body["reality_check_chips"] == []
+        assert body["detected_conflicts"] == []
+        for forbidden_default in (
+            "Secured Loan",
+            "Unsecured",
+            "Scale capacity",
+            "No backup yet",
+            "Silent Financial Partner",
+            "Quarterly",
+            "General Operations",
+            "Growth & Working Capital",
+        ):
+            assert forbidden_default not in body["founder_summary"]
+
+        # Canonical arrangement preserved (EQUITY stays EQUITY, not coerced to LOAN)
+        ana_eq = isolated_track1_client.post(
+            "/api/onboarding/analyze",
+            json={"answers": {"capital_target": 2000000, "proposed_arrangement": "EQUITY"}},
+            headers=f1_hdr,
+        )
+        assert ana_eq.status_code == 200
+        assert ana_eq.json()["prefilled_story_blocks"]["proposed_arrangement"] == "EQUITY"
+
+        # C-06: Malformed list/string/numeric types on /analyze & /submit return controlled 422 (never 500)
+        reset_analyze_rate_limits()
+        malformed_payloads = (
+            {"core_expertise": 123},
+            {"core_expertise": True},
+            {"core_expertise": {"a": 1}},
+            {"core_expertise": [123]},
+            {"core_expertise": [None]},
+            {"capital_use": 456},
+            {"capital_use": [123]},
+            {"three_year_goal": 123},
+            {"proposed_arrangement": ["DEBT"]},
+            {"collateral_type": True},
+            {"offered_return_rate": -5},
+        )
+        for idx, bad_ans in enumerate(malformed_payloads):
+            if idx % 5 == 0:
+                reset_analyze_rate_limits()
+            assert (
+                isolated_track1_client.post(
+                    "/api/onboarding/analyze",
+                    json={"answers": bad_ans},
+                    headers=f1_hdr,
+                ).status_code
+                == 422
+            )
+            assert (
+                isolated_track1_client.post(
+                    "/api/onboarding/submit",
+                    json={"answers": {"capital_target": 1500000, "proposed_arrangement": "DEBT", **bad_ans}},
+                    headers=f1_hdr,
+                ).status_code
+                == 422
+            )
+
+        # C-06: Raw NaN / Infinity JSON serialization never crashes (422) and does NOT leak sensitive submitted data
+        reset_analyze_rate_limits()
+        r_nan_analyze = isolated_track1_client.post(
+            "/api/onboarding/analyze",
+            content=b'{"answers": {"capital_target": NaN, "secret_note": "sensitive-analyze-secret"}}',
+            headers={**f1_hdr, "Content-Type": "application/json"},
+        )
+        assert r_nan_analyze.status_code == 422
+        assert "sensitive-analyze-secret" not in r_nan_analyze.text
+
+        r_nan_submit = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            content=b'{"answers": {"capital_target": Infinity, "secret_note": "sensitive-submit-secret"}}',
+            headers={**f1_hdr, "Content-Type": "application/json"},
+        )
+        assert r_nan_submit.status_code == 422
+        assert "sensitive-submit-secret" not in r_nan_submit.text
+
+        r_nan_venture = isolated_track1_client.post(
+            "/api/ventures",
+            content=b'{"company_name": "SecretVentureName", "tag_line": "t", "business_context": "c", "sector": "MANUFACTURING", "location": "Pune", "stage": "EARLY_OPERATIONS", "capital_target": NaN}',
+            headers={**f1_hdr, "Content-Type": "application/json"},
+        )
+        assert r_nan_venture.status_code == 422
+        assert "SecretVentureName" not in r_nan_venture.text
+    finally:
+        reset_analyze_rate_limits()
+
+
+def test_c05_rate_limiter_hardening_and_malformed_requests(isolated_track1_client, monkeypatch):
+    """Verify C-05: malformed requests cannot bypass rate limit, active throttled buckets cannot silently reset."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+    reset_analyze_rate_limits()
+    try:
+        fake_clock = [5000.0]
+        monkeypatch.setattr("app.api.onboarding.time.monotonic", lambda: fake_clock[0])
+
+        # Negative Content-Length rejected cleanly (400) and still consumes rate-limit budget
+        r_neg_len = isolated_track1_client.post(
+            "/api/onboarding/analyze",
+            content=b'{"answers": {}}',
+            headers={**f1_hdr, "Content-Type": "application/json", "Content-Length": "-5"},
+        )
+        assert r_neg_len.status_code == 400
+
+        # Remaining (MAX - 1) malformed requests succeed with 422, then next malformed request is throttled with 429
+        for _ in range(ANALYZE_RATE_LIMIT_MAX_REQUESTS - 1):
+            r_bad = isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                json={"answers": {"capital_target": "1,,000"}},
+                headers=f1_hdr,
+            )
+            assert r_bad.status_code == 422
+
+        r_throttled_malformed = isolated_track1_client.post(
+            "/api/onboarding/analyze",
+            json={"answers": {"capital_target": "1,,000"}},
+            headers=f1_hdr,
+        )
+        assert r_throttled_malformed.status_code == 429
+        assert int(r_throttled_malformed.headers["Retry-After"]) >= 1
+
+        # Active throttled bucket cannot be silently reset by churn of unthrottled buckets
+        reset_analyze_rate_limits()
+        for _ in range(ANALYZE_RATE_LIMIT_MAX_REQUESTS):
+            _enforce_analyze_rate_limit("user:attacker")
+        with pytest.raises(HTTPException) as exc_info:
+            _enforce_analyze_rate_limit("user:attacker")
+        assert exc_info.value.status_code == 429
+
+        for i in range(_ANALYZE_MAX_TRACKED_KEYS + 50):
+            _enforce_analyze_rate_limit(f"user:churn-normal-{i}")
+        assert len(_analyze_rate_buckets) <= _ANALYZE_MAX_TRACKED_KEYS
+
+        # Attacker's throttled bucket MUST still be intact and blocked (not evicted)
+        with pytest.raises(HTTPException) as exc_still_blocked:
+            _enforce_analyze_rate_limit("user:attacker")
+        assert exc_still_blocked.value.status_code == 429
+
+        # When all _ANALYZE_MAX_TRACKED_KEYS buckets are actively throttled, fail closed with 429
+        reset_analyze_rate_limits()
+        for i in range(_ANALYZE_MAX_TRACKED_KEYS):
+            for _ in range(ANALYZE_RATE_LIMIT_MAX_REQUESTS):
+                _enforce_analyze_rate_limit(f"user:flood-{i}")
+        assert len(_analyze_rate_buckets) == _ANALYZE_MAX_TRACKED_KEYS
+        with pytest.raises(HTTPException) as exc_cap_full:
+            _enforce_analyze_rate_limit("user:new-while-full")
+        assert exc_cap_full.value.status_code == 429
+    finally:
+        reset_analyze_rate_limits()
+
+
+def test_offered_return_rate_percentage_validation(isolated_track1_client):
+    """Verify dedicated non-negative annual percentage parser for offered_return_rate aligned with Track T."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+    reset_analyze_rate_limits()
+    try:
+        # 1. Missing or undecided values remain None (no fabricated 14% default)
+        for empty_rate in (None, "", "   ", "UNDECIDED", "undecided"):
+            assert parse_non_negative_percentage(empty_rate) is None
+            r_empty = isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                json={"answers": {"capital_target": 2000000, "offered_return_rate": empty_rate}},
+                headers=f1_hdr,
+            )
+            assert r_empty.status_code == 200
+            assert r_empty.json()["prefilled_story_blocks"]["offered_return_rate"] is None
+
+        # 2. Valid finite non-negative rates (0..1000%) including 0 and percentage strings accepted
+        reset_analyze_rate_limits()
+        valid_cases = (
+            (0, 0.0),
+            (0.0, 0.0),
+            ("0", 0.0),
+            ("0%", 0.0),
+            ("0% p.a.", 0.0),
+            (12, 12.0),
+            (12.5, 12.5),
+            ("12%", 12.0),
+            (" 12.5% ", 12.5),
+            ("14% p.a.", 14.0),
+            ("14 per annum", 14.0),
+            ("1000%", 1000.0),
+            (Decimal("13.25"), 13.25),
+        )
+        for raw_rate, expected in valid_cases:
+            assert parse_non_negative_percentage(raw_rate) == expected
+
+        for idx, (raw_rate, expected) in enumerate((
+            (0, 0.0),
+            ("0%", 0.0),
+            ("12%", 12.0),
+            ("12.5% p.a.", 12.5),
+            (1000, 1000.0),
+        )):
+            r_ok = isolated_track1_client.post(
+                "/api/onboarding/analyze",
+                json={"answers": {"capital_target": 2000000, "proposed_arrangement": "DEBT", "offered_return_rate": raw_rate}},
+                headers=f1_hdr,
+            )
+            assert r_ok.status_code == 200
+            assert r_ok.json()["prefilled_story_blocks"]["offered_return_rate"] == expected
+
+        # Explicit 0% preserved in /submit arrangement_details (never coerced to None or 14.0)
+        r_sub_zero = isolated_track1_client.post(
+            "/api/onboarding/submit",
+            json={
+                "answers": {
+                    "create_new_venture": True,
+                    "company_name": "Zero Interest Debt Unit",
+                    "capital_target": 2000000,
+                    "proposed_arrangement": "DEBT",
+                    "offered_return_rate": "0%",
+                }
+            },
+            headers=f1_hdr,
+        )
+        assert r_sub_zero.status_code == 200
+        v_zero = isolated_track1_client.get(f"/api/ventures/{r_sub_zero.json()['venture_id']}", headers=f1_hdr).json()
+        assert v_zero["arrangement_details"]["offered_return_rate"] == 0.0
+
+        # 3. Booleans, negatives, >1000%, monthly rates, ambiguous ranges, malformed strings, non-finite & overflow rejected
+        invalid_rates = (
+            True,
+            False,
+            -1,
+            -0.01,
+            "-1",
+            "-5%",
+            1000.01,
+            1001,
+            "1001%",
+            "2% p.m.",
+            "2% per month",
+            "1.5%/mo",
+            "12-14%",
+            "12–14%",
+            "12%%",
+            "%12",
+            "1_2%",
+            ".5%",
+            "12.%",
+            "+12%",
+            "1e2",
+            "abc",
+            "NaN",
+            "inf",
+            "-inf",
+            "Infinity",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            10**400,
+            Decimal("1e500"),
+            Decimal("sNaN"),
+            ["12%"],
+            {"rate": 12},
+        )
+        for bad_rate in invalid_rates:
+            with pytest.raises(ValueError):
+                parse_non_negative_percentage(bad_rate)
+
+        reset_analyze_rate_limits()
+        for idx, bad_api_rate in enumerate((
+            True,
+            False,
+            -1,
+            "-5%",
+            1001,
+            "2% p.m.",
+            "12-14%",
+            "12%%",
+            "NaN",
+            "Infinity",
+        )):
+            if idx % 5 == 0:
+                reset_analyze_rate_limits()
+            assert (
+                isolated_track1_client.post(
+                    "/api/onboarding/analyze",
+                    json={"answers": {"capital_target": 2000000, "offered_return_rate": bad_api_rate}},
+                    headers=f1_hdr,
+                ).status_code
+                == 422
+            )
+            assert (
+                isolated_track1_client.post(
+                    "/api/onboarding/submit",
+                    json={
+                        "answers": {
+                            "create_new_venture": True,
+                            "capital_target": 2000000,
+                            "proposed_arrangement": "DEBT",
+                            "offered_return_rate": bad_api_rate,
+                        }
+                    },
+                    headers=f1_hdr,
+                ).status_code
+                == 422
+            )
+    finally:
+        reset_analyze_rate_limits()
