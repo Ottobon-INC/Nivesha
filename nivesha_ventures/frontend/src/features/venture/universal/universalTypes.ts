@@ -94,6 +94,7 @@ export interface MyMoneySimulationOutput {
   ipRightsText?: string | null;
   mismatchFlag?: string | null;
   investorBenefits: InvestorBenefitItem[];
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface GalleryMediaItem {
@@ -215,6 +216,7 @@ export interface CapitalCompositionData {
     redacted: boolean;
     rows: Array<Record<string, any>>;
   };
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface UseOfFundsData {
@@ -242,6 +244,7 @@ export interface UseOfFundsData {
   };
   deploymentTimelineMonths?: number | null;
   legacyProseSummary?: string | null;
+  legacyResidualNote?: string | null;
 }
 
 export interface FollowYourMoneyData {
@@ -332,6 +335,7 @@ export interface BusinessReadinessData {
   readinessItems: SectorReadinessItem[];
   pendingRegulatoryApprovals: RegulatoryApprovalItem[];
   usesGeneralDiligenceFallback: boolean;
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface InvestorRightsAndExitData {

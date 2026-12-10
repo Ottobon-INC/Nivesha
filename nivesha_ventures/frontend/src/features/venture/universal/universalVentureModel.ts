@@ -22,14 +22,21 @@ import { evaluateEquityParticipation } from './adapters/equity';
 import { evaluateHybridParticipation } from './adapters/hybrid';
 import {
   evaluateLegacyV1Arrangement,
+  extractLegacyArrangementSnapshot,
+  extractLegacyCapitalSnapshot,
   extractLegacyMarketSnapshot,
   extractLegacyPerformanceSnapshot,
+  extractLegacyReadinessSnapshot,
   extractLegacyRevenueSnapshot,
   extractLegacyRightsSnapshot,
   extractLegacyTeamSnapshot,
   extractLegacyTrustSnapshot,
-  parseLegacyUseOfCapitalItems,
+  parseLegacyUseOfCapitalWithResidual,
 } from './adapters/legacyV1';
+import {
+  isLegacySectionBlocked,
+  RESTRICTED_REVIEWER_SUBKEYS,
+} from './legacyFieldMap';
 import { evaluatePartialBuyoutParticipation } from './adapters/partialBuyout';
 import { evaluateRevenueShareParticipation } from './adapters/revenueShare';
 import { makeDisabledMyMoney, resolveTicketBounds } from './adapters/sharedAdapterHelpers';
@@ -60,15 +67,6 @@ import type {
 } from './universalTypes';
 
 const MAX_GALLERY_IMAGES = 6;
-
-const RESTRICTED_REVIEWER_SUBKEYS = new Set([
-  'internal_notes',
-  'reviewer_notes',
-  'working_papers',
-  'restricted_evidence',
-  'private_notes',
-  'internal_assessment',
-]);
 
 /**
  * Defense-in-depth mirror of backend `strip_restricted_reviewer_subfields`:
@@ -232,11 +230,16 @@ function resolveIndustryReadiness(venture: VentureDetail): BusinessReadinessData
     : [];
 
   const readinessItems = Array.isArray(items) ? items : [];
+  const legacyReadinessSnapshot =
+    readinessItems.length === 0 && approvals.length === 0
+      ? extractLegacyReadinessSnapshot(venture)
+      : null;
   return {
     sectorKey: matchedKey || venture.sector || 'General',
     readinessItems,
     pendingRegulatoryApprovals: approvals,
     usesGeneralDiligenceFallback: readinessItems.length === 0,
+    legacySnapshot: legacyReadinessSnapshot,
   };
 }
 
@@ -669,6 +672,7 @@ export function buildUniversalVentureModel(
       redacted: capTableRedacted,
       rows: capTableRedacted || !Array.isArray(capVal.cap_table) ? [] : capVal.cap_table,
     },
+    legacySnapshot: s5Restricted ? null : extractLegacyCapitalSnapshot(venture),
   };
   const s5: UniversalSectionEnvelope<CapitalCompositionData> = {
     id: 'capital_composition',
@@ -691,13 +695,20 @@ export function buildUniversalVentureModel(
         timingMonth: a.timing_month ?? null,
       }))
     : [];
-  const legacyAllocation = v2Allocation.length === 0 ? parseLegacyUseOfCapitalItems(venture) : [];
+  const legacyAllocationParsed =
+    v2Allocation.length === 0
+      ? parseLegacyUseOfCapitalWithResidual(venture)
+      : { items: [], residualNote: null };
+  const legacyAllocation = legacyAllocationParsed.items;
   const allocationItems = v2Allocation.length > 0 ? v2Allocation : legacyAllocation;
   const partialRedacted = Boolean(capVal.partial_funding_redacted);
   const milestonesRedacted = Boolean(capVal.deployment_milestones_redacted);
   const s6Restricted = partialRedacted || milestonesRedacted;
+  const s6Blocked = isLegacySectionBlocked(venture, [
+    'arrangement_details.capital_and_valuation.capital_allocation_items',
+  ]);
   const rawLegacyUseProse =
-    !isV2 && !Array.isArray(capVal.capital_allocation_items) && !s6Restricted
+    !s6Blocked && !s6Restricted
       ? [
           (venture.arrangement_details as any)?.use_of_capital,
           capVal.use_of_proceeds_summary,
@@ -711,6 +722,7 @@ export function buildUniversalVentureModel(
     estimatedFromLegacy:
       v2Allocation.length === 0 && (legacyAllocation.length > 0 || Boolean(rawLegacyUseProse)),
     legacyProseSummary: rawLegacyUseProse,
+    legacyResidualNote: legacyAllocationParsed.residualNote,
     contingencyAllocation: resolveMoneyFieldDisplay(capVal.contingency_allocation_inr),
     partialFundingStrategy: {
       redacted: partialRedacted,
@@ -754,22 +766,37 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 7: Interactive "My Money" Simulation ──
-  const myMoney = selectMyMoneySimulation(venture, options);
+  const baseMyMoney = selectMyMoneySimulation(venture, options);
+  const myMoneyLegacySnapshot =
+    baseMyMoney.provenance.kind !== 'RESTRICTED'
+      ? extractLegacyArrangementSnapshot(venture, baseMyMoney.summaryLines)
+      : null;
+  const myMoney: MyMoneySimulationOutput = {
+    ...baseMyMoney,
+    legacySnapshot: myMoneyLegacySnapshot,
+  };
   const s7Status: SectionStatus =
     myMoney.provenance.kind === 'RESTRICTED'
       ? 'restricted'
       : myMoney.calculationEnabled
         ? 'available'
-        : myMoney.summaryLines.length > 0 || Boolean(myMoney.tranches?.length) || Boolean(myMoney.mismatchFlag)
+        : myMoney.summaryLines.length > 0 ||
+            Boolean(myMoney.tranches?.length) ||
+            Boolean(myMoney.mismatchFlag) ||
+            Boolean(myMoneyLegacySnapshot)
           ? 'partial'
           : 'missing';
+  const s7Provenance =
+    myMoney.provenance.kind === 'MISSING' && myMoneyLegacySnapshot
+      ? founderProv
+      : myMoney.provenance;
   const s7: UniversalSectionEnvelope<MyMoneySimulationOutput> = {
     id: 'interactive_my_money',
     number: 7,
     chapter: 'MY_MONEY',
     title: 'Interactive Participation ("My Money")',
     status: s7Status,
-    provenance: myMoney.provenance,
+    provenance: s7Provenance,
     statusReason: myMoney.disabledReason ?? myMoney.mismatchFlag ?? undefined,
     data: myMoney,
   };

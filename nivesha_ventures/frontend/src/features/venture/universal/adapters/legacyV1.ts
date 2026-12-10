@@ -1,9 +1,12 @@
 import type { VentureDetail } from '../../../../shared/types';
-import { formatINR } from '../../../../shared/formatters';
+import { getProvenanceBadge, isCanonicalV2Venture } from '../../../../shared/ventureDisplayHelpers';
 import {
-  getProvenanceBadge,
-  isCanonicalV2Venture,
-} from '../../../../shared/ventureDisplayHelpers';
+  formatLegacyMappedValue,
+  isLegacyEntryBlocked,
+  isLegacySectionBlocked,
+  LEGACY_FIELD_MAP,
+  type LegacySectionNumber,
+} from '../legacyFieldMap';
 import type {
   LegacyPerformanceSnapshot,
   LegacySnapshotBlock,
@@ -20,124 +23,69 @@ import {
   resolveTicketBounds,
 } from './sharedAdapterHelpers';
 
-function formatLegacyAmount(val: unknown): string | null {
-  if (typeof val === 'number' && Number.isFinite(val)) {
-    return formatINR(val);
+const S9_CANONICAL_BLOCKS = [
+  'growth_plan.market_model.revenue_breakdown',
+  'arrangement_details.planned_revenue_channels',
+] as const;
+
+const S6_CANONICAL_BLOCKS = [
+  'arrangement_details.capital_and_valuation.capital_allocation_items',
+] as const;
+
+function collectMappedSnapshotItems(
+  venture: VentureDetail,
+  section: LegacySectionNumber,
+  opts?: {
+    dedupeValuesLower?: ReadonlySet<string>;
+    dedupeLabelsLower?: ReadonlySet<string>;
   }
-  if (typeof val === 'string' && val.trim()) {
-    return val.trim();
-  }
-  return null;
-}
-
-/**
- * Legacy v1.0 scalar performance snapshot.
- * Strictly disabled for v2.0 ventures, intentionally cleared period arrays (`[]`),
- * or post-consent redacted performance states.
- */
-export function extractLegacyPerformanceSnapshot(
-  venture: VentureDetail
-): LegacyPerformanceSnapshot | null {
-  if (isCanonicalV2Venture(venture)) return null;
-  if (Array.isArray(venture.financial_records?.periods)) return null;
-  if (Array.isArray(venture.operating_track_record?.annual_financials)) return null;
-  if (venture.operating_track_record?.current_position?.scheduled_debt_repayments?.redacted) {
-    return null;
-  }
-
-  const fr = (venture.financial_records || {}) as Record<string, any>;
-  const otr = (venture.operating_track_record || {}) as Record<string, any>;
-  const ca = (venture.custom_answers || {}) as Record<string, any>;
-  const items: Array<{ label: string; value: string }> = [];
-
-  const pushIfPresent = (label: string, raw: unknown) => {
-    const formatted = formatLegacyAmount(raw);
-    if (formatted !== null) {
-      items.push({ label, value: formatted });
-    }
-  };
-
-  pushIfPresent('Annual Turnover (Legacy)', 'annual_turnover' in fr ? fr.annual_turnover : otr.annual_turnover);
-  pushIfPresent(
-    'Historical Annual Revenue (Legacy)',
-    'historical_annual_revenue' in fr ? fr.historical_annual_revenue : otr.historical_annual_revenue
-  );
-  pushIfPresent('Declared Monthly Revenue (Legacy)', ca.declared_monthly_revenue);
-  const prof = 'profitability_status' in fr ? fr.profitability_status : otr.profitability_status;
-  if (typeof prof === 'string' && prof.trim()) {
-    items.push({ label: 'Profitability Status', value: prof.trim() });
-  }
-  pushIfPresent('Current Assets (Legacy)', 'current_assets' in fr ? fr.current_assets : otr.current_assets);
-  pushIfPresent(
-    'Current Liabilities (Legacy)',
-    'current_liabilities' in fr ? fr.current_liabilities : otr.current_liabilities
-  );
-  const debtLegacyRaw =
-    'total_debt' in fr
-      ? fr.total_debt
-      : 'existing_loans_amount' in fr
-        ? fr.existing_loans_amount
-        : 'total_debt' in otr
-          ? otr.total_debt
-          : otr.existing_loans_amount;
-  pushIfPresent('Total Debt / Existing Loans (Legacy)', debtLegacyRaw);
-  const hasLoans = 'existing_loans' in fr ? fr.existing_loans : otr.existing_loans;
-  if (typeof hasLoans === 'boolean') {
-    items.push({ label: 'Existing Loans Reported', value: hasLoans ? 'Yes' : 'No' });
-  }
-  const curPosText = venture.venture_story?.current_position;
-  if (typeof curPosText === 'string' && curPosText.trim()) {
-    items.push({ label: 'Current Position (Legacy)', value: curPosText.trim() });
-  }
-
-  if (items.length === 0) return null;
-
-  return {
-    label: 'Founder-reported legacy snapshot',
-    items,
-  };
-}
-
-/**
- * Legacy v1.0 market & growth snapshot (non-v2 only, never feeds projections/calculations).
- */
-export function extractLegacyMarketSnapshot(
-  venture: VentureDetail
 ): LegacySnapshotBlock | null {
   if (isCanonicalV2Venture(venture)) return null;
-  const gp = (venture.growth_plan || {}) as Record<string, any>;
-  const mm = gp.market_model;
-  const gd = gp.growth_drivers;
-  if (gd?.scenarios?.redacted || gp.scenarios_redacted) return null;
-  if (
-    mm &&
-    (Array.isArray(mm.comparables) ||
-      Array.isArray(mm.major_competitors) ||
-      Array.isArray(mm.competitive_advantages) ||
-      mm.estimated_market_demand !== undefined)
-  ) {
-    return null;
-  }
-  if (gd && (gd.scenarios !== undefined || gd.key_growth_assumptions !== undefined)) {
-    return null;
-  }
-
-  const otr = (venture.operating_track_record || {}) as Record<string, any>;
-  const story = (venture.venture_story || {}) as Record<string, any>;
   const items: Array<{ label: string; value: string }> = [];
 
-  if (typeof otr.declared_box_office_multipliers === 'string' && otr.declared_box_office_multipliers.trim()) {
-    const lbl =
-      typeof otr.declared_box_office_label === 'string' && otr.declared_box_office_label.trim()
-        ? otr.declared_box_office_label.trim()
-        : 'Historical Peer Multipliers (Legacy)';
-    items.push({ label: lbl, value: otr.declared_box_office_multipliers.trim() });
-  }
-  if (typeof gp.theatrical_release_window === 'string' && gp.theatrical_release_window.trim()) {
-    items.push({ label: 'Target Release Window (Legacy)', value: gp.theatrical_release_window.trim() });
-  }
-  if (typeof story.opportunity === 'string' && story.opportunity.trim()) {
-    items.push({ label: 'Market Opportunity (Legacy)', value: story.opportunity.trim() });
+  for (const entry of LEGACY_FIELD_MAP) {
+    if (entry.section !== section) continue;
+    if ((entry.renderMode ?? 'SNAPSHOT') !== 'SNAPSHOT') continue;
+    if (isLegacyEntryBlocked(venture, entry)) continue;
+
+    const containerObj = venture[entry.container];
+    if (!containerObj || typeof containerObj !== 'object' || Array.isArray(containerObj)) {
+      continue;
+    }
+    const record = containerObj as Record<string, unknown>;
+    if (!(entry.key in record)) continue;
+
+    const formatted = formatLegacyMappedValue(entry.format, record[entry.key]);
+    if (formatted === null) continue;
+
+    let displayValue = formatted;
+    if (entry.suffixKey && entry.suffixKey in record) {
+      const suffix = formatLegacyMappedValue('TEXT', record[entry.suffixKey]);
+      if (suffix) {
+        displayValue = `${formatted} (${suffix})`;
+      }
+    }
+
+    let displayLabel = entry.label;
+    if (entry.labelKey && entry.labelKey in record) {
+      const override = formatLegacyMappedValue('TEXT', record[entry.labelKey]);
+      if (override) {
+        displayLabel = override;
+      }
+    }
+
+    if (
+      opts?.dedupeValuesLower?.has(displayValue.toLowerCase()) ||
+      ((entry.key === 'offered_interest_rate' || entry.key === 'interest_rate') &&
+        opts?.dedupeLabelsLower?.has('stated annual rate')) ||
+      (entry.key === 'tenure_months' && opts?.dedupeLabelsLower?.has('tenure')) ||
+      (entry.key === 'total_units' && opts?.dedupeLabelsLower?.has('total issued units')) ||
+      (entry.key === 'unit_price' && opts?.dedupeLabelsLower?.has('unit price'))
+    ) {
+      continue;
+    }
+
+    items.push({ label: displayLabel, value: displayValue });
   }
 
   if (items.length === 0) return null;
@@ -145,66 +93,83 @@ export function extractLegacyMarketSnapshot(
 }
 
 /**
- * Legacy v1.0 revenue channels & snapshot (non-v2 only, blocked if canonical revenue_breakdown/planned_revenue_channels defined).
+ * Legacy v1.0 performance snapshot for Section 3 (allowlisted keys only, non-v2 only).
+ */
+export function extractLegacyPerformanceSnapshot(
+  venture: VentureDetail
+): LegacyPerformanceSnapshot | null {
+  return collectMappedSnapshotItems(venture, 3);
+}
+
+/**
+ * Legacy v1.0 market & growth snapshot for Section 4 (allowlisted keys only, non-v2 only).
+ */
+export function extractLegacyMarketSnapshot(
+  venture: VentureDetail
+): LegacySnapshotBlock | null {
+  return collectMappedSnapshotItems(venture, 4);
+}
+
+/**
+ * Legacy v1.0 revenue channels & snapshot for Section 9 (allowlisted keys only, non-v2 only).
  */
 export function extractLegacyRevenueSnapshot(venture: VentureDetail): {
   channels: RevenueEcosystemData['plannedChannels'];
   snapshot: LegacySnapshotBlock | null;
 } {
   if (isCanonicalV2Venture(venture)) return { channels: [], snapshot: null };
-  const gp = (venture.growth_plan || {}) as Record<string, any>;
-  const mm = gp.market_model;
-  const arr = (venture.arrangement_details || {}) as Record<string, any>;
-  if (mm?.revenue_breakdown !== undefined || Array.isArray(arr.planned_revenue_channels)) {
+  if (isLegacySectionBlocked(venture, S9_CANONICAL_BLOCKS)) {
     return { channels: [], snapshot: null };
   }
 
-  const otr = (venture.operating_track_record || {}) as Record<string, any>;
+  const gp = (venture.growth_plan || {}) as Record<string, unknown>;
+  const otr = (venture.operating_track_record || {}) as Record<string, unknown>;
   const channels: RevenueEcosystemData['plannedChannels'] = [];
-
   const founderProv = getProvenanceBadge('FOUNDER_REPORTED');
 
-  // Every legacy field mapped into `channels` is omitted from `snapshot` so Section 9
-  // never repeats the exact same text inside a "Founder-reported legacy snapshot" card.
-  if (typeof gp.theatrical_release_window === 'string' && gp.theatrical_release_window.trim()) {
+  const theatricalText = formatLegacyMappedValue('TEXT', gp.theatrical_release_window);
+  if (theatricalText) {
     const statusLabel = 'Planned Window';
     channels.push({
       id: 'theatrical',
       title: 'Theatrical Box Office',
-      detail: `Planned window: ${gp.theatrical_release_window.trim()}`,
+      detail: `Planned window: ${theatricalText}`,
       statusLabel,
       status: normalizeRevenueChannelStatus(statusLabel),
       provenance: founderProv,
     });
   }
-  if (typeof gp.satellite_ott_strategy === 'string' && gp.satellite_ott_strategy.trim()) {
+  const ottText = formatLegacyMappedValue('TEXT', gp.satellite_ott_strategy);
+  if (ottText) {
     const statusLabel = 'Early Talks · Unconfirmed';
     channels.push({
       id: 'ott',
       title: 'OTT & Satellite Rights',
-      detail: gp.satellite_ott_strategy.trim(),
+      detail: ottText,
       statusLabel,
       status: normalizeRevenueChannelStatus(statusLabel),
       provenance: founderProv,
     });
   }
-  if (typeof gp.music_rights_valuation === 'string' && gp.music_rights_valuation.trim()) {
+  const musicText = formatLegacyMappedValue('TEXT', gp.music_rights_valuation);
+  if (musicText) {
     const statusLabel = 'Projected Value';
     channels.push({
       id: 'music',
       title: 'Audio & Music Rights',
-      detail: gp.music_rights_valuation.trim(),
+      detail: musicText,
       statusLabel,
       status: normalizeRevenueChannelStatus(statusLabel),
       provenance: founderProv,
     });
   }
-  if (typeof otr.distribution_loi === 'string' && otr.distribution_loi.trim()) {
+  const loiText = formatLegacyMappedValue('TEXT', otr.distribution_loi);
+  if (loiText) {
     const statusLabel = 'Non-Binding LOI';
     channels.push({
       id: 'distribution-loi',
       title: 'Regional Distribution LOI',
-      detail: otr.distribution_loi.trim(),
+      detail: loiText,
       statusLabel,
       status: normalizeRevenueChannelStatus(statusLabel),
       provenance: founderProv,
@@ -213,121 +178,135 @@ export function extractLegacyRevenueSnapshot(venture: VentureDetail): {
 
   return {
     channels,
-    snapshot: null,
+    snapshot: collectMappedSnapshotItems(venture, 9),
   };
 }
 
 /**
- * Legacy v1.0 execution & track-record snapshot (non-v2 only).
+ * Legacy v1.0 capital requirement narrative snapshot for Section 5 (non-v2 only).
+ */
+export function extractLegacyCapitalSnapshot(venture: VentureDetail): LegacySnapshotBlock | null {
+  return collectMappedSnapshotItems(venture, 5);
+}
+
+/**
+ * Legacy v1.0 participation / arrangement terms snapshot for Section 7 (non-v2 only).
+ * Avoids repeating fields already displayed in `existingSummaryLines`.
+ */
+export function extractLegacyArrangementSnapshot(
+  venture: VentureDetail,
+  existingSummaryLines: MyMoneySimulationOutput['summaryLines']
+): LegacySnapshotBlock | null {
+  const dedupeLabelsLower = new Set(existingSummaryLines.map((l) => l.label.toLowerCase()));
+  const dedupeValuesLower = new Set(existingSummaryLines.map((l) => l.value.toLowerCase()));
+  return collectMappedSnapshotItems(venture, 7, { dedupeValuesLower, dedupeLabelsLower });
+}
+
+/**
+ * Legacy v1.0 execution & track-record snapshot for Section 11 (non-v2 only).
  */
 export function extractLegacyTeamSnapshot(venture: VentureDetail): LegacySnapshotBlock | null {
-  if (isCanonicalV2Venture(venture)) return null;
-  const fg = (venture.continuity_plan?.founder_governance || {}) as Record<string, any>;
-  if (
-    Array.isArray(fg.execution_history?.items) ||
-    fg.execution_history?.no_prior_history_na_reason ||
-    fg.founder_ownership_redacted
-  ) {
-    return null;
-  }
-
-  const otr = (venture.operating_track_record || {}) as Record<string, any>;
-  const story = (venture.venture_story || {}) as Record<string, any>;
-  const items: Array<{ label: string; value: string }> = [];
-
-  if (typeof otr.past_projects === 'string' && otr.past_projects.trim()) {
-    items.push({ label: 'Past Projects (Legacy)', value: otr.past_projects.trim() });
-  }
-  if (typeof story.execution_capability === 'string' && story.execution_capability.trim()) {
-    items.push({ label: 'Execution Capability (Legacy)', value: story.execution_capability.trim() });
-  }
-
-  if (items.length === 0) return null;
-  return { label: 'Founder-reported legacy snapshot', items };
+  return collectMappedSnapshotItems(venture, 11);
 }
 
 /**
- * Legacy v1.0 investor participation / rights snapshot (non-v2 only).
+ * Legacy v1.0 readiness / operational asset snapshot for Section 12 (non-v2 only).
+ */
+export function extractLegacyReadinessSnapshot(venture: VentureDetail): LegacySnapshotBlock | null {
+  return collectMappedSnapshotItems(venture, 12);
+}
+
+/**
+ * Legacy v1.0 investor rights & security snapshot for Section 13 (non-v2 only).
  */
 export function extractLegacyRightsSnapshot(venture: VentureDetail): LegacySnapshotBlock | null {
-  if (isCanonicalV2Venture(venture)) return null;
-  const story = (venture.venture_story || {}) as Record<string, any>;
-  if (story.governance_risk_exit !== undefined) return null;
-
-  const items: Array<{ label: string; value: string }> = [];
-  if (typeof story.investor_participation === 'string' && story.investor_participation.trim()) {
-    items.push({
-      label: 'Investor Participation & Rights (Legacy)',
-      value: story.investor_participation.trim(),
-    });
-  }
-
-  if (items.length === 0) return null;
-  return { label: 'Founder-reported legacy snapshot', items };
+  return collectMappedSnapshotItems(venture, 13);
 }
 
 /**
- * Legacy v1.0 risks & evidence snapshot (non-v2 only).
+ * Legacy v1.0 risks & evidence snapshot for Section 14 (non-v2 only).
  */
 export function extractLegacyTrustSnapshot(venture: VentureDetail): LegacySnapshotBlock | null {
-  if (isCanonicalV2Venture(venture)) return null;
-  const story = (venture.venture_story || {}) as Record<string, any>;
-  const gre = story.governance_risk_exit;
-  if (Array.isArray(gre?.risk_register) || gre?.legal_disputes?.details_redacted) return null;
-
-  const items: Array<{ label: string; value: string }> = [];
-  if (typeof story.risks_and_dependencies === 'string' && story.risks_and_dependencies.trim()) {
-    items.push({
-      label: 'Risks & Dependencies (Legacy)',
-      value: story.risks_and_dependencies.trim(),
-    });
-  }
-  if (typeof story.evidence_and_next_steps === 'string' && story.evidence_and_next_steps.trim()) {
-    items.push({
-      label: 'Evidence & Next Steps (Legacy)',
-      value: story.evidence_and_next_steps.trim(),
-    });
-  }
-
-  if (items.length === 0) return null;
-  return { label: 'Founder-reported legacy snapshot', items };
+  return collectMappedSnapshotItems(venture, 14);
 }
 
 /**
- * Parses legacy `use_of_capital` strings like `"Item (₹40L), Item 2 (₹20Cr)"` ONLY when venture
- * is non-v2.0, `capital_allocation_items` was never set (undefined, not `[]`), and nothing is redacted.
+ * Cleans legacy `use_of_capital` fragment labels without rewriting founder wording.
  */
-export function parseLegacyUseOfCapitalItems(
-  venture: VentureDetail
-): UseOfFundsData['allocationItems'] {
-  if (isCanonicalV2Venture(venture)) return [];
-  const capVal = venture.arrangement_details?.capital_and_valuation;
-  if (Array.isArray(capVal?.capital_allocation_items)) {
-    return [];
+export function cleanLegacyAllocationLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const withoutConnector = trimmed
+    .replace(/^(?:(?:as\s+well\s+as|and|plus)(?=\s|$)|&)\s*/i, '')
+    .trim();
+  const withoutTrailingPunct = withoutConnector.replace(/[,;.:]+\s*$/, '').trim();
+  if (!withoutTrailingPunct) return '';
+  return withoutTrailingPunct.charAt(0).toUpperCase() + withoutTrailingPunct.slice(1);
+}
+
+function extractResidualUseOfCapitalNote(
+  rawUse: string,
+  matchedSpans: Array<{ start: number; end: number }>
+): string | null {
+  if (matchedSpans.length === 0) return null;
+  let residual = '';
+  let cursor = 0;
+  for (const span of matchedSpans) {
+    residual += rawUse.slice(cursor, span.start) + ' ';
+    cursor = span.end;
   }
+  residual += rawUse.slice(cursor);
+
+  let cleaned = residual.replace(/\s+/g, ' ').trim();
+  let previous = '';
+  while (cleaned !== previous) {
+    previous = cleaned;
+    cleaned = cleaned
+      .replace(/^[,;.:&+]+\s*/, '')
+      .replace(/^(?:as\s+well\s+as|and|plus)(?=\s|$)\s*/i, '')
+      .replace(/\s*[,;.:&+]+$/, '')
+      .trim();
+  }
+  if (!cleaned) return null;
+  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+  return wordCount >= 3 ? cleaned : null;
+}
+
+/**
+ * Parses legacy `use_of_capital` strings like `"Item (₹40L), Item 2 (₹20Cr)"` plus any
+ * meaningful residual narrative (>= 3 words) left after removing parsed items.
+ */
+export function parseLegacyUseOfCapitalWithResidual(venture: VentureDetail): {
+  items: UseOfFundsData['allocationItems'];
+  residualNote: string | null;
+} {
+  if (isCanonicalV2Venture(venture)) return { items: [], residualNote: null };
+  if (isLegacySectionBlocked(venture, S6_CANONICAL_BLOCKS)) {
+    return { items: [], residualNote: null };
+  }
+  const capVal = venture.arrangement_details?.capital_and_valuation;
   if (capVal?.partial_funding_redacted || capVal?.deployment_milestones_redacted) {
-    return [];
+    return { items: [], residualNote: null };
   }
 
-  const arr = (venture.arrangement_details || {}) as Record<string, any>;
-  const story = (venture.venture_story || {}) as Record<string, any>;
+  const arr = (venture.arrangement_details || {}) as Record<string, unknown>;
+  const story = (venture.venture_story || {}) as Record<string, unknown>;
   const rawUse =
-    typeof arr.use_of_capital === 'string' && arr.use_of_capital.trim()
-      ? arr.use_of_capital
-      : typeof capVal?.use_of_proceeds_summary === 'string' && capVal.use_of_proceeds_summary.trim()
-        ? capVal.use_of_proceeds_summary
-        : typeof story.use_of_capital === 'string'
-          ? story.use_of_capital
-          : '';
-  if (!rawUse.trim()) return [];
+    formatLegacyMappedValue('TEXT', arr.use_of_capital) ??
+    formatLegacyMappedValue('TEXT', capVal?.use_of_proceeds_summary) ??
+    formatLegacyMappedValue('TEXT', story.use_of_capital) ??
+    '';
+  if (!rawUse) return { items: [], residualNote: null };
 
   const parsed: UseOfFundsData['allocationItems'] = [];
+  const matchedSpans: Array<{ start: number; end: number }> = [];
   const parenRegex = /([^,;()]+?)\s*\((₹[^)]+)\)/g;
   let match: RegExpExecArray | null;
   while ((match = parenRegex.exec(rawUse)) !== null) {
-    const label = match[1].replace(/^and\s+/i, '').trim();
+    const label = cleanLegacyAllocationLabel(match[1]);
     const amountText = match[2].trim();
     if (label && amountText) {
+      matchedSpans.push({ start: match.index, end: match.index + match[0].length });
       parsed.push({
         item: label,
         category: 'LEGACY_REPORTED',
@@ -337,16 +316,16 @@ export function parseLegacyUseOfCapitalItems(
     }
   }
 
-  if (parsed.length === 0 && rawUse.trim()) {
-    parsed.push({
-      item: rawUse.trim(),
-      category: 'LEGACY_REPORTED',
-      amountINR: null,
-      amountDisplay: 'Amount not itemized in legacy disclosure',
-    });
-  }
+  return {
+    items: parsed,
+    residualNote: parsed.length > 0 ? extractResidualUseOfCapitalNote(rawUse, matchedSpans) : null,
+  };
+}
 
-  return parsed;
+export function parseLegacyUseOfCapitalItems(
+  venture: VentureDetail
+): UseOfFundsData['allocationItems'] {
+  return parseLegacyUseOfCapitalWithResidual(venture).items;
 }
 
 export function evaluateLegacyV1Arrangement(
@@ -355,40 +334,27 @@ export function evaluateLegacyV1Arrangement(
 ): MyMoneySimulationOutput {
   const bounds = resolveTicketBounds(venture, requestedAmountINR);
   const declaredProv = getProvenanceBadge('FOUNDER_REPORTED');
-  const legacyProv = getProvenanceBadge('FOUNDER_REPORTED');
-  const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  const arr = (venture.arrangement_details || {}) as Record<string, unknown>;
 
   const summaryLines: MyMoneySimulationOutput['summaryLines'] = [
     { label: 'Ticket Range', value: formatBoundsLabel(bounds), provenance: declaredProv },
   ];
 
-  if (typeof arr.instrument === 'string' && arr.instrument.trim()) {
-    summaryLines.push({
-      label: 'Reported Arrangement Type',
-      value: arr.instrument.trim(),
-      provenance: legacyProv,
-    });
+  const instrument = formatLegacyMappedValue('TEXT', arr.instrument);
+  if (instrument) {
+    summaryLines.push({ label: 'Reported Arrangement Type', value: instrument, provenance: declaredProv });
   }
-  if (typeof arr.expected_return_profile === 'string' && arr.expected_return_profile.trim()) {
-    summaryLines.push({
-      label: 'Founder-reported legacy snapshot',
-      value: arr.expected_return_profile.trim(),
-      provenance: legacyProv,
-    });
+  const returnProfile = formatLegacyMappedValue('TEXT', arr.expected_return_profile);
+  if (returnProfile) {
+    summaryLines.push({ label: 'Founder-reported legacy snapshot', value: returnProfile, provenance: declaredProv });
   }
-  if (typeof arr.tenure === 'string' && arr.tenure.trim()) {
-    summaryLines.push({
-      label: 'Reported Tenure / Horizon',
-      value: arr.tenure.trim(),
-      provenance: legacyProv,
-    });
+  const tenure = formatLegacyMappedValue('TEXT', arr.tenure);
+  if (tenure) {
+    summaryLines.push({ label: 'Reported Tenure / Horizon', value: tenure, provenance: declaredProv });
   }
-  if (typeof arr.security_provided === 'string' && arr.security_provided.trim()) {
-    summaryLines.push({
-      label: 'Reported Security',
-      value: arr.security_provided.trim(),
-      provenance: legacyProv,
-    });
+  const security = formatLegacyMappedValue('TEXT', arr.security_provided);
+  if (security) {
+    summaryLines.push({ label: 'Reported Security', value: security, provenance: declaredProv });
   }
 
   const out = makeDisabledMyMoney(
@@ -400,7 +366,7 @@ export function evaluateLegacyV1Arrangement(
   );
   return {
     ...out,
-    provenance: legacyProv,
+    provenance: declaredProv,
     disclaimer: `${MY_MONEY_DISCLAIMER} Legacy text is displayed as-is and never converted into simulated cashflows.`,
     investorBenefits: extractInvestorBenefits(venture),
   };

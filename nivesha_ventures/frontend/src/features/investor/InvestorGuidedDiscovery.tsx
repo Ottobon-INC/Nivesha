@@ -3,6 +3,7 @@ import { VentureCard, InvestorMandate, InvestorProfile, RecommendedVentureMatch,
 import { Api } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
 import { getReviewerFindingBadge } from '../../shared/ventureDisplayHelpers';
+import { getRecommendationFitLabel, getRecommendationFitToneColor } from './investorMatchLabels';
 import './VentureSplitCard.css';
 
 // Human-readable enum translation helper
@@ -739,8 +740,14 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                         >
                           {idx === 0 ? 'Top Recommended Match' : 'Recommended Match'}
                         </span>
-                        <span style={{ fontSize: '13px', fontWeight: 700, color: '#15803d' }}>
-                          {rec.match_score}% Match
+                        <span
+                          style={{
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            color: getRecommendationFitToneColor(rec.outcome),
+                          }}
+                        >
+                          {getRecommendationFitLabel(rec.outcome)}
                         </span>
                       </div>
                       <div style={{ fontSize: '16px', fontWeight: 700, color: '#121a29', marginBottom: '4px' }}>
