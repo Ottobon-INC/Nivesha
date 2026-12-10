@@ -1,6 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from collections import deque
+import json
+import math
+import threading
+import time
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from app.models.database import get_db
 from app.models.models import (
@@ -22,14 +28,94 @@ from app.schemas.schemas import (
 from app.services.ai_service import AIAssistantService
 from app.api.auth import get_current_user
 from app.api.ventures import (
+    _SafeValidationRoute,
     _normalize_sector,
+    _sanitize_validation_errors,
     _validate_and_sanitize_founder_payload,
+    _validate_venture_capital_and_tickets,
     invalidate_stale_venture_approvals,
+    sync_ticket_missing_information,
 )
-from app.services.financial_metrics_service import parse_experience_years_input
+from app.services.financial_metrics_service import (
+    parse_experience_years_input,
+    parse_positive_finite_inr,
+)
 from app.services.matching_service import recompute_matches_for_venture
 
-router = APIRouter(prefix="/onboarding", tags=["onboarding"])
+router = APIRouter(prefix="/onboarding", tags=["onboarding"], route_class=_SafeValidationRoute)
+
+# In-memory single-process sliding-window rate limiter for POST /api/onboarding/analyze.
+# Limitation: bounded at _ANALYZE_MAX_TRACKED_KEYS (4,096) in-memory keys; protects single-worker
+# instances only. Multi-worker / production deployments still require shared distributed
+# rate-limiting infrastructure (e.g. Redis / API gateway) via joint Teja approval.
+ANALYZE_RATE_LIMIT_MAX_REQUESTS = 10
+ANALYZE_RATE_LIMIT_WINDOW_SECONDS = 60.0
+_ANALYZE_MAX_CONTENT_LENGTH_BYTES = 65536
+_ANALYZE_MAX_TRACKED_KEYS = 4096
+_analyze_rate_buckets: Dict[str, Deque[float]] = {}
+_analyze_rate_lock = threading.Lock()
+
+
+def reset_analyze_rate_limits() -> None:
+    """Reset in-memory onboarding analyze rate-limit buckets (used by isolated tests)."""
+    with _analyze_rate_lock:
+        _analyze_rate_buckets.clear()
+
+
+def _enforce_analyze_rate_limit(rate_key: str) -> None:
+    with _analyze_rate_lock:
+        now = time.monotonic()
+        cutoff = now - ANALYZE_RATE_LIMIT_WINDOW_SECONDS
+        stale_keys = [
+            key
+            for key, entries in _analyze_rate_buckets.items()
+            if not entries or entries[-1] <= cutoff
+        ]
+        for stale_key in stale_keys:
+            _analyze_rate_buckets.pop(stale_key, None)
+
+        bucket = _analyze_rate_buckets.pop(rate_key, None)
+        if bucket is None:
+            while len(_analyze_rate_buckets) >= _ANALYZE_MAX_TRACKED_KEYS:
+                # Never silently reset actively throttled buckets while unthrottled buckets can be evicted;
+                # if all tracked buckets are actively throttled, fail closed with 429.
+                evict_key = next(
+                    (
+                        key
+                        for key, entries in _analyze_rate_buckets.items()
+                        if sum(1 for ts in entries if ts > cutoff) < ANALYZE_RATE_LIMIT_MAX_REQUESTS
+                    ),
+                    None,
+                )
+                if evict_key is None:
+                    earliest_unlock = min(
+                        (entries[0] for entries in _analyze_rate_buckets.values() if entries),
+                        default=now,
+                    )
+                    retry_after = max(
+                        1,
+                        int(math.ceil(ANALYZE_RATE_LIMIT_WINDOW_SECONDS - (now - earliest_unlock))),
+                    )
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Too many onboarding analysis requests. Please wait before retrying.",
+                        headers={"Retry-After": str(retry_after)},
+                    )
+                _analyze_rate_buckets.pop(evict_key, None)
+            bucket = deque()
+
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= ANALYZE_RATE_LIMIT_MAX_REQUESTS:
+            _analyze_rate_buckets[rate_key] = bucket
+            retry_after = max(1, int(math.ceil(ANALYZE_RATE_LIMIT_WINDOW_SECONDS - (now - bucket[0]))))
+            raise HTTPException(
+                status_code=429,
+                detail="Too many onboarding analysis requests. Please wait before retrying.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        bucket.append(now)
+        _analyze_rate_buckets[rate_key] = bucket
 
 
 def _canonical_founder_discovery_fallback() -> List[OnboardingQuestionResponse]:
@@ -304,12 +390,87 @@ def update_my_founder_profile(
     return _serialize_founder_profile(current_user, profile)
 
 
+def _reject_non_finite_json_constant(constant: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant '{constant}' is not allowed.")
+
+
 @router.post("/analyze", response_model=OnboardingAnalyzeResponse)
-def analyze_onboarding_answers(
-    payload: OnboardingAnalyzeRequest,
+async def analyze_onboarding_answers(
+    request: Request,
+    current_user: User = Depends(get_current_user),
 ):
-    result = AIAssistantService.analyze_founder_onboarding(payload.answers)
+    if current_user.role != UserRole.FOUNDER:
+        raise HTTPException(status_code=403, detail="Only founders can analyze founder onboarding responses.")
+
+    # Enforce per-user rate limit BEFORE streaming/parsing/validating so malformed requests cannot bypass limits
+    _enforce_analyze_rate_limit(f"user:{current_user.id}")
+
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            parsed_len = int(raw_len)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from exc
+        if parsed_len < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+        if parsed_len > _ANALYZE_MAX_CONTENT_LENGTH_BYTES:
+            raise HTTPException(status_code=413, detail="Onboarding analysis payload exceeds maximum request size.")
+
+    # Stream-check actual body bytes so omitting or falsifying Content-Length cannot bypass size caps
+    chunks: List[bytes] = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        total_bytes += len(chunk)
+        if total_bytes > _ANALYZE_MAX_CONTENT_LENGTH_BYTES:
+            raise HTTPException(status_code=413, detail="Onboarding analysis payload exceeds maximum request size.")
+        chunks.append(chunk)
+    raw_body = b"".join(chunks)
+
+    try:
+        parsed_body = json.loads(
+            raw_body.decode("utf-8"),
+            parse_constant=_reject_non_finite_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Onboarding analysis request must be valid finite JSON.",
+        ) from exc
+
+    try:
+        payload = OnboardingAnalyzeRequest.model_validate(parsed_body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=_sanitize_validation_errors(exc.errors(include_input=False)),
+        ) from exc
+
+    try:
+        result = AIAssistantService.analyze_founder_onboarding(payload.answers)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return OnboardingAnalyzeResponse(**result)
+
+
+def _resolve_submission_ticket_bounds(
+    answers: Dict[str, Any],
+    venture: Optional[Venture],
+) -> Tuple[Optional[float], Optional[float]]:
+    """Parse explicit Founder ticket bounds: omitted fields preserve existing venture terms; explicit null/blank clears them."""
+    resolved: Dict[str, Optional[float]] = {}
+    for field_name in ("ticket_min", "ticket_max"):
+        if field_name in answers:
+            try:
+                resolved[field_name] = parse_positive_finite_inr(
+                    answers.get(field_name),
+                    field_name=field_name,
+                    allow_none=True,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        else:
+            resolved[field_name] = getattr(venture, field_name) if venture is not None else None
+    return resolved["ticket_min"], resolved["ticket_max"]
 
 
 @router.post("/submit")
@@ -324,7 +485,58 @@ def submit_onboarding_answers(
     answers = payload.answers
     _validate_and_sanitize_founder_payload({"answers": answers}, None)
     parsed_exp_str, derived_exp_bucket = _parse_experience_years_input(answers.get("experience_years"))
-    analysis = AIAssistantService.analyze_founder_onboarding(answers)
+
+    # F-02: Validate authentic Founder-provided capital_target and arrangement BEFORE any DB mutations
+    try:
+        capital_target = parse_positive_finite_inr(
+            answers.get("capital_target"),
+            field_name="capital_target",
+            allow_none=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    raw_arrangement = answers.get("proposed_arrangement")
+    proposed_arrangement = str(raw_arrangement).strip() if raw_arrangement is not None else ""
+    if not proposed_arrangement:
+        raise HTTPException(status_code=422, detail="Explicit proposed_arrangement is required when submitting onboarding.")
+
+    # Resolve target Venture read-only before mutating FounderProfile or Venture
+    target_venture_id = payload.venture_id or answers.get("venture_id")
+    if target_venture_id:
+        venture = db.query(Venture).filter(Venture.id == str(target_venture_id)).first()
+        if not venture:
+            raise HTTPException(status_code=404, detail="Target venture not found.")
+        if venture.founder_id != current_user.id:
+            raise HTTPException(status_code=403, detail="You can only submit discovery for your own venture.")
+    elif answers.get("create_new_venture") is True:
+        venture = None
+    else:
+        venture = (
+            db.query(Venture)
+            .filter(Venture.founder_id == current_user.id)
+            .order_by(Venture.created_at.desc())
+            .first()
+        )
+
+    requested_status = (
+        VerificationStatus.DRAFT
+        if str(answers.get("verification_status") or "").upper() == "DRAFT"
+        else None
+    )
+    effective_status = requested_status or (venture.verification_status if venture else VerificationStatus.UNDER_REVIEW)
+    resolved_ticket_min, resolved_ticket_max = _resolve_submission_ticket_bounds(answers, venture)
+    capital_target, resolved_ticket_min, resolved_ticket_max = _validate_venture_capital_and_tickets(
+        capital_target=capital_target,
+        ticket_min=resolved_ticket_min,
+        ticket_max=resolved_ticket_max,
+        verification_status=effective_status,
+    )
+
+    try:
+        analysis = AIAssistantService.analyze_founder_onboarding(answers)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     prefilled = analysis["prefilled_story_blocks"]
 
     # 1. Upsert Founder-level profile (reused across ventures; experience never auto-verifies resilience)
@@ -383,42 +595,22 @@ def submit_onboarding_answers(
             profile.ai_summary = analysis["founder_summary"]
         merged_raw = dict(profile.raw_discovery_answers or {})
         merged_raw.update(sanitized_answers)
+        for ticket_key, ticket_val in (("ticket_min", resolved_ticket_min), ("ticket_max", resolved_ticket_max)):
+            if ticket_key in answers and ticket_val is None:
+                merged_raw.pop(ticket_key, None)
         profile.raw_discovery_answers = merged_raw
 
-    # 2. Target intended Venture cleanly (explicit venture_id, create_new_venture, or legacy primary venture)
-    target_venture_id = payload.venture_id or answers.get("venture_id")
-    if target_venture_id:
-        venture = db.query(Venture).filter(Venture.id == str(target_venture_id)).first()
-        if not venture:
-            raise HTTPException(status_code=404, detail="Target venture not found.")
-        if venture.founder_id != current_user.id:
-            raise HTTPException(status_code=403, detail="You can only submit discovery for your own venture.")
-    elif answers.get("create_new_venture") is True:
-        venture = None
-    else:
-        venture = (
-            db.query(Venture)
-            .filter(Venture.founder_id == current_user.id)
-            .order_by(Venture.created_at.desc())
-            .first()
-        )
-    raw_capital = answers.get("capital_target") or prefilled.get("capital_target")
-    if raw_capital is None or float(raw_capital) <= 0:
-        raise HTTPException(status_code=422, detail="Explicit capital_target (> 0) is required when submitting onboarding.")
-    capital_target = float(raw_capital)
-    proposed_arrangement = answers.get("proposed_arrangement") or prefilled.get("proposed_arrangement")
-    if not proposed_arrangement:
-        raise HTTPException(status_code=422, detail="Explicit proposed_arrangement is required when submitting onboarding.")
+    # 2. Target Venture persistence (validated above before DB writes)
     arrangement_details = {
         "collateral_type": answers.get("collateral_type"),
-        "offered_return_rate": answers.get("offered_return_rate"),
+        "offered_return_rate": prefilled.get("offered_return_rate"),
         "equity_dilution_willingness": answers.get("equity_dilution_willingness"),
         "preferred_label": answers.get("proposed_arrangement"),
         "reporting_cadence": answers.get("update_cadence"),
     }
     continuity_plan = {
         "backup_operator": answers.get("continuity_backup_plan"),
-        "note": prefilled.get("continuity_note", ""),
+        "note": prefilled.get("continuity_note") or "",
     }
     growth_plan = {
         "three_year_goal": answers.get("three_year_goal", ""),
@@ -427,11 +619,6 @@ def submit_onboarding_answers(
     }
 
     requested_sector = _normalize_sector(answers.get("sector")) if answers.get("sector") else "OTHER"
-    requested_status = (
-        VerificationStatus.DRAFT
-        if str(answers.get("verification_status") or "").upper() == "DRAFT"
-        else None
-    )
 
     if not venture:
         venture = Venture(
@@ -443,20 +630,29 @@ def submit_onboarding_answers(
             location=answers.get("location") or "",
             stage=answers.get("stage") or "OTHER",
             capital_target=capital_target,
-            ticket_min=max(1000000.0, capital_target * 0.25),
-            ticket_max=capital_target,
+            ticket_min=resolved_ticket_min,
+            ticket_max=resolved_ticket_max,
             currency="INR",
             capital_structures=[proposed_arrangement],
             proposed_arrangement=proposed_arrangement,
             arrangement_details=arrangement_details,
             continuity_plan=continuity_plan,
             growth_plan=growth_plan,
+            missing_information=sync_ticket_missing_information(
+                None,
+                resolved_ticket_min,
+                resolved_ticket_max,
+            ),
             custom_answers=sanitized_answers,
             verification_status=requested_status or VerificationStatus.UNDER_REVIEW,
         )
         db.add(venture)
     else:
-        venture.custom_answers = {**(venture.custom_answers or {}), **sanitized_answers}
+        updated_custom = {**(venture.custom_answers or {}), **sanitized_answers}
+        for ticket_key, ticket_val in (("ticket_min", resolved_ticket_min), ("ticket_max", resolved_ticket_max)):
+            if ticket_key in answers and ticket_val is None:
+                updated_custom.pop(ticket_key, None)
+        venture.custom_answers = updated_custom
         if answers.get("sector"):
             venture.sector = requested_sector or venture.sector
         if answers.get("stage"):
@@ -464,6 +660,13 @@ def submit_onboarding_answers(
         if answers.get("location"):
             venture.location = answers.get("location")
         venture.capital_target = capital_target
+        venture.ticket_min = resolved_ticket_min
+        venture.ticket_max = resolved_ticket_max
+        venture.missing_information = sync_ticket_missing_information(
+            venture.missing_information,
+            resolved_ticket_min,
+            resolved_ticket_max,
+        )
         venture.proposed_arrangement = proposed_arrangement
         venture.capital_structures = [proposed_arrangement]
         venture.arrangement_details = {**(venture.arrangement_details or {}), **arrangement_details}

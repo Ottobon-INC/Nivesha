@@ -8,6 +8,7 @@ confidentiality inheritance rules for Nivesha Ventures Track 2.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -235,14 +236,23 @@ def parse_experience_years_input(raw_exp: Any) -> Tuple[Optional[str], Optional[
         for legacy_label, canonical_bucket in LEGACY_EXPERIENCE_BUCKETS.items():
             if legacy_key == legacy_label.lower():
                 return stripped, canonical_bucket
+        if "_" in stripped:
+            raise ValueError(
+                "experience_years must be an integer between 0 and 75 or a valid legacy range."
+            )
         try:
             numeric_val = float(stripped)
-        except ValueError as exc:
+        except (ValueError, OverflowError) as exc:
             raise ValueError(
                 "experience_years must be an integer between 0 and 75 or a valid legacy range."
             ) from exc
     elif isinstance(raw_exp, (int, float)):
-        numeric_val = float(raw_exp)
+        try:
+            numeric_val = float(raw_exp)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(
+                "experience_years must be an integer between 0 and 75 or a valid legacy range."
+            ) from exc
     else:
         raise ValueError("experience_years must be an integer between 0 and 75 or a valid legacy range.")
 
@@ -250,6 +260,97 @@ def parse_experience_years_input(raw_exp: Any) -> Tuple[Optional[str], Optional[
         raise ValueError("experience_years must be a whole non-negative integer between 0 and 75.")
     exact_int = int(numeric_val)
     return str(exact_int), derive_experience_range(exact_int)
+
+
+_PLAIN_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_INTL_GROUPED_RE = re.compile(r"^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$")
+_INDIAN_GROUPED_RE = re.compile(r"^[1-9]\d?(?:,\d{2})+,\d{3}(?:\.\d+)?$")
+
+
+def parse_positive_finite_inr(
+    raw_value: Any,
+    *,
+    field_name: str = "capital_target",
+    allow_none: bool = False,
+) -> Optional[float]:
+    """Parse a positive finite INR numeric amount, rejecting booleans, malformed commas, NaN, infinity, zero, and negatives."""
+    if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+        if allow_none:
+            return None
+        raise ValueError(f"Explicit {field_name} (> 0) is required.")
+    if isinstance(raw_value, bool):
+        raise ValueError(f"{field_name} must be a positive finite number (booleans are not allowed).")
+    if isinstance(raw_value, str):
+        stripped = raw_value.strip()
+        if not (
+            _PLAIN_DECIMAL_RE.match(stripped)
+            or _INTL_GROUPED_RE.match(stripped)
+            or _INDIAN_GROUPED_RE.match(stripped)
+        ):
+            raise ValueError(f"{field_name} must be a valid finite positive INR number.")
+        cleaned = stripped.replace(",", "")
+        try:
+            numeric_val = float(cleaned)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(f"{field_name} must be a valid finite positive INR number.") from exc
+    elif isinstance(raw_value, (int, float, Decimal)):
+        try:
+            numeric_val = float(raw_value)
+        except (ValueError, OverflowError, InvalidOperation, TypeError) as exc:
+            raise ValueError(f"{field_name} must be a valid finite positive INR number.") from exc
+    else:
+        raise ValueError(f"{field_name} must be a valid finite positive INR number.")
+
+    if not math.isfinite(numeric_val) or numeric_val <= 0:
+        raise ValueError(f"{field_name} must be a finite amount greater than 0.")
+    return float(numeric_val)
+
+
+_MONTHLY_RATE_RE = re.compile(
+    r"\b(?:per\s+month|monthly|p\.?m\.?)\b|/\s*mo(?:nth)?\b",
+    re.IGNORECASE,
+)
+_ANNUAL_PERCENT_RE = re.compile(
+    r"^\s*(\d+(?:\.\d+)?)\s*(?:%\s*(?:p\.?a\.?|per\s+annum|annual(?:ly|ized)?)?|p\.?a\.?|per\s+annum)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def parse_non_negative_percentage(
+    raw_value: Any,
+    *,
+    field_name: str = "offered_return_rate",
+    max_pct: float = 1000.0,
+) -> Optional[float]:
+    """Parse an optional finite non-negative annual percentage rate (0..1000%), aligned with Track T debt adapter."""
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, bool):
+        raise ValueError(f"{field_name} must be a non-negative finite percentage (booleans are not allowed).")
+    if isinstance(raw_value, str):
+        stripped = raw_value.strip()
+        if not stripped or stripped.upper() == "UNDECIDED":
+            return None
+        if _MONTHLY_RATE_RE.search(stripped):
+            raise ValueError(f"{field_name} must be an annual percentage rate, not a monthly rate.")
+        match = _ANNUAL_PERCENT_RE.match(stripped)
+        if not match:
+            raise ValueError(f"{field_name} must be a valid finite non-negative percentage (e.g. 12 or 12%).")
+        try:
+            numeric_val = float(match.group(1))
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(f"{field_name} must be a valid finite non-negative percentage.") from exc
+    elif isinstance(raw_value, (int, float, Decimal)):
+        try:
+            numeric_val = float(raw_value)
+        except (ValueError, OverflowError, InvalidOperation, TypeError) as exc:
+            raise ValueError(f"{field_name} must be a valid finite non-negative percentage.") from exc
+    else:
+        raise ValueError(f"{field_name} must be a valid finite non-negative percentage.")
+
+    if not math.isfinite(numeric_val) or numeric_val < 0 or numeric_val > max_pct:
+        raise ValueError(f"{field_name} must be a finite percentage between 0 and {max_pct:g}.")
+    return float(numeric_val)
 
 
 def derive_unit_contribution_margin(

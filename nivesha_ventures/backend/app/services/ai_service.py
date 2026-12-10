@@ -570,43 +570,78 @@ class AIAssistantService:
     def analyze_founder_onboarding(cls, answers: Dict[str, Any]) -> Dict[str, Any]:
         """
         Analyzes the 12 click-first founder onboarding responses:
-        - Enforces ₹10 Lakh ticket-size guardrail
+        - Strictly validates input shapes (preventing TypeError/OverflowError on malformed answers)
+        - Enforces ₹10 Lakh ticket-size guardrail without fabricating missing financial terms
         - Runs collateral + experience vs offered return value-discovery check
         - Generates scaling reality-check warning chips
         - Synthesizes founder summary & prefilled Story Builder blocks
         """
-        role_archetype = str(answers.get("role_archetype") or "Founder")
-        experience_years = str(answers.get("experience_years") or "0-2 yrs")
-        core_expertise = answers.get("core_expertise") or []
-        if isinstance(core_expertise, str):
-            core_expertise = [core_expertise]
-        continuity_backup = str(answers.get("continuity_backup_plan") or "No backup yet")
-        three_year_goal = str(answers.get("three_year_goal") or "Scale capacity")
-        bottleneck = str(answers.get("biggest_bottleneck") or "Insufficient capital")
+        from app.services.financial_metrics_service import (
+            parse_experience_years_input,
+            parse_non_negative_percentage,
+            parse_positive_finite_inr,
+        )
 
-        try:
-            capital_target = float(answers.get("capital_target") or 1000000.0)
-        except (ValueError, TypeError):
-            capital_target = 1000000.0
+        if not isinstance(answers, dict):
+            raise ValueError("Onboarding answers must be a JSON object.")
 
-        capital_use = answers.get("capital_use") or []
-        if isinstance(capital_use, str):
-            capital_use = [capital_use]
-        arrangement = str(answers.get("proposed_arrangement") or "Secured Loan")
-        collateral_type = str(answers.get("collateral_type") or "Unsecured")
+        def _optional_str(field_name: str) -> Optional[str]:
+            raw = answers.get(field_name)
+            if raw is None:
+                return None
+            if not isinstance(raw, str):
+                raise ValueError(f"{field_name} must be a string.")
+            cleaned = raw.strip()
+            return cleaned or None
 
-        try:
-            offered_return_rate = float(answers.get("offered_return_rate") or 14.0)
-        except (ValueError, TypeError):
-            offered_return_rate = 14.0
+        def _optional_str_list(field_name: str) -> List[str]:
+            raw = answers.get(field_name)
+            if raw is None:
+                return []
+            if isinstance(raw, str):
+                cleaned = raw.strip()
+                return [cleaned] if cleaned else []
+            if isinstance(raw, list):
+                items: List[str] = []
+                for entry in raw:
+                    if not isinstance(entry, str):
+                        raise ValueError(f"{field_name} entries must be strings.")
+                    cleaned = entry.strip()
+                    if cleaned:
+                        items.append(cleaned)
+                return items
+            raise ValueError(f"{field_name} must be a string or a list of strings.")
 
-        equity_dilution = str(answers.get("equity_dilution_willingness") or "Open to dilution")
-        investor_style = str(answers.get("investor_involvement_pref") or "Silent Financial Partner")
-        update_cadence = str(answers.get("update_cadence") or "Quarterly")
+        role_archetype = _optional_str("role_archetype")
+        parsed_exp_str, exp_bucket = parse_experience_years_input(answers.get("experience_years"))
+        experience_display = parsed_exp_str if parsed_exp_str is not None else "unspecified"
+        core_expertise = _optional_str_list("core_expertise")
+        continuity_backup = _optional_str("continuity_backup_plan")
+        three_year_goal = _optional_str("three_year_goal")
+        bottleneck = _optional_str("biggest_bottleneck")
+
+        capital_target = parse_positive_finite_inr(
+            answers.get("capital_target"),
+            field_name="capital_target",
+            allow_none=True,
+        )
+
+        capital_use = _optional_str_list("capital_use")
+        arrangement = _optional_str("proposed_arrangement")
+        collateral_type = _optional_str("collateral_type")
+
+        offered_return_rate = parse_non_negative_percentage(
+            answers.get("offered_return_rate"),
+            field_name="offered_return_rate",
+        )
+
+        equity_dilution = _optional_str("equity_dilution_willingness")
+        investor_style = _optional_str("investor_involvement_pref")
+        update_cadence = _optional_str("update_cadence")
 
         # 1. Ticket-Size Guardrail (< ₹10 Lakhs)
         ticket_guardrail = None
-        if capital_target < 1000000.0:
+        if capital_target is not None and capital_target < 1000000.0:
             ticket_guardrail = {
                 "triggered": True,
                 "min_amount": 1000000.0,
@@ -624,23 +659,24 @@ class AIAssistantService:
         detected_conflicts: List[str] = []
 
         is_secured = collateral_type in ("Clean-Title Land", "Factory/Assets")
-        is_experienced = experience_years in ("6-10 yrs", "10+ yrs")
+        is_experienced = exp_bucket in ("6-10 yrs", "10+ yrs")
+        is_equity_choice = arrangement in ("Pure Equity / Dividend", "EQUITY")
 
-        if is_secured and offered_return_rate > 16.0:
-            exp_note = f" and {experience_years} of operations" if is_experienced else ""
+        if is_secured and offered_return_rate is not None and offered_return_rate > 16.0:
+            exp_note = f" and {experience_display} of operations" if is_experienced else ""
             value_discovery_tips.append(
                 f"Since you are backing this with {collateral_type.lower()}{exp_note}, offering "
-                f"{offered_return_rate:.0f}% interest may give away too much value. Comparable secured deals "
+                f"{offered_return_rate:g}% interest may give away too much value. Comparable secured deals "
                 "close at 12–14%. Consider lowering your offered rate."
             )
 
-        if arrangement == "Pure Equity / Dividend" and equity_dilution == "Zero Dilution":
+        if is_equity_choice and equity_dilution == "Zero Dilution":
             detected_conflicts.append(
                 "Trade-off alert: You selected Pure Equity / Dividend with zero ownership dilution. "
                 "Investors will expect either measurable equity dilution or a structured revenue-share/dividend waterfall."
             )
 
-        if arrangement == "Pure Equity / Dividend" and is_secured:
+        if is_equity_choice and is_secured:
             value_discovery_tips.append(
                 f"You offered {collateral_type} alongside Pure Equity. Usually collateral is reserved for Secured Loans — "
                 "you can keep your assets unencumbered if raising pure equity."
@@ -666,38 +702,110 @@ class AIAssistantService:
                 "Budget 10–15% working capital for initial raw-material cycles",
             ]
 
-        # 4. Structured Profile Synthesis
-        expertise_str = ", ".join(core_expertise) if core_expertise else "General Operations"
-        use_str = ", ".join(capital_use) if capital_use else "Growth & Working Capital"
-        lakhs = capital_target / 100000.0
-        capital_display = f"₹{lakhs / 100:.2f} Cr" if lakhs >= 100 else f"₹{lakhs:.1f} L"
+        # 4. Structured Profile Synthesis (no synthetic financial terms when inputs are omitted)
+        role_display = role_archetype or "Founder"
+        expertise_str = ", ".join(core_expertise) if core_expertise else None
+        use_str = ", ".join(capital_use) if capital_use else None
+        if capital_target is not None:
+            lakhs = capital_target / 100000.0
+            capital_display = f"₹{lakhs / 100:.2f} Cr" if lakhs >= 100 else f"₹{lakhs:.1f} L"
+        else:
+            capital_display = "Capital amount pending (MISSING_INPUT)"
+
+        exp_summary = (
+            f"{experience_display} domain experience"
+            if parsed_exp_str is not None
+            else "experience not yet specified"
+        )
+        strengths_clause = f" (strengths: {expertise_str})" if expertise_str else ""
+        arr_clause = f" via {arrangement}" if arrangement else ""
+        term_parts: List[str] = []
+        if collateral_type:
+            term_parts.append(collateral_type)
+        if offered_return_rate is not None:
+            term_parts.append(f"{offered_return_rate:g}% target yield")
+        if equity_dilution:
+            term_parts.append(equity_dilution)
+        terms_clause = f" ({', '.join(term_parts)})" if term_parts else ""
+        use_clause = f" for {use_str}" if use_str else ""
+        goal_clause = f" 3-year goal: {three_year_goal}." if three_year_goal else ""
+        continuity_clause = f" Continuity plan: {continuity_backup}." if continuity_backup else ""
+        if investor_style and update_cadence:
+            gov_clause = f" Prefers {investor_style} with {update_cadence} updates."
+        elif investor_style:
+            gov_clause = f" Prefers {investor_style}."
+        elif update_cadence:
+            gov_clause = f" Reporting cadence: {update_cadence} updates."
+        else:
+            gov_clause = ""
 
         founder_summary = (
-            f"{role_archetype} with {experience_years} domain experience (strengths: {expertise_str}). "
-            f"Seeking {capital_display} via {arrangement} ({collateral_type}, {offered_return_rate:.0f}% target yield) "
-            f"for {use_str}. 3-year goal: {three_year_goal}. Continuity plan: {continuity_backup}. "
-            f"Prefers {investor_style} with {update_cadence} updates."
+            f"{role_display} with {exp_summary}{strengths_clause}. "
+            f"Seeking {capital_display}{arr_clause}{terms_clause}{use_clause}."
+            f"{goal_clause}{continuity_clause}{gov_clause}"
         )
 
-        # Map arrangement to Story Builder enum
+        # Preserve canonical arrangement enums and map legacy phrasing without fabricating missing terms
         arrangement_map = {
             "Secured Loan": "SECURED_COLLATERAL_DEBT",
             "Loan + Equity Fallback": "SECURED_COLLATERAL_DEBT",
             "Pure Equity / Dividend": "GROWTH_EQUITY_WITH_REV_SHARE",
         }
-        mapped_arrangement = arrangement_map.get(arrangement, "LOAN")
+        canonical_arrangements = {
+            "DEBT",
+            "EQUITY",
+            "REVENUE_SHARE",
+            "PARTIAL_BUYOUT",
+            "HYBRID",
+            "NEED_GUIDANCE",
+        }
+        if arrangement is None:
+            mapped_arrangement = None
+        elif arrangement in arrangement_map:
+            mapped_arrangement = arrangement_map[arrangement]
+        elif arrangement.upper() in canonical_arrangements:
+            mapped_arrangement = arrangement.upper()
+        else:
+            mapped_arrangement = arrangement
 
+        if use_str or bottleneck or three_year_goal:
+            target_use = use_str or "planned expansion"
+            goal_bits: List[str] = []
+            if bottleneck:
+                goal_bits.append(f"address {bottleneck.lower()}")
+            if three_year_goal:
+                goal_bits.append(three_year_goal.lower())
+            if goal_bits:
+                use_of_funds_summary: Optional[str] = (
+                    f"Primary allocation toward {target_use} to {' and '.join(goal_bits)}."
+                )
+            else:
+                use_of_funds_summary = f"Primary allocation toward {target_use}."
+        else:
+            use_of_funds_summary = None
+
+        bio_expertise_clause = f" specializing in {expertise_str}" if expertise_str else ""
         prefilled_story_blocks = {
             "capital_target": capital_target,
+            "capital_target_status": "PROVIDED" if capital_target is not None else "MISSING_INPUT",
             "proposed_arrangement": mapped_arrangement,
-            "use_of_funds_summary": f"Primary allocation toward {use_str} to address {bottleneck.lower()} and {three_year_goal.lower()}.",
-            "founder_bio_summary": f"{role_archetype} with {experience_years} experience specializing in {expertise_str}.",
-            "continuity_note": f"Operational continuity covered by: {continuity_backup}.",
+            "proposed_arrangement_status": "PROVIDED" if mapped_arrangement is not None else "MISSING_INPUT",
+            "use_of_funds_summary": use_of_funds_summary,
+            "founder_bio_summary": f"{role_display} with {exp_summary}{bio_expertise_clause}.",
+            "continuity_note": (
+                f"Operational continuity covered by: {continuity_backup}."
+                if continuity_backup
+                else None
+            ),
             "collateral_type": collateral_type,
+            "collateral_type_status": "PROVIDED" if collateral_type is not None else "MISSING_INPUT",
             "offered_return_rate": offered_return_rate,
+            "equity_dilution_willingness": equity_dilution,
             "investor_involvement": investor_style,
             "update_cadence": update_cadence,
             "three_year_goal": three_year_goal,
+            "biggest_bottleneck": bottleneck,
+            "experience_bucket": exp_bucket,
         }
 
         return {

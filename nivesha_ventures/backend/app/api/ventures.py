@@ -1,9 +1,16 @@
 from copy import deepcopy
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+import json
+import math
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from app.core.config import MIN_OPPORTUNITY_AMOUNT
 
 from app.models.database import get_db
 from app.models.models import (
@@ -31,14 +38,65 @@ from app.services.confidentiality_service import (
     redact_calculated_metrics,
     strip_restricted_reviewer_subfields,
 )
-from app.services.financial_metrics_service import CONFIDENTIALITY_RANK, compute_all_financial_metrics
+from app.services.financial_metrics_service import (
+    CONFIDENTIALITY_RANK,
+    compute_all_financial_metrics,
+    parse_positive_finite_inr,
+)
 from app.services.matching_service import (
     FACILITATION_STAGES,
     reconcile_appointments_on_stage_change,
     recompute_matches_for_venture,
 )
 
-router = APIRouter(prefix="/ventures", tags=["ventures"])
+def _sanitize_validation_errors(errors: Sequence[Any]) -> List[Dict[str, Any]]:
+    """Serialize validation errors safely without echoing submitted input or crashing on non-finite floats."""
+    sanitized: List[Dict[str, Any]] = []
+    for err in errors:
+        if not isinstance(err, dict):
+            sanitized.append({"msg": str(err)})
+            continue
+        item: Dict[str, Any] = {}
+        for k, v in err.items():
+            if k == "input":
+                continue
+            if k == "ctx" and isinstance(v, dict):
+                clean_ctx: Dict[str, Any] = {}
+                for ck, cv in v.items():
+                    if isinstance(cv, float) and not math.isfinite(cv):
+                        clean_ctx[ck] = str(cv)
+                    elif isinstance(cv, Exception):
+                        clean_ctx[ck] = str(cv)
+                    else:
+                        clean_ctx[ck] = cv
+                item[k] = clean_ctx
+            elif isinstance(v, float) and not math.isfinite(v):
+                item[k] = str(v)
+            else:
+                item[k] = v
+        sanitized.append(item)
+    return sanitized
+
+
+class _SafeValidationRoute(APIRoute):
+    """Ensure Pydantic/FastAPI validation failures never leak input or crash on raw NaN/Infinity."""
+
+    def get_route_handler(self) -> Callable[..., Any]:
+        original_route_handler = super().get_route_handler()
+
+        async def custom_route_handler(request: Request) -> Any:
+            try:
+                return await original_route_handler(request)
+            except RequestValidationError as exc:
+                return JSONResponse(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    content={"detail": _sanitize_validation_errors(exc.errors())},
+                )
+
+        return custom_route_handler
+
+
+router = APIRouter(prefix="/ventures", tags=["ventures"], route_class=_SafeValidationRoute)
 
 _CANONICAL_SECTOR_ALIASES = {
     "FOOD HOSPITALITY": "Food & Beverage / Hospitality",
@@ -155,6 +213,13 @@ def _validate_and_sanitize_founder_payload(
         )
     for field_name, value in payload_dicts.items():
         if value is not None:
+            try:
+                json.dumps(value, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"{field_name} must contain valid finite JSON values.",
+                ) from exc
             _assert_no_reviewer_fields_in_nested_json(value, field_name)
 
     cont = payload_dicts.get("continuity_plan") or {}
@@ -298,6 +363,65 @@ def _filter_calculated_metrics_by_confidentiality(
     """Redact POST_CONSENT / RESTRICTED_REVIEWER computed metrics unless authorized."""
     max_allowed_rank = get_max_confidentiality_rank(v, current_user, db)
     return redact_calculated_metrics(raw_metrics_envelope, max_allowed_rank)
+
+
+_MISSING_TICKET_RANGE_NOTE = "Missing investment ticket range (ticket_min and ticket_max pending Story Builder input)"
+_MISSING_TICKET_MIN_NOTE = "Missing minimum investment ticket (ticket_min pending Story Builder input)"
+_MISSING_TICKET_MAX_NOTE = "Missing maximum investment ticket (ticket_max pending Story Builder input)"
+_TICKET_MISSING_NOTES = {
+    _MISSING_TICKET_RANGE_NOTE,
+    _MISSING_TICKET_MIN_NOTE,
+    _MISSING_TICKET_MAX_NOTE,
+}
+
+
+def sync_ticket_missing_information(
+    existing: Optional[List[str]],
+    ticket_min: Optional[float],
+    ticket_max: Optional[float],
+) -> List[str]:
+    """Keep missing_information aligned with null/incomplete ticket bounds without touching domain notes."""
+    items: List[str] = []
+    for item in (existing or []):
+        text = str(item).strip()
+        if text and text not in _TICKET_MISSING_NOTES:
+            items.append(text)
+    if ticket_min is None and ticket_max is None:
+        items.append(_MISSING_TICKET_RANGE_NOTE)
+    elif ticket_min is None:
+        items.append(_MISSING_TICKET_MIN_NOTE)
+    elif ticket_max is None:
+        items.append(_MISSING_TICKET_MAX_NOTE)
+    return items
+
+
+def _validate_venture_capital_and_tickets(
+    *,
+    capital_target: Any,
+    ticket_min: Any,
+    ticket_max: Any,
+    verification_status: VerificationStatus,
+) -> Tuple[float, Optional[float], Optional[float]]:
+    """Enforce positive finite capital_target, ₹10L floor for non-DRAFT ventures, and 0 < ticket_min <= ticket_max <= capital_target."""
+    try:
+        cap_val = parse_positive_finite_inr(capital_target, field_name="capital_target", allow_none=False)
+        t_min = parse_positive_finite_inr(ticket_min, field_name="ticket_min", allow_none=True)
+        t_max = parse_positive_finite_inr(ticket_max, field_name="ticket_max", allow_none=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if verification_status != VerificationStatus.DRAFT and cap_val < MIN_OPPORTUNITY_AMOUNT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"capital_target must be at least ₹{int(MIN_OPPORTUNITY_AMOUNT):,} (₹10 Lakhs) for non-draft ventures.",
+        )
+    if t_min is not None and t_min > cap_val:
+        raise HTTPException(status_code=422, detail="ticket_min cannot exceed capital_target.")
+    if t_max is not None and t_max > cap_val:
+        raise HTTPException(status_code=422, detail="ticket_max cannot exceed capital_target.")
+    if t_min is not None and t_max is not None and t_min > t_max:
+        raise HTTPException(status_code=422, detail="ticket_min cannot exceed ticket_max.")
+    return float(cap_val), t_min, t_max
 
 
 def _build_card_for_rank(
@@ -636,6 +760,12 @@ def create_venture(
         if payload.verification_status == VerificationStatus.DRAFT
         else VerificationStatus.UNDER_REVIEW
     )
+    cap_val, t_min_val, t_max_val = _validate_venture_capital_and_tickets(
+        capital_target=payload.capital_target,
+        ticket_min=payload.ticket_min,
+        ticket_max=payload.ticket_max,
+        verification_status=initial_status,
+    )
 
     v = Venture(
         founder_id=current_user.id,
@@ -645,9 +775,9 @@ def create_venture(
         sector=_normalize_sector(payload.sector) or payload.sector,
         location=payload.location,
         stage=payload.stage,
-        capital_target=payload.capital_target,
-        ticket_min=payload.ticket_min,
-        ticket_max=payload.ticket_max,
+        capital_target=cap_val,
+        ticket_min=t_min_val,
+        ticket_max=t_max_val,
         currency=payload.currency,
         capital_structures=payload.capital_structures,
         pitch_deck_url=payload.pitch_deck_url,
@@ -661,7 +791,7 @@ def create_venture(
         growth_plan=payload.growth_plan or {},
         continuity_plan=payload.continuity_plan or {},
         due_diligence_findings={},  # Strictly reviewer-controlled (DEP-04)
-        missing_information=payload.missing_information or [],
+        missing_information=sync_ticket_missing_information(payload.missing_information, t_min_val, t_max_val),
         venture_story=payload.venture_story or {},
         verification_status=initial_status,
     )
@@ -731,6 +861,35 @@ def update_venture(
 
     if "sector" in update_data and update_data["sector"]:
         update_data["sector"] = _normalize_sector(update_data["sector"])
+
+    t_min_val = v.ticket_min
+    t_max_val = v.ticket_max
+    if any(k in update_data for k in ("capital_target", "ticket_min", "ticket_max", "verification_status")):
+        target_status = update_data.get("verification_status") or v.verification_status
+        cap_val, t_min_val, t_max_val = _validate_venture_capital_and_tickets(
+            capital_target=update_data["capital_target"] if "capital_target" in update_data else v.capital_target,
+            ticket_min=update_data["ticket_min"] if "ticket_min" in update_data else v.ticket_min,
+            ticket_max=update_data["ticket_max"] if "ticket_max" in update_data else v.ticket_max,
+            verification_status=target_status,
+        )
+        if "capital_target" in update_data:
+            update_data["capital_target"] = cap_val
+        if "ticket_min" in update_data:
+            update_data["ticket_min"] = t_min_val
+        if "ticket_max" in update_data:
+            update_data["ticket_max"] = t_max_val
+
+    if any(k in update_data for k in ("missing_information", "ticket_min", "ticket_max")):
+        base_missing = (
+            update_data["missing_information"]
+            if "missing_information" in update_data
+            else v.missing_information
+        )
+        update_data["missing_information"] = sync_ticket_missing_information(
+            base_missing,
+            t_min_val,
+            t_max_val,
+        )
 
     previous_status = v.verification_status
     old_values = {field: deepcopy(getattr(v, field)) for field in update_data.keys()}
