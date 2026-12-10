@@ -21,10 +21,14 @@ const SCENE_MS = 5000;
 const isSectionUsable = (status: SectionStatus): boolean =>
   status !== 'missing' && status !== 'restricted' && status !== 'not_applicable';
 
-export const UniversalWalkthrough: React.FC<UniversalWalkthroughProps> = ({
+export const UniversalWalkthrough: React.FC<UniversalWalkthroughProps> = (props) => {
+  if (!props.isOpen) return null;
+  return <UniversalWalkthroughDrawer key={props.model.venture.id} {...props} />;
+};
+
+const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
   model,
   selectedCapital,
-  isOpen,
   onClose,
 }) => {
   const prefersReduced =
@@ -163,17 +167,7 @@ export const UniversalWalkthrough: React.FC<UniversalWalkthroughProps> = ({
   const totalSec = scenes.length * 5;
 
   useEffect(() => {
-    if (!isOpen) {
-      setPlaying(false);
-      return;
-    }
-    setElapsedMs(0);
-    setPlaying(!prefersReduced);
-    setShowStaticSummary(prefersReduced);
-  }, [isOpen, prefersReduced]);
-
-  useEffect(() => {
-    if (!isOpen || !playing || scenes.length === 0) return;
+    if (!playing || scenes.length === 0) return;
     let rafId = 0;
     let last = performance.now();
 
@@ -193,9 +187,9 @@ export const UniversalWalkthrough: React.FC<UniversalWalkthroughProps> = ({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [isOpen, playing, totalMs, scenes.length]);
+  }, [playing, totalMs, scenes.length]);
 
-  if (!isOpen || scenes.length === 0) return null;
+  if (scenes.length === 0) return null;
 
   const sceneIdx = Math.min(scenes.length - 1, Math.floor(Math.max(0, elapsedMs) / SCENE_MS));
   const scene = scenes[sceneIdx];

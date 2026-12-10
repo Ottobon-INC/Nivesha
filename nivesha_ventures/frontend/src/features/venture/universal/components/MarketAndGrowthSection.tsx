@@ -44,7 +44,7 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
             {legacyBenchmarkMultiplier && (
               <div className="nv-univ-card">
                 <div className="nv-univ-card-title">
-                  <span>Declared Historical Peer Benchmark</span>
+                  <span>Founder-reported legacy snapshot</span>
                   <span className="nv-status-pill partial">Historical Reference Only ≠ Forecast</span>
                 </div>
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
@@ -55,6 +55,24 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {data.legacySnapshot && (
+              <div className="nv-univ-card">
+                <div className="nv-univ-card-title">
+                  <span>{data.legacySnapshot.label}</span>
+                  <span className="nv-status-pill partial">Historical Reference Only ≠ Forecast</span>
+                </div>
+                <div className="nv-univ-kv-list">
+                  {data.legacySnapshot.items.map((it) => (
+                    <div key={it.label} className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">{it.label}</span>
+                      <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
+                        {it.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="nv-univ-grid-2">
               {(data.marketDemand.sam.state === 'available' ||
                 data.marketDemand.catchment ||

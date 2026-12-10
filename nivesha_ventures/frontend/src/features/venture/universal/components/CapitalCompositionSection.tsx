@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { CapitalCompositionData, UniversalSectionEnvelope } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
@@ -12,29 +12,6 @@ export const CapitalCompositionSection: React.FC<CapitalCompositionSectionProps>
   section,
   declaredTotalBudgetINR,
 }) => {
-  const prefersReduced =
-    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-  const [visible, setVisible] = useState(prefersReduced);
-  const ref = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (section.status === 'not_applicable' || visible || !ref.current || !('IntersectionObserver' in window)) {
-      setVisible(true);
-      return;
-    }
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisible(true);
-          obs.disconnect();
-        }
-      },
-      { threshold: 0.15 }
-    );
-    obs.observe(ref.current);
-    return () => obs.disconnect();
-  }, [visible, section.status]);
-
   if (section.status === 'not_applicable') return null;
 
   const { data, status, provenance } = section;
@@ -42,13 +19,27 @@ export const CapitalCompositionSection: React.FC<CapitalCompositionSectionProps>
   const budgetTotal =
     typeof declaredTotalBudgetINR === 'number' &&
     Number.isFinite(declaredTotalBudgetINR) &&
-    extTarget !== null &&
-    declaredTotalBudgetINR > extTarget
+    declaredTotalBudgetINR > 0
       ? declaredTotalBudgetINR
       : null;
-  const nonExternalBudget = budgetTotal !== null && extTarget !== null ? budgetTotal - extTarget : 0;
-  const raisePctOfBudget = budgetTotal && extTarget ? Math.round((extTarget / budgetTotal) * 100) : null;
+  const nonExternalBudget =
+    budgetTotal !== null && extTarget !== null && budgetTotal > extTarget
+      ? budgetTotal - extTarget
+      : null;
+  const raisePctOfBudget =
+    budgetTotal !== null && extTarget !== null && extTarget > 0 && budgetTotal > extTarget
+      ? Math.round((extTarget / budgetTotal) * 100)
+      : null;
   const promoterPctOfBudget = raisePctOfBudget !== null ? 100 - raisePctOfBudget : null;
+  const canDrawBudgetBar =
+    budgetTotal !== null &&
+    extTarget !== null &&
+    nonExternalBudget !== null &&
+    nonExternalBudget > 0 &&
+    raisePctOfBudget !== null &&
+    raisePctOfBudget > 0 &&
+    promoterPctOfBudget !== null &&
+    promoterPctOfBudget > 0;
 
   return (
     <section id="sec-funding" className="nv-story-band nv-band-mist">
@@ -65,30 +56,45 @@ export const CapitalCompositionSection: React.FC<CapitalCompositionSectionProps>
           <SectionStatusCard status="missing" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {budgetTotal !== null && extTarget !== null && raisePctOfBudget !== null && promoterPctOfBudget !== null && (
-              <div ref={ref} className="nv-univ-card">
+            {budgetTotal !== null && (
+              <div className="nv-univ-card">
                 <div className="nv-univ-card-title">
                   <span>Declared Project Budget vs. External Investor Target</span>
                   <ProvenanceBadge spec={data.externalCapitalTarget.provenance} />
                 </div>
-                <div
-                  className="nv-funding-bar-track"
-                  role="img"
-                  aria-label="Breakdown between declared promoter/deferred contribution and external raise target"
-                >
-                  <div className="nv-fb-seg promoter" style={{ width: visible ? `${promoterPctOfBudget}%` : '0%' }}>
-                    {formatINR(nonExternalBudget)} Promoter / Other ({promoterPctOfBudget}%)
+                {canDrawBudgetBar ? (
+                  <div
+                    className="nv-funding-bar-track"
+                    role="img"
+                    aria-label="Breakdown between declared promoter/deferred contribution and external raise target"
+                  >
+                    <div className="nv-fb-seg promoter" style={{ width: `${promoterPctOfBudget}%` }}>
+                      {formatINR(nonExternalBudget)} Promoter / Other ({promoterPctOfBudget}%)
+                    </div>
+                    <div className="nv-fb-seg external" style={{ width: `${raisePctOfBudget}%` }}>
+                      {formatINR(extTarget!)} External Target ({raisePctOfBudget}%)
+                    </div>
                   </div>
-                  <div className="nv-fb-seg external" style={{ width: visible ? `${raisePctOfBudget}%` : '0%' }}>
-                    {formatINR(extTarget)} External Target ({raisePctOfBudget}%)
+                ) : (
+                  <div className="nv-univ-kv-list" style={{ marginBottom: '8px' }}>
+                    <div className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">Declared Total Budget</span>
+                      <span className="nv-univ-kv-val">{formatINR(budgetTotal)}</span>
+                    </div>
+                    <div className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">External Investor Target</span>
+                      <span className="nv-univ-kv-val">{data.externalCapitalTarget.display}</span>
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className="nv-funding-notes">
                   <div>
-                    <strong style={{ color: 'var(--text-main)' }}>Declared Project Share:</strong> Founder-reported allocation outside this external raise.
+                    <strong style={{ color: 'var(--text-main)' }}>Declared Project Budget:</strong>{' '}
+                    {formatINR(budgetTotal)} total cost reported by the founder.
                   </div>
                   <div>
-                    <strong style={{ color: 'var(--accent-blue)' }}>External Raise Target:</strong> {data.externalCapitalTarget.display} open to investors.
+                    <strong style={{ color: 'var(--accent-blue)' }}>External Raise Target:</strong>{' '}
+                    {data.externalCapitalTarget.display} open to investors.
                   </div>
                 </div>
               </div>

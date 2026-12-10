@@ -10,18 +10,24 @@ import { ProvenanceBadge, SectionStatusCard } from './SectionPrimitives';
 interface TrustEvidenceRisksSectionProps {
   section: UniversalSectionEnvelope<TrustEvidenceAndRisksData>;
   calculatedMetrics?: Record<string, CalculatedMetricItem>;
-  legacyRisksText?: string | null;
 }
 
 export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps> = ({
   section,
   calculatedMetrics,
-  legacyRisksText,
 }) => {
   const [filter, setFilter] = useState<'ALL' | 'CHECKED' | 'NEEDS_CHECK'>('ALL');
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const { data, status, provenance } = section;
+  const legacyRiskItems =
+    data.riskRegister.length === 0 && data.legacySnapshot
+      ? data.legacySnapshot.items.filter((it) => /risk/i.test(it.label))
+      : [];
+  const legacyEvidenceItems = data.legacySnapshot
+    ? data.legacySnapshot.items.filter((it) => !/risk/i.test(it.label))
+    : [];
+
   const checkedCount = data.diligenceFindings.filter((f) => f.badge.status === 'VERIFIED').length;
   const needsCheckCount = data.diligenceFindings.length - checkedCount;
 
@@ -35,7 +41,7 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
     data.riskRegister.length +
     data.contradictions.length +
     (data.missingInformation.length > 0 ? 1 : 0) +
-    (data.riskRegister.length === 0 && legacyRisksText ? 1 : 0);
+    legacyRiskItems.length;
 
   return (
     <section id="sec-evidence" className="nv-story-band nv-band-white">
@@ -57,7 +63,11 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
                     {data.verificationBadge.pillText}
                   </span>
                   {status === 'partial' && <span className="nv-status-pill partial">Some information pending</span>}
-                  <ProvenanceBadge spec={provenance} />
+                  {status === 'missing' && <span className="nv-status-pill neutral">Not yet provided</span>}
+                  {status === 'restricted' && <span className="nv-status-pill neutral">Disclosed post-consent</span>}
+                  {provenance.kind !== 'MISSING' && provenance.kind !== 'RESTRICTED' && (
+                    <ProvenanceBadge spec={provenance} />
+                  )}
                 </div>
                 <h2 className="nv-story-h2" style={{ fontSize: '21px' }}>
                   Reviewer Checks ({data.diligenceFindings.length})
@@ -189,6 +199,25 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
                 </div>
               </details>
             )}
+
+            {legacyEvidenceItems.length > 0 && (
+              <div className="nv-univ-card mist" style={{ marginTop: '12px' }}>
+                <div className="nv-univ-card-title">
+                  <span>Founder-reported legacy snapshot</span>
+                  <span className="nv-status-pill neutral">Unstructured Summary</span>
+                </div>
+                <div className="nv-univ-kv-list">
+                  {legacyEvidenceItems.map((it) => (
+                    <div key={it.label} className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">{it.label}</span>
+                      <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
+                        {it.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* MATERIAL RISKS: ALWAYS VISIBLE, NEVER COLLAPSED BY DEFAULT */}
@@ -209,11 +238,11 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
                 </li>
               ))}
 
-              {data.riskRegister.length === 0 && legacyRisksText && (
-                <li>
-                  <strong>Key Dependencies &amp; Risks:</strong> {legacyRisksText}
+              {legacyRiskItems.map((rk) => (
+                <li key={rk.label}>
+                  <strong>{rk.label}:</strong> {rk.value}
                 </li>
-              )}
+              ))}
 
               {data.missingInformation.length > 0 && (
                 <li>

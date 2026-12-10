@@ -57,7 +57,11 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
           </div>
           <div className="nv-univ-head-badges">
             {status === 'partial' && <span className="nv-status-pill partial">Some information pending</span>}
-            <ProvenanceBadge spec={provenance} dark />
+            {status === 'missing' && <span className="nv-status-pill neutral">Not yet provided</span>}
+            {status === 'restricted' && <span className="nv-status-pill neutral">Disclosed post-consent</span>}
+            {provenance.kind !== 'MISSING' && provenance.kind !== 'RESTRICTED' && (
+              <ProvenanceBadge spec={provenance} dark />
+            )}
           </div>
         </div>
 

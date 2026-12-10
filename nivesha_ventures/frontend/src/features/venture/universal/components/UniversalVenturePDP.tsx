@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { InvestorMandate, MatchCase, User, UserRole, VentureDetail } from '../../../../shared/types';
 import { buildUniversalVentureModel } from '../universalVentureModel';
 import { BusinessPerformanceSection } from './BusinessPerformanceSection';
@@ -46,7 +46,11 @@ const PREVIEW_AUDIENCE_LABELS: Record<PreviewAudience, string> = {
   FOUNDER_FULL: 'Founder Full View',
 };
 
-export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
+export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = (props) => (
+  <UniversalVenturePDPInner key={props.venture.id} {...props} />
+);
+
+const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
   venture,
   currentUser,
   matchCase = null,
@@ -65,12 +69,6 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
   const [selectedAmountINR, setSelectedAmountINR] = useState<number | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = useState<boolean>(false);
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
-
-  useEffect(() => {
-    setSelectedUnits(1);
-    setSelectedAmountINR(null);
-    setWalkthroughOpen(false);
-  }, [venture.id]);
 
   const model = useMemo(
     () =>
@@ -103,12 +101,6 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
 
   const legacyBenchmarkMultiplier = !model.sections.ventureOverview.data.isCanonicalV2
     ? (venture.operating_track_record?.declared_box_office_multipliers as string | undefined) ?? null
-    : null;
-  const legacyPastProjects = !model.sections.ventureOverview.data.isCanonicalV2
-    ? (venture.operating_track_record?.past_projects as string | undefined) ?? null
-    : null;
-  const legacyRisksText = !model.sections.ventureOverview.data.isCanonicalV2
-    ? (venture.venture_story?.risks_and_dependencies as string | undefined) ?? null
     : null;
 
   const handleCopyShare = () => {
@@ -144,6 +136,7 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
 
       <UniversalChapterNavigation
         selectedCapital={syncedCapital}
+        calculationEnabled={myMoney.calculationEnabled}
         copiedShare={copiedShare}
         walkthroughOpen={walkthroughOpen}
         onBack={onBack}
@@ -213,6 +206,7 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
           section={s.followYourMoney}
           selectedCapital={syncedCapital}
           capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
+          calculationEnabled={myMoney.calculationEnabled}
         />
 
         {/* Chapter 3 · Returns (Sections 9–10) */}
@@ -226,7 +220,7 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
         <ReturnsAndDownsideSection
           section={s.returnsAndDownside}
           selectedCapital={syncedCapital}
-          capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
+          calculationEnabled={myMoney.calculationEnabled}
           legacyBenchmarkMultiplier={legacyBenchmarkMultiplier}
         />
 
@@ -234,7 +228,6 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
         <FounderAndTeamSection
           section={s.founderAndTeam}
           companyName={venture.company_name}
-          legacyPastProjects={legacyPastProjects}
         />
 
         <BusinessReadinessSection
@@ -247,7 +240,6 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = ({
         <TrustEvidenceRisksSection
           section={s.trustEvidenceAndRisks}
           calculatedMetrics={venture.calculated_metrics?.metrics}
-          legacyRisksText={legacyRisksText}
         />
 
         {/* Chapter 5 · Connect (Section 15) */}

@@ -5,13 +5,11 @@ import { SectionHeader, SectionStatusCard } from './SectionPrimitives';
 interface FounderAndTeamSectionProps {
   section: UniversalSectionEnvelope<FounderAndTeamData>;
   companyName: string;
-  legacyPastProjects?: string | null;
 }
 
 export const FounderAndTeamSection: React.FC<FounderAndTeamSectionProps> = ({
   section,
   companyName,
-  legacyPastProjects,
 }) => {
   if (section.status === 'not_applicable') return null;
 
@@ -59,12 +57,6 @@ export const FounderAndTeamSection: React.FC<FounderAndTeamSectionProps> = ({
                     </span>
                   )}
                 </div>
-
-                {legacyPastProjects && data.executionHistory.length === 0 && (
-                  <div className="nv-prod-metrics-row">
-                    <span className="nv-prod-fact">{legacyPastProjects}</span>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -88,9 +80,28 @@ export const FounderAndTeamSection: React.FC<FounderAndTeamSectionProps> = ({
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
                   {data.noPriorHistoryReason}
                 </p>
+              ) : data.legacySnapshot ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <strong style={{ fontSize: '12.5px', color: 'var(--text-main)' }}>
+                      {data.legacySnapshot.label}
+                    </strong>
+                    <span className="nv-status-pill neutral">Unstructured Summary</span>
+                  </div>
+                  <div className="nv-univ-kv-list">
+                    {data.legacySnapshot.items.map((it) => (
+                      <div key={it.label} className="nv-univ-kv-row">
+                        <span className="nv-univ-kv-label">{it.label}</span>
+                        <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
+                          {it.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               ) : (
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
-                  {legacyPastProjects || 'Not yet provided by the founder'}
+                  Not yet provided by the founder
                 </p>
               )}
             </div>

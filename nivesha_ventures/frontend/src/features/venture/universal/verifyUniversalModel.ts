@@ -1161,4 +1161,158 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(modelInputRedacted.sections.interactiveMyMoney.data.provenance.kind, 'RESTRICTED', 'T-F07: distinct RESTRICTED provenance');
 }
 
-console.log('verifyUniversalModel: ALL 8 SCENARIOS PASSED');
+// 9. F-1: Legacy v1.0 ven-film-01 fixture exposes partial legacy snapshots without enabling calculations, and never falls back in v2/cleared containers
+{
+  const filmV1Fixture = baseVenture({
+    id: 'ven-film-01',
+    proposed_arrangement: 'Fractional Equity Participation with Screen Credits',
+    capital_target: 60000000,
+    ticket_min: 2500000,
+    ticket_max: 20000000,
+    custom_answers: {
+      business_type: 'FILM_ENTERTAINMENT',
+      proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    },
+    continuity_plan: undefined,
+    arrangement_details: {
+      total_budget: 120000000,
+      capital_sought: 60000000,
+      unit_price: 2500000,
+      total_units: 24,
+      waterfall_recovery_order:
+        '1. P&A costs -> 2. Investor Principal Recoupment (First Out) -> 3. Talent Backend Pool -> 4. Equity Profit Split',
+      credit_tiers: [
+        { tier: 'Associate Producer', min_investment: '₹25 Lakhs (1 Unit)', perks: 'Title credit' },
+        { tier: 'Co-Producer', min_investment: '₹50 Lakhs (2 Units)', perks: 'Separate title card' },
+      ],
+    },
+    operating_track_record: {
+      past_projects: '2 Feature Films delivered (2021 & 2023), cumulative theatrical gross ₹42 Cr',
+      declared_box_office_multipliers: '5x to 7x for comparable category films (Hanu-Man, Karthikeya 2)',
+      declared_box_office_label: 'Historical Industry Benchmark (Not a Guaranteed Return)',
+      distribution_loi: 'Non-binding Letter of Intent received from 2 regional distributors for Nizam & Ceeded territories',
+    },
+    growth_plan: {
+      theatrical_release_window: 'Q4 2027 (Diwali Festival Window)',
+      satellite_ott_strategy: 'Direct-to-digital pre-sale talks initiated with Zee5 & Prime Video post-first look teaser',
+      music_rights_valuation: 'Projected ₹2.5 Cr audio/music rights recovery backed by Sam CS composition deal',
+    },
+    venture_story: {
+      venture_overview: "Mythological action thriller 'Garuda' produced by Vayuputra Productions.",
+      current_position: 'Script locked, primary cast signed, visual effects pre-visualization completed for 18 core action sequences.',
+      opportunity: 'Pan-Indian demand for visual folklore spectacles.',
+      use_of_capital: 'Production shooting schedule (₹3.8 Cr), VFX & CGI pipeline (₹1.8 Cr), Sound design & post-production (₹40 L).',
+      execution_capability: 'Production house with 2 profitable regional releases, veteran VFX supervisors.',
+      risks_and_dependencies: 'Release window competition, VFX schedule overruns, and censor certification clearance.',
+      investor_participation: 'Tiered screen credits (Associate to Main Producer), quarterly audited line-item expense ledger.',
+      evidence_and_next_steps: 'Script copyright and crew contracts verified.',
+    },
+    missing_information: [
+      'Final binding Long-Form Agreement for Hindi dubbing satellite rights.',
+      'Independent completion bond insurance quotation.',
+    ],
+  });
+
+  const filmModel = buildUniversalVentureModel(filmV1Fixture);
+
+  assertEqual(filmModel.sections.businessPerformance.status, 'partial', 'F-1 S3: partial on legacy v1 fixture');
+  assert(
+    Boolean(filmModel.sections.businessPerformance.data.legacySnapshot?.items.some((i) => i.label === 'Current Position (Legacy)')),
+    'F-1 S3: current_position present in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.marketAndGrowth.status, 'partial', 'F-1 S4: partial on legacy v1 fixture');
+  assert(
+    Boolean(filmModel.sections.marketAndGrowth.data.legacySnapshot?.items.some((i) => i.value.includes('5x to 7x'))),
+    'F-1 S4: box office multipliers present in legacy snapshot'
+  );
+  assert(
+    Boolean(filmModel.sections.marketAndGrowth.data.legacySnapshot?.items.some((i) => i.label === 'Target Release Window (Legacy)')),
+    'F-1 S4: theatrical release window present in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.useOfFunds.status, 'partial', 'F-1 S6: partial on legacy v1 use_of_capital');
+  assertEqual(filmModel.sections.useOfFunds.data.estimatedFromLegacy, true, 'F-1 S6: marked estimatedFromLegacy');
+  assertEqual(filmModel.sections.useOfFunds.data.allocationItems.length, 3, 'F-1 S6: parsed 3 allocation items');
+  assert(
+    Boolean(filmModel.sections.useOfFunds.data.legacyProseSummary?.includes('Production shooting schedule')),
+    'F-1 S6: preserves raw legacy prose summary'
+  );
+
+  assertEqual(filmModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'F-1 S7: My Money calculation stays disabled');
+  assertEqual(
+    filmModel.sections.interactiveMyMoney.data.disabledReason,
+    'Unit availability not confirmed',
+    'F-1 S7: preserves R-02 disabled reason'
+  );
+  assertEqual(filmModel.sections.interactiveMyMoney.data.investorBenefits.length, 2, 'F-1 S7: credit tiers preserved on v1');
+
+  assertEqual(filmModel.sections.revenueEcosystem.status, 'partial', 'F-1 S9: partial on legacy revenue channels');
+  assertEqual(filmModel.sections.revenueEcosystem.data.plannedChannels.length, 4, 'F-1 S9: 4 legacy revenue channels restored');
+  assert(
+    Boolean(filmModel.sections.revenueEcosystem.data.legacySnapshot?.items.some((i) => i.label === 'Distribution LOI (Legacy)')),
+    'F-1 S9: legacy snapshot preserves LOI/OTT/music text'
+  );
+
+  assertEqual(filmModel.sections.founderAndTeam.status, 'partial', 'F-1 S11: partial with legacy execution snapshot');
+  assert(
+    Boolean(filmModel.sections.founderAndTeam.data.legacySnapshot?.items.some((i) => i.label === 'Past Projects (Legacy)')),
+    'F-1 S11: past_projects restored in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.investorRightsAndExit.status, 'partial', 'F-1 S13: partial with legacy investor_participation');
+  assert(
+    Boolean(filmModel.sections.investorRightsAndExit.data.legacySnapshot?.items.some((i) => i.label === 'Investor Participation & Rights (Legacy)')),
+    'F-1 S13: investor_participation restored in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.trustEvidenceAndRisks.status, 'partial', 'F-1 S14: partial with legacy risks & evidence');
+  assert(
+    Boolean(filmModel.sections.trustEvidenceAndRisks.data.legacySnapshot?.items.some((i) => i.label === 'Risks & Dependencies (Legacy)')),
+    'F-1 S14: risks_and_dependencies restored in legacy snapshot'
+  );
+
+  // Canonical v2 venture with same legacy prose MUST NOT resurrect legacy snapshots
+  const canonicalV2SameProse = baseVenture({
+    ...filmV1Fixture,
+    id: 'ven-v2-no-legacy-resurrection',
+    custom_answers: { ...filmV1Fixture.custom_answers, schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+    operating_track_record: { ...filmV1Fixture.operating_track_record, schema_version: '2.0' },
+    growth_plan: { ...filmV1Fixture.growth_plan, schema_version: '2.0' },
+  });
+  const v2NoResModel = buildUniversalVentureModel(canonicalV2SameProse);
+  assertEqual(v2NoResModel.sections.marketAndGrowth.status, 'missing', 'F-1 v2: S4 never falls back to legacy prose');
+  assertEqual(v2NoResModel.sections.marketAndGrowth.data.legacySnapshot ?? null, null, 'F-1 v2: S4 legacySnapshot null');
+  assertEqual(v2NoResModel.sections.useOfFunds.status, 'missing', 'F-1 v2: S6 never falls back to legacy use_of_capital');
+  assertEqual(v2NoResModel.sections.revenueEcosystem.status, 'missing', 'F-1 v2: S9 never falls back to legacy channels');
+  assertEqual(v2NoResModel.sections.investorRightsAndExit.status, 'missing', 'F-1 v2: S13 never falls back');
+  assertEqual(v2NoResModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'F-1 v2: S14 legacySnapshot null');
+
+  // Non-v2 venture with explicitly cleared canonical containers MUST NOT fall back
+  const nonV2Cleared = baseVenture({
+    ...filmV1Fixture,
+    id: 'ven-v1-cleared-no-resurrection',
+    growth_plan: {
+      ...filmV1Fixture.growth_plan,
+      market_model: { comparables: [], revenue_breakdown: [] },
+    },
+    arrangement_details: {
+      ...filmV1Fixture.arrangement_details,
+      planned_revenue_channels: [],
+      capital_and_valuation: { capital_allocation_items: [] },
+    },
+    venture_story: {
+      ...filmV1Fixture.venture_story,
+      governance_risk_exit: { risk_register: [] },
+    },
+  });
+  const clearedModel = buildUniversalVentureModel(nonV2Cleared);
+  assertEqual(clearedModel.sections.marketAndGrowth.status, 'missing', 'F-1 cleared: S4 market_model prevents legacy fallback');
+  assertEqual(clearedModel.sections.useOfFunds.status, 'missing', 'F-1 cleared: S6 cleared array prevents legacy fallback');
+  assertEqual(clearedModel.sections.revenueEcosystem.status, 'missing', 'F-1 cleared: S9 cleared array prevents legacy fallback');
+  assertEqual(clearedModel.sections.investorRightsAndExit.status, 'missing', 'F-1 cleared: S13 defined governance prevents legacy fallback');
+  assertEqual(clearedModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'F-1 cleared: S14 risk_register prevents legacy fallback');
+}
+
+console.log('verifyUniversalModel: ALL 9 SCENARIOS PASSED');

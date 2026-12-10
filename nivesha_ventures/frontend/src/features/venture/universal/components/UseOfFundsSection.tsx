@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { GalleryMediaItem, UniversalSectionEnvelope, UseOfFundsData } from '../universalTypes';
-import { ProvenanceBadge, SectionHeader, SectionStatusCard, parseDisplayAmountINR } from './SectionPrimitives';
+import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { parseDisplayAmountINR } from './universalDisplayUtils';
 
 interface UseOfFundsSectionProps {
   section: UniversalSectionEnvelope<UseOfFundsData>;
@@ -13,29 +14,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
   capitalTargetDisplay,
   gallery,
 }) => {
-  const prefersReduced =
-    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-  const [visible, setVisible] = useState(prefersReduced);
   const [activeIdx, setActiveIdx] = useState(0);
-  const ref = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (section.status === 'not_applicable' || visible || !ref.current || !('IntersectionObserver' in window)) {
-      setVisible(true);
-      return;
-    }
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisible(true);
-          obs.disconnect();
-        }
-      },
-      { threshold: 0.15 }
-    );
-    obs.observe(ref.current);
-    return () => obs.disconnect();
-  }, [visible, section.status]);
 
   const { data, status, provenance } = section;
   const colors = ['#0f172a', '#0066cc', '#b48a3e', '#64748b'];
@@ -68,16 +47,11 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
           title={`Where the ${capitalTargetDisplay} Target Goes`}
           subtitle={
             data.estimatedFromLegacy
-              ? 'Allocation categories parsed from founder legacy summary; itemized schedule pending v2 breakdown.'
+              ? 'Estimated from legacy summary; itemized v2 schedule pending founder disclosure.'
               : 'Tap or select an allocation category to inspect its planned deployment.'
           }
           status={status}
           provenance={provenance}
-          rightSlot={
-            data.estimatedFromLegacy ? (
-              <span className="nv-status-pill partial">Estimated from Legacy Summary</span>
-            ) : undefined
-          }
         />
 
         {status === 'missing' && !data.partialFundingStrategy.redacted && !data.deploymentMilestones.redacted ? (
@@ -86,7 +60,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {enrichedItems.length > 0 ? (
               <div className="nv-spend-split">
-                <div ref={ref}>
+                <div>
                   <div className="nv-spend-bars">
                     {enrichedItems.map((item, idx) => (
                       <button
@@ -107,7 +81,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
                           <div
                             className="nv-spend-fill"
                             style={{
-                              width: visible ? `${item.pct}%` : '0%',
+                              width: `${item.pct}%`,
                               backgroundColor: colors[idx % colors.length],
                             }}
                           />
@@ -136,8 +110,20 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
                   </div>
                 )}
               </div>
-            ) : (
+            ) : data.legacyProseSummary ? null : (
               <SectionStatusCard status="missing" note="Itemized allocation lines not yet provided by the founder." />
+            )}
+
+            {data.legacyProseSummary && (
+              <div className="nv-univ-card mist">
+                <div className="nv-univ-card-title">
+                  <span>Founder-reported legacy snapshot</span>
+                  <span className="nv-status-pill neutral">Unstructured Summary</span>
+                </div>
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.55 }}>
+                  {data.legacyProseSummary}
+                </p>
+              </div>
             )}
 
             {(data.contingencyAllocation.state !== 'missing' ||

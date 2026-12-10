@@ -79,12 +79,7 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
   }, [isPlaying, prefersReduced, gallery.length]);
 
   useEffect(() => {
-    setActiveImgIdx(0);
-  }, [data.companyName]);
-
-  useEffect(() => {
     if (prefersReduced || gallery.length === 0 || typeof window === 'undefined') {
-      setParallaxY(0);
       return;
     }
     let rafId = 0;
@@ -106,7 +101,8 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
     };
   }, [prefersReduced, gallery.length]);
 
-  const activeGalleryItem = gallery[activeImgIdx] || gallery[0] || null;
+  const safeImgIdx = gallery.length > 0 ? activeImgIdx % gallery.length : 0;
+  const activeGalleryItem = gallery[safeImgIdx] || null;
   const mediaDisclosure = useMemo(() => {
     if (!activeGalleryItem) return 'No official imagery uploaded on file';
     if (activeGalleryItem.caption) return activeGalleryItem.caption;
@@ -142,7 +138,7 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
           aria-hidden="true"
         >
           {gallery.map((item, idx) => {
-            const isActive = idx === activeImgIdx;
+            const isActive = idx === safeImgIdx;
             return (
               <img
                 key={item.url + idx}
@@ -258,7 +254,7 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
             <span>{mediaDisclosure}</span>
             {gallery.length > 0 && (
               <span className="nv-cine-count">
-                {activeImgIdx + 1} / {gallery.length}
+                {safeImgIdx + 1} / {gallery.length}
               </span>
             )}
           </div>
@@ -285,8 +281,8 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
                     setIsPlaying(false);
                   }}
                   aria-label={`Show background image ${idx + 1} of ${gallery.length}`}
-                  aria-pressed={idx === activeImgIdx}
-                  className={`nv-cine-pip ${idx === activeImgIdx ? 'active' : ''}`}
+                  aria-pressed={idx === safeImgIdx}
+                  className={`nv-cine-pip ${idx === safeImgIdx ? 'active' : ''}`}
                 >
                   <img src={item.url} alt="" />
                 </button>

@@ -7,7 +7,7 @@ import { SectionHeader, SectionStatusCard } from './SectionPrimitives';
 interface ReturnsAndDownsideSectionProps {
   section: UniversalSectionEnvelope<ReturnsAndDownsideData>;
   selectedCapital: number | null;
-  capitalTargetDisplay: string;
+  calculationEnabled?: boolean;
   legacyBenchmarkMultiplier?: string | null;
 }
 
@@ -16,13 +16,14 @@ const RETURN_METRIC_KEYS = new Set(['roi_pct', 'irr_xirr_pct', 'payback_period_y
 export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps> = ({
   section,
   selectedCapital,
-  capitalTargetDisplay,
+  calculationEnabled = false,
   legacyBenchmarkMultiplier,
 }) => {
   if (section.status === 'not_applicable') return null;
 
   const { data, status, provenance } = section;
-  const capitalLabel = selectedCapital ? formatINR(selectedCapital) : capitalTargetDisplay;
+  const activeCapitalLabel =
+    calculationEnabled && selectedCapital !== null ? formatINR(selectedCapital) : null;
   const metricEntries = CALCULATED_METRIC_CATALOG.filter(
     (m) => RETURN_METRIC_KEYS.has(m.key) && data.calculatedReturnMetrics[m.key]
   );
@@ -32,7 +33,11 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
       <div className="nv-univ-wrap">
         <SectionHeader
           kicker="Return Projections & Downside"
-          title={`Recovery Context & Downside Risk on ${capitalLabel}`}
+          title={
+            activeCapitalLabel
+              ? `Recovery Context & Downside Risk on ${activeCapitalLabel}`
+              : 'Recovery Context & Downside Risk'
+          }
           subtitle="All return figures are analytical projections or historical references — never guaranteed outcomes."
           status={status}
           provenance={provenance}
@@ -49,7 +54,7 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
             {legacyBenchmarkMultiplier && (
               <div className="nv-univ-card mist">
                 <div className="nv-univ-card-title">
-                  <span>Historical Industry Benchmark (Non-Projected)</span>
+                  <span>Founder-reported legacy snapshot</span>
                   <span className="nv-status-pill partial">Historical Reference Only</span>
                 </div>
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
@@ -100,7 +105,11 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
               </div>
 
               <div className="nv-outcome-panel loss">
-                <strong className="nv-out-heading">Downside & Capital Loss Risk ({capitalLabel})</strong>
+                <strong className="nv-out-heading">
+                  {activeCapitalLabel
+                    ? `Downside & Capital Loss Risk (${activeCapitalLabel})`
+                    : 'Downside & Capital Loss Risk'}
+                </strong>
                 {data.downsideRedacted ? (
                   <p className="nv-out-desc">
                     Detailed downside assumptions are disclosed after connection approval.
@@ -108,7 +117,9 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
                 ) : (
                   <p className="nv-out-desc">
                     {data.downsideAssumptions ||
-                      `Weak operating receipts, cost overruns, or prior claims can delay recovery or cause partial or total loss of ${capitalLabel}.`}
+                      (activeCapitalLabel
+                        ? `Weak operating receipts, cost overruns, or prior claims can delay recovery or cause partial or total loss of ${activeCapitalLabel}.`
+                        : 'Weak operating receipts, cost overruns, or prior claims can delay recovery or cause partial or total loss of investor capital.')}
                   </p>
                 )}
               </div>

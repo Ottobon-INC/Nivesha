@@ -2,7 +2,8 @@ import React from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { InvestorMandate } from '../../../../shared/types';
 import type { InvestorCompatibilityData, UniversalSectionEnvelope } from '../universalTypes';
-import { ProvenanceBadge, cleanEnumText } from './SectionPrimitives';
+import { ProvenanceBadge } from './SectionPrimitives';
+import { cleanEnumText } from './universalDisplayUtils';
 
 interface InvestorCompatibilitySectionProps {
   section: UniversalSectionEnvelope<InvestorCompatibilityData>;

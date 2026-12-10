@@ -7,12 +7,14 @@ interface FollowYourMoneySectionProps {
   section: UniversalSectionEnvelope<FollowYourMoneyData>;
   selectedCapital: number | null;
   capitalTargetDisplay: string;
+  calculationEnabled?: boolean;
 }
 
 export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({
   section,
   selectedCapital,
   capitalTargetDisplay,
+  calculationEnabled = false,
 }) => {
   const [prefersReduced, setPrefersReduced] = useState<boolean>(() =>
     typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
@@ -29,7 +31,10 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({
   if (section.status === 'not_applicable') return null;
 
   const { data, status, provenance } = section;
-  const capitalLabel = selectedCapital ? formatINR(selectedCapital) : capitalTargetDisplay;
+  const hasEnabledSelection = calculationEnabled && selectedCapital !== null;
+  const capitalLabel = hasEnabledSelection ? formatINR(selectedCapital) : null;
+  const entryBoxValue = capitalLabel ?? 'Investor Capital';
+  const entryBoxSub = hasEnabledSelection ? 'Selected for review' : 'Terms pending confirmation';
   const deductionsSummary =
     data.payoutDefinitions.permittedDeductions ||
     data.waterfallRecoveryOrder ||
@@ -44,7 +49,11 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({
       <div className="nv-univ-wrap">
         <SectionHeader
           kicker="Follow Your Money"
-          title={`How ${capitalLabel} Travels From Commitment to Payout`}
+          title={
+            capitalLabel
+              ? `How ${capitalLabel} Travels From Commitment to Payout`
+              : 'How investor capital travels'
+          }
           subtitle={data.repaymentConflictNote || prioritySummary}
           status={status}
           provenance={provenance}
@@ -59,7 +68,7 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({
                 className="nv-conduit-desktop"
                 viewBox="0 0 1000 280"
                 role="img"
-                aria-label={`Payout rules diagram for ${capitalLabel} showing capital entry, permitted deductions, and outcome paths`}
+                aria-label={`Payout rules diagram for ${capitalLabel ?? capitalTargetDisplay} showing capital entry, permitted deductions, and outcome paths`}
               >
                 <defs>
                   <marker id="nvUnivArrG" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -98,11 +107,11 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({
                 )}
 
                 <rect x="38" y="102" width="160" height="70" rx="14" fill="#0f172a" />
-                <text x="118" y="132" textAnchor="middle" fontSize="17" fontWeight="700" fill="#ffffff">
-                  {capitalLabel}
+                <text x="118" y="132" textAnchor="middle" fontSize={capitalLabel ? '17' : '14'} fontWeight="700" fill="#ffffff">
+                  {entryBoxValue}
                 </text>
                 <text x="118" y="152" textAnchor="middle" fontSize="10.5" fill="#94a3b8">
-                  {selectedCapital ? 'Selected for review' : 'Round target reference'}
+                  {entryBoxSub}
                 </text>
 
                 <rect x="295" y="102" width="175" height="70" rx="14" fill="#eff6ff" stroke="#93c5fd" />
@@ -134,7 +143,9 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({
                 <div className="nv-cm-step">
                   <div className="nv-cm-rail"><div className="nv-cm-dot">1</div><div className="nv-cm-line" /></div>
                   <div className="nv-cm-body">
-                    <strong>{capitalLabel} Participation Reference</strong>
+                    <strong>
+                      {capitalLabel ? `${capitalLabel} Participation Reference` : 'Investor Capital Participation'}
+                    </strong>
                     <span>{data.payoutDefinitions.eligiblePoolDefinition || 'Committed capital deployed per agreement'}</span>
                   </div>
                 </div>

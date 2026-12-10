@@ -2,14 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { UniversalChapterKey } from '../universalTypes';
 
-export interface UniversalChapterNavItem {
+interface UniversalChapterNavItem {
   id: UniversalChapterKey;
   label: string;
   targetId: string;
   sectionIds: string[];
 }
 
-export const UNIVERSAL_CHAPTERS: UniversalChapterNavItem[] = [
+const UNIVERSAL_CHAPTERS: UniversalChapterNavItem[] = [
   {
     id: 'OVERVIEW',
     label: 'Overview',
@@ -44,6 +44,7 @@ export const UNIVERSAL_CHAPTERS: UniversalChapterNavItem[] = [
 
 interface UniversalChapterNavigationProps {
   selectedCapital: number | null;
+  calculationEnabled?: boolean;
   copiedShare: boolean;
   walkthroughOpen: boolean;
   onBack: () => void;
@@ -53,6 +54,7 @@ interface UniversalChapterNavigationProps {
 
 export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProps> = ({
   selectedCapital,
+  calculationEnabled = false,
   copiedShare,
   walkthroughOpen,
   onBack,
@@ -128,7 +130,7 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
         </div>
 
         <div className="nv-topbar-actions">
-          {selectedCapital !== null && (
+          {calculationEnabled && selectedCapital !== null && (
             <button
               type="button"
               onClick={() => jumpTo('sec-ticket', 'MY_MONEY')}
