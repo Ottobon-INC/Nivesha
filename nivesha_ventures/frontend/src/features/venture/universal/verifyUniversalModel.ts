@@ -8,6 +8,15 @@ import {
   resolveMoneyFieldDisplay,
 } from '../../../shared/ventureDisplayHelpers';
 import { extractInvestorBenefits, parseAnnualRateInput } from './adapters/sharedAdapterHelpers';
+import {
+  extractLegacyMarketSnapshot,
+  extractLegacyPerformanceSnapshot,
+  extractLegacyRevenueSnapshot,
+  extractLegacyRightsSnapshot,
+  extractLegacyTeamSnapshot,
+  extractLegacyTrustSnapshot,
+  parseLegacyUseOfCapitalItems,
+} from './adapters/legacyV1';
 import { isUnitModeEligible } from './adapters/units';
 import { buildUniversalVentureModel } from './universalVentureModel';
 
@@ -1174,6 +1183,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
       proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
     },
     continuity_plan: undefined,
+    calculated_metrics: { schema_version: '2.0', metrics: {} },
     arrangement_details: {
       total_budget: 120000000,
       capital_sought: 60000000,
@@ -1249,9 +1259,10 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
 
   assertEqual(filmModel.sections.revenueEcosystem.status, 'partial', 'F-1 S9: partial on legacy revenue channels');
   assertEqual(filmModel.sections.revenueEcosystem.data.plannedChannels.length, 4, 'F-1 S9: 4 legacy revenue channels restored');
-  assert(
-    Boolean(filmModel.sections.revenueEcosystem.data.legacySnapshot?.items.some((i) => i.label === 'Distribution LOI (Legacy)')),
-    'F-1 S9: legacy snapshot preserves LOI/OTT/music text'
+  assertEqual(
+    filmModel.sections.revenueEcosystem.data.legacySnapshot ?? null,
+    null,
+    'G-3 S9: omits duplicate legacySnapshot items already rendered as plannedChannels'
   );
 
   assertEqual(filmModel.sections.founderAndTeam.status, 'partial', 'F-1 S11: partial with legacy execution snapshot');
@@ -1315,4 +1326,92 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(clearedModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'F-1 cleared: S14 risk_register prevents legacy fallback');
 }
 
-console.log('verifyUniversalModel: ALL 9 SCENARIOS PASSED');
+// 10. G-2: Canonical v2 detection from founder containers only (never calculated_metrics.schema_version)
+{
+  const legacyWithBackendMetricsV2 = baseVenture({
+    id: 'ven-g2-metrics-v2-only',
+    custom_answers: { business_type: 'FILM_ENTERTAINMENT' },
+    operating_track_record: { past_projects: 'Prior release' },
+    growth_plan: { theatrical_release_window: 'Q4 2027' },
+    continuity_plan: {},
+    calculated_metrics: { schema_version: '2.0', metrics: {} },
+  });
+  assertEqual(
+    isCanonicalV2Venture(legacyWithBackendMetricsV2),
+    false,
+    'G-2: calculated_metrics.schema_version === "2.0" alone must NOT mark venture as canonical v2'
+  );
+
+  // Separately verify each founder container alone marks canonical v2
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, operating_track_record: { schema_version: '2.0' } }),
+    true,
+    'G-2: operating_track_record.schema_version === "2.0" marks v2'
+  );
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, growth_plan: { schema_version: '2.0' } }),
+    true,
+    'G-2: growth_plan.schema_version === "2.0" marks v2'
+  );
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, continuity_plan: { schema_version: '2.0' } }),
+    true,
+    'G-2: continuity_plan.schema_version === "2.0" marks v2'
+  );
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, custom_answers: { schema_version: '2.0' } }),
+    true,
+    'G-2: custom_answers.schema_version === "2.0" marks v2'
+  );
+
+  // Canonical v2 venture carrying legacy strings returns null from every legacy extractor & no section shows legacy snapshots
+  const v2WithLegacyStrings = baseVenture({
+    id: 'ven-g2-canonical-with-legacy-strings',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      past_projects: '2 historical films',
+      declared_box_office_multipliers: '5x–7x benchmark',
+      distribution_loi: 'Regional LOI',
+    },
+    growth_plan: {
+      schema_version: '2.0',
+      theatrical_release_window: 'Diwali 2027',
+      satellite_ott_strategy: 'OTT talks',
+      music_rights_valuation: '₹2.5 Cr',
+    },
+    continuity_plan: { schema_version: '2.0' },
+    venture_story: {
+      opportunity: 'Legacy market opportunity prose',
+      current_position: 'Legacy current position prose',
+      execution_capability: 'Legacy execution prose',
+      investor_participation: 'Legacy investor participation prose',
+      risks_and_dependencies: 'Legacy risk prose',
+      use_of_capital: 'Shooting (₹3.8 Cr)',
+      evidence_and_next_steps: 'Legacy evidence prose',
+    },
+    calculated_metrics: { schema_version: '2.0', metrics: {} },
+  });
+
+  assertEqual(extractLegacyPerformanceSnapshot(v2WithLegacyStrings), null, 'G-2: S3 legacy extractor returns null for v2');
+  assertEqual(extractLegacyMarketSnapshot(v2WithLegacyStrings), null, 'G-2: S4 legacy extractor returns null for v2');
+  const v2RevLegacy = extractLegacyRevenueSnapshot(v2WithLegacyStrings);
+  assertEqual(v2RevLegacy.channels.length, 0, 'G-2: S9 legacy channels empty for v2');
+  assertEqual(v2RevLegacy.snapshot, null, 'G-2: S9 legacy snapshot null for v2');
+  assertEqual(extractLegacyTeamSnapshot(v2WithLegacyStrings), null, 'G-2: S11 legacy extractor returns null for v2');
+  assertEqual(extractLegacyRightsSnapshot(v2WithLegacyStrings), null, 'G-2: S13 legacy extractor returns null for v2');
+  assertEqual(extractLegacyTrustSnapshot(v2WithLegacyStrings), null, 'G-2: S14 legacy extractor returns null for v2');
+  assertEqual(parseLegacyUseOfCapitalItems(v2WithLegacyStrings).length, 0, 'G-2: S6 legacy parser empty for v2');
+
+  const v2CleanModel = buildUniversalVentureModel(v2WithLegacyStrings);
+  assertEqual(v2CleanModel.sections.businessPerformance.data.legacySnapshot ?? null, null, 'G-2 model: no S3 legacySnapshot');
+  assertEqual(v2CleanModel.sections.marketAndGrowth.data.legacySnapshot ?? null, null, 'G-2 model: no S4 legacySnapshot');
+  assertEqual(v2CleanModel.sections.useOfFunds.data.estimatedFromLegacy, false, 'G-2 model: S6 not estimatedFromLegacy');
+  assertEqual(v2CleanModel.sections.useOfFunds.data.legacyProseSummary ?? null, null, 'G-2 model: no S6 legacyProseSummary');
+  assertEqual(v2CleanModel.sections.revenueEcosystem.data.legacySnapshot ?? null, null, 'G-2 model: no S9 legacySnapshot');
+  assertEqual(v2CleanModel.sections.founderAndTeam.data.legacySnapshot ?? null, null, 'G-2 model: no S11 legacySnapshot');
+  assertEqual(v2CleanModel.sections.investorRightsAndExit.data.legacySnapshot ?? null, null, 'G-2 model: no S13 legacySnapshot');
+  assertEqual(v2CleanModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'G-2 model: no S14 legacySnapshot');
+}
+
+console.log('verifyUniversalModel: ALL 10 SCENARIOS PASSED');

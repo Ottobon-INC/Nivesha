@@ -149,8 +149,9 @@ export function extractLegacyRevenueSnapshot(venture: VentureDetail): {
 
   const otr = (venture.operating_track_record || {}) as Record<string, any>;
   const channels: RevenueEcosystemData['plannedChannels'] = [];
-  const items: Array<{ label: string; value: string }> = [];
 
+  // Every legacy field mapped into `channels` is omitted from `snapshot` so Section 9
+  // never repeats the exact same text inside a "Founder-reported legacy snapshot" card.
   if (typeof gp.theatrical_release_window === 'string' && gp.theatrical_release_window.trim()) {
     channels.push({
       id: 'theatrical',
@@ -160,39 +161,33 @@ export function extractLegacyRevenueSnapshot(venture: VentureDetail): {
     });
   }
   if (typeof gp.satellite_ott_strategy === 'string' && gp.satellite_ott_strategy.trim()) {
-    const val = gp.satellite_ott_strategy.trim();
     channels.push({
       id: 'ott',
       title: 'OTT & Satellite Rights',
-      detail: val,
+      detail: gp.satellite_ott_strategy.trim(),
       statusLabel: 'Early Talks · Unconfirmed',
     });
-    items.push({ label: 'OTT & Satellite Strategy (Legacy)', value: val });
   }
   if (typeof gp.music_rights_valuation === 'string' && gp.music_rights_valuation.trim()) {
-    const val = gp.music_rights_valuation.trim();
     channels.push({
       id: 'music',
       title: 'Audio & Music Rights',
-      detail: val,
+      detail: gp.music_rights_valuation.trim(),
       statusLabel: 'Projected Value',
     });
-    items.push({ label: 'Music Rights Valuation (Legacy)', value: val });
   }
   if (typeof otr.distribution_loi === 'string' && otr.distribution_loi.trim()) {
-    const val = otr.distribution_loi.trim();
     channels.push({
       id: 'distribution-loi',
       title: 'Regional Distribution LOI',
-      detail: val,
+      detail: otr.distribution_loi.trim(),
       statusLabel: 'Non-Binding LOI',
     });
-    items.push({ label: 'Distribution LOI (Legacy)', value: val });
   }
 
   return {
     channels,
-    snapshot: items.length > 0 ? { label: 'Founder-reported legacy snapshot', items } : null,
+    snapshot: null,
   };
 }
 
