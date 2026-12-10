@@ -89,11 +89,11 @@ const noopHandlers = {
   );
 }
 
-// 2. T2A-02: Enabled fixture with available_units: 3, unit_price: 25L, ticket_min: 25L, ticket_max: 50L -> only 1 & 2 units (₹25 Lakh, ₹50 Lakh)
+// 2. T2A-02 / H-1: Enabled fixture deriving 3 available units from funding_mix commitments (no available_units field), ticket_min=25L, ticket_max=50L -> only 1 & 2 units (₹25 Lakh, ₹50 Lakh)
 {
   const limitedUnitFilm = makeFixtureVenture({
     id: 'ven-film-limited-units',
-    capital_target: 60000000,
+    capital_target: 10000000, // ₹1 Cr = 4 units * ₹25L
     ticket_min: 2500000,
     ticket_max: 5000000,
     custom_answers: { schema_version: '2.0' },
@@ -102,8 +102,13 @@ const noopHandlers = {
     continuity_plan: { schema_version: '2.0' },
     arrangement_details: {
       unit_price: 2500000,
-      total_units: 24,
-      available_units: 3,
+      total_units: 4,
+      capital_and_valuation: {
+        funding_mix: {
+          cash_received_inr: { status: 'PROVIDED', value: 2500000 }, // 1 unit committed -> 3 units available
+          signed_commitments_inr: { status: 'PROVIDED', value: 0 },
+        },
+      },
     },
   });
 
@@ -115,11 +120,13 @@ const noopHandlers = {
 
   assert(ticketHtml.includes('₹25 Lakh'), 'T2A-02 UI: My Money shows 1 unit (₹25 Lakh)');
   assert(ticketHtml.includes('₹50 Lakh'), 'T2A-02 UI: My Money shows 2 units (₹50 Lakh)');
+  assert(!ticketHtml.includes('₹75 Lakh'), 'T2A-02 UI: My Money must not offer ₹75 Lakh (exceeds ticket_max)');
   assert(!ticketHtml.includes('₹1 Cr'), 'T2A-02 UI: My Money must not offer ₹1 Cr (exceeds ticket_max & available_units)');
   assert(!ticketHtml.includes('₹2 Cr'), 'T2A-02 UI: My Money must not offer ₹2 Cr');
 
   assert(connectHtml.includes('₹25 Lakh'), 'T2A-02 UI: Connect shows 1 unit chip (₹25 Lakh)');
   assert(connectHtml.includes('₹50 Lakh'), 'T2A-02 UI: Connect shows 2 units chip (₹50 Lakh)');
+  assert(!connectHtml.includes('₹75 Lakh'), 'T2A-02 UI: Connect must not offer ₹75 Lakh');
   assert(!connectHtml.includes('₹1 Cr'), 'T2A-02 UI: Connect must not offer ₹1 Cr');
   assert(!connectHtml.includes('₹2 Cr'), 'T2A-02 UI: Connect must not offer ₹2 Cr');
 }

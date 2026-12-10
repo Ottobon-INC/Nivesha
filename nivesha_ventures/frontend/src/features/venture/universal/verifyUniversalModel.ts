@@ -1459,6 +1459,44 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
     'T2A-02: missing availableUnits returns [] even when totalUnits=24'
   );
 
+  // H-1: arrangement_details.available_units alone (no funding_mix commitments) must NOT enable unit calc
+  const declaredAvailWithoutCommitments = baseVenture({
+    id: 'ven-h1-unread-available-units',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    capital_target: 60000000,
+    ticket_min: 2500000,
+    ticket_max: 20000000,
+    arrangement_details: {
+      unit_price: 2500000,
+      total_units: 24,
+      available_units: 10,
+    } as any,
+  });
+  const h1Model = buildUniversalVentureModel(declaredAvailWithoutCommitments);
+  assertEqual(
+    h1Model.sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'H-1: available_units without funding_mix commitments keeps calc disabled'
+  );
+  assertEqual(
+    h1Model.sections.interactiveMyMoney.data.disabledReason,
+    'Unit availability not confirmed',
+    'H-1: explicit disabled reason when commitments absent'
+  );
+  assertEqual(
+    h1Model.sections.interactiveMyMoney.data.bounds.availableUnits ?? null,
+    null,
+    'H-1: bounds.availableUnits stays null when disabled'
+  );
+  assertEqual(
+    getSelectableParticipationOptions(
+      h1Model.sections.interactiveMyMoney.data.bounds,
+      h1Model.sections.interactiveMyMoney.data.calculationEnabled
+    ).length,
+    0,
+    'H-1: zero amount/unit options emitted when disabled'
+  );
+
   // Unit mode: availableUnits=3, ticket_max=50L -> only 1 & 2 units
   const limitedOpts = getSelectableParticipationOptions(
     {

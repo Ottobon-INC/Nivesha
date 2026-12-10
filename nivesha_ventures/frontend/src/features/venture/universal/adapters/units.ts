@@ -116,36 +116,39 @@ function resolveUnitSetup(venture: VentureDetail): ResolvedUnitSetup {
     };
   }
 
+  const securedInfo = inspectSecuredCapitalForUnits(venture);
+  if (securedInfo.state === 'restricted') {
+    return {
+      eligible: false,
+      restricted: true,
+      reason: 'Unit availability redacted pre-consent',
+      unitPriceINR,
+      totalUnits,
+      availableUnits: null,
+      minUnits: null,
+      maxAffordableUnits: null,
+      mismatchFlag: null,
+    };
+  }
+
+  if (securedInfo.state === 'absent') {
+    return {
+      eligible: false,
+      restricted: false,
+      reason: 'Unit availability not confirmed',
+      unitPriceINR,
+      totalUnits,
+      availableUnits: null,
+      minUnits: null,
+      maxAffordableUnits: null,
+      mismatchFlag: null,
+    };
+  }
+
   let availableUnits = totalUnits;
-  if ('available_units' in arr) {
-    if (isRedactedValue(arr.available_units)) {
-      return {
-        eligible: false,
-        restricted: true,
-        reason: 'Unit availability redacted pre-consent',
-        unitPriceINR,
-        totalUnits,
-        availableUnits: null,
-        minUnits: null,
-        maxAffordableUnits: null,
-        mismatchFlag: null,
-      };
-    }
-    const availRes = inspectNumericInput(arr.available_units, { allowZero: true, integerOnly: true });
-    if (availRes.state !== 'available' || availRes.value > totalUnits) {
-      return {
-        eligible: false,
-        restricted: false,
-        reason: 'Unit availability not confirmed',
-        unitPriceINR,
-        totalUnits,
-        availableUnits: null,
-        minUnits: null,
-        maxAffordableUnits: null,
-        mismatchFlag: null,
-      };
-    }
-    if (availRes.value <= 0) {
+  if (securedInfo.amountINR > 0) {
+    const remainingCapital = bounds.capitalTargetINR - securedInfo.amountINR;
+    if (remainingCapital <= 0) {
       return {
         eligible: false,
         restricted: false,
@@ -158,28 +161,13 @@ function resolveUnitSetup(venture: VentureDetail): ResolvedUnitSetup {
         mismatchFlag: null,
       };
     }
-    availableUnits = availRes.value;
-  } else {
-    const securedInfo = inspectSecuredCapitalForUnits(venture);
-    if (securedInfo.state === 'restricted') {
-      return {
-        eligible: false,
-        restricted: true,
-        reason: 'Unit availability redacted pre-consent',
-        unitPriceINR,
-        totalUnits,
-        availableUnits: null,
-        minUnits: null,
-        maxAffordableUnits: null,
-        mismatchFlag: null,
-      };
-    }
-
-    if (securedInfo.state === 'absent') {
+    const rawRemainingUnits = remainingCapital / unitPriceINR;
+    const roundedRemaining = Math.round(rawRemainingUnits);
+    if (Math.abs(rawRemainingUnits - roundedRemaining) > 1e-4) {
       return {
         eligible: false,
         restricted: false,
-        reason: 'Unit availability not confirmed',
+        reason: 'Available unit count requires confirmation due to partial commitments',
         unitPriceINR,
         totalUnits,
         availableUnits: null,
@@ -188,39 +176,7 @@ function resolveUnitSetup(venture: VentureDetail): ResolvedUnitSetup {
         mismatchFlag: null,
       };
     }
-
-    if (securedInfo.amountINR > 0) {
-      const remainingCapital = bounds.capitalTargetINR - securedInfo.amountINR;
-      if (remainingCapital <= 0) {
-        return {
-          eligible: false,
-          restricted: false,
-          reason: 'All target capacity is already secured; unit availability requires confirmation',
-          unitPriceINR,
-          totalUnits,
-          availableUnits: 0,
-          minUnits: null,
-          maxAffordableUnits: 0,
-          mismatchFlag: null,
-        };
-      }
-      const rawRemainingUnits = remainingCapital / unitPriceINR;
-      const roundedRemaining = Math.round(rawRemainingUnits);
-      if (Math.abs(rawRemainingUnits - roundedRemaining) > 1e-4) {
-        return {
-          eligible: false,
-          restricted: false,
-          reason: 'Available unit count requires confirmation due to partial commitments',
-          unitPriceINR,
-          totalUnits,
-          availableUnits: null,
-          minUnits: null,
-          maxAffordableUnits: null,
-          mismatchFlag: null,
-        };
-      }
-      availableUnits = Math.max(0, Math.min(totalUnits, roundedRemaining));
-    }
+    availableUnits = Math.max(0, Math.min(totalUnits, roundedRemaining));
   }
 
   const minUnits = Math.max(1, Math.ceil(bounds.minINR / unitPriceINR));
