@@ -65,5 +65,11 @@ jobs:
       - name: Lint
         run: npx oxlint
 
+      - name: Verify universal model
+        run: npm run verify:universal
+
+      - name: Verify universal UI
+        run: npm run verify:universal-ui
+
       - name: Build production bundle
         run: npx vite build

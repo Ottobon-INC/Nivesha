@@ -22,13 +22,19 @@ import { evaluateEquityParticipation } from './adapters/equity';
 import { evaluateHybridParticipation } from './adapters/hybrid';
 import {
   evaluateLegacyV1Arrangement,
+  extractLegacyMarketSnapshot,
   extractLegacyPerformanceSnapshot,
+  extractLegacyRevenueSnapshot,
+  extractLegacyRightsSnapshot,
+  extractLegacyTeamSnapshot,
+  extractLegacyTrustSnapshot,
   parseLegacyUseOfCapitalItems,
 } from './adapters/legacyV1';
 import { evaluatePartialBuyoutParticipation } from './adapters/partialBuyout';
 import { evaluateRevenueShareParticipation } from './adapters/revenueShare';
 import { makeDisabledMyMoney, resolveTicketBounds } from './adapters/sharedAdapterHelpers';
 import { evaluateUnitsParticipation, isUnitModeEligible } from './adapters/units';
+import { normalizeRevenueChannelStatus } from './universalSelection';
 import type {
   BuildUniversalVentureOptions,
   BusinessPerformanceData,
@@ -54,6 +60,36 @@ import type {
 } from './universalTypes';
 
 const MAX_GALLERY_IMAGES = 6;
+
+const RESTRICTED_REVIEWER_SUBKEYS = new Set([
+  'internal_notes',
+  'reviewer_notes',
+  'working_papers',
+  'restricted_evidence',
+  'private_notes',
+  'internal_assessment',
+]);
+
+/**
+ * Defense-in-depth mirror of backend `strip_restricted_reviewer_subfields`:
+ * recursively strips internal reviewer keys at every depth before model extraction.
+ */
+function stripRestrictedReviewerSubfieldsDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripRestrictedReviewerSubfieldsDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (RESTRICTED_REVIEWER_SUBKEYS.has(k.trim().toLowerCase())) {
+        continue;
+      }
+      out[k] = stripRestrictedReviewerSubfieldsDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
 
 const OUTCOME_LABELS: Record<string, string> = {
   POTENTIALLY_SUITABLE: 'Potentially Suitable',
@@ -286,13 +322,14 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 3: Business Performance & Financials ──
-  const finRecPeriods = Array.isArray(venture.financial_records?.periods)
-    ? venture.financial_records!.periods!
-    : [];
-  const otrPeriods = Array.isArray(venture.operating_track_record?.annual_financials)
-    ? venture.operating_track_record!.annual_financials!
-    : [];
-  const rawPeriods = finRecPeriods.length > 0 ? finRecPeriods : otrPeriods;
+  const rawPeriods =
+    venture.financial_records && 'periods' in venture.financial_records
+      ? Array.isArray(venture.financial_records.periods)
+        ? venture.financial_records.periods
+        : []
+      : Array.isArray(venture.operating_track_record?.annual_financials)
+        ? venture.operating_track_record!.annual_financials!
+        : [];
   const periods = rawPeriods.map((p: any) => {
     const isProj = p.data_classification === 'PROJECTION' || p.period_type === 'PROJECTION';
     return {
@@ -443,6 +480,7 @@ export function buildUniversalVentureModel(
           downside: mapScenario(gd.scenarios?.downside),
         },
     growthDriversSummary: gd.key_growth_assumptions ?? null,
+    legacySnapshot: scenariosRedacted ? null : extractLegacyMarketSnapshot(venture),
   };
   const hasMarketContent =
     marketData.marketDemand.sam.state === 'available' ||
@@ -450,13 +488,26 @@ export function buildUniversalVentureModel(
     marketData.comparables.length > 0 ||
     Boolean(marketData.growthDriversSummary) ||
     Boolean(marketData.scenarios.base);
+  const hasLegacyMarket = !hasMarketContent && Boolean(marketData.legacySnapshot);
   const s4: UniversalSectionEnvelope<MarketAndGrowthData> = {
     id: 'market_and_growth',
     number: 4,
     chapter: 'OVERVIEW',
     title: 'Market & Growth Outlook',
-    status: scenariosRedacted ? 'restricted' : hasMarketContent ? 'available' : 'missing',
-    provenance: scenariosRedacted ? restrictedProv : hasMarketContent ? projProv : missingProv,
+    status: scenariosRedacted
+      ? 'restricted'
+      : hasMarketContent
+        ? 'available'
+        : hasLegacyMarket
+          ? 'partial'
+          : 'missing',
+    provenance: scenariosRedacted
+      ? restrictedProv
+      : hasMarketContent
+        ? projProv
+        : hasLegacyMarket
+          ? founderProv
+          : missingProv,
     data: marketData,
   };
 
@@ -644,9 +695,22 @@ export function buildUniversalVentureModel(
   const allocationItems = v2Allocation.length > 0 ? v2Allocation : legacyAllocation;
   const partialRedacted = Boolean(capVal.partial_funding_redacted);
   const milestonesRedacted = Boolean(capVal.deployment_milestones_redacted);
+  const s6Restricted = partialRedacted || milestonesRedacted;
+  const rawLegacyUseProse =
+    !isV2 && !Array.isArray(capVal.capital_allocation_items) && !s6Restricted
+      ? [
+          (venture.arrangement_details as any)?.use_of_capital,
+          capVal.use_of_proceeds_summary,
+          (venture.venture_story as any)?.use_of_capital,
+        ]
+          .find((v) => typeof v === 'string' && v.trim())
+          ?.trim() ?? null
+      : null;
   const useOfFundsData: UseOfFundsData = {
     allocationItems,
-    estimatedFromLegacy: v2Allocation.length === 0 && legacyAllocation.length > 0,
+    estimatedFromLegacy:
+      v2Allocation.length === 0 && (legacyAllocation.length > 0 || Boolean(rawLegacyUseProse)),
+    legacyProseSummary: rawLegacyUseProse,
     contingencyAllocation: resolveMoneyFieldDisplay(capVal.contingency_allocation_inr),
     partialFundingStrategy: {
       redacted: partialRedacted,
@@ -666,7 +730,13 @@ export function buildUniversalVentureModel(
     },
     deploymentTimelineMonths: capVal.deployment_timeline_months ?? null,
   };
-  const s6Restricted = partialRedacted || milestonesRedacted;
+  const s6HasContent =
+    v2Allocation.length > 0 ||
+    legacyAllocation.length > 0 ||
+    Boolean(rawLegacyUseProse) ||
+    useOfFundsData.contingencyAllocation.state !== 'missing' ||
+    Boolean(useOfFundsData.partialFundingStrategy.text) ||
+    useOfFundsData.deploymentMilestones.items.length > 0;
   const s6: UniversalSectionEnvelope<UseOfFundsData> = {
     id: 'use_of_funds',
     number: 6,
@@ -674,12 +744,12 @@ export function buildUniversalVentureModel(
     title: 'Use of Funds & Deployment Milestones',
     status: s6Restricted
       ? 'restricted'
-      : allocationItems.length > 0
-        ? useOfFundsData.estimatedFromLegacy
-          ? 'partial'
-          : 'available'
-        : 'missing',
-    provenance: s6Restricted ? restrictedProv : allocationItems.length > 0 ? founderProv : missingProv,
+      : useOfFundsData.estimatedFromLegacy
+        ? 'partial'
+        : s6HasContent
+          ? 'available'
+          : 'missing',
+    provenance: s6Restricted ? restrictedProv : s6HasContent ? founderProv : missingProv,
     data: useOfFundsData,
   };
 
@@ -712,6 +782,7 @@ export function buildUniversalVentureModel(
   const addOblRedacted = Boolean(
     addObl.redacted || String(addObl.amount_inr?.status || '') === 'REDACTED_PRE_CONSENT'
   );
+  const arrRaw = (venture.arrangement_details || {}) as Record<string, any>;
   const followData: FollowYourMoneyData = {
     payoutDefinitions: {
       eligiblePoolDefinition: pDefs.eligible_pool_definition ?? null,
@@ -723,7 +794,14 @@ export function buildUniversalVentureModel(
       fullRecoveryExpected: pTime.full_recovery_expected ?? null,
       isExitDependent: typeof pTime.is_exit_dependent === 'boolean' ? pTime.is_exit_dependent : undefined,
     },
-    waterfallRecoveryOrder: pDefs.priority_order ?? (rets as any).waterfall_recovery_order ?? null,
+    waterfallRecoveryOrder:
+      'priority_order' in pDefs
+        ? (pDefs.priority_order ?? null)
+        : 'waterfall_recovery_order' in rets
+          ? ((rets as any).waterfall_recovery_order ?? null)
+          : !isV2 && 'waterfall_recovery_order' in arrRaw
+            ? (arrRaw.waterfall_recovery_order ?? null)
+            : null,
     additionalCapitalObligations: {
       hasObligations: typeof addObl.has_obligations === 'boolean' ? addObl.has_obligations : null,
       redacted: addOblRedacted,
@@ -732,11 +810,16 @@ export function buildUniversalVentureModel(
       note: addOblRedacted ? null : (addObl.note ?? null),
     },
     repaymentConflictNote:
-      (rets as any).repayment_conflict_note ?? venture.arrangement_details?.repayment_conflict_note ?? null,
+      'repayment_conflict_note' in rets
+        ? ((rets as any).repayment_conflict_note ?? null)
+        : !isV2 && 'repayment_conflict_note' in arrRaw
+          ? (arrRaw.repayment_conflict_note ?? null)
+          : null,
   };
   const hasFollowContent = Boolean(
     followData.payoutDefinitions.eligiblePoolDefinition ||
       followData.payoutDefinitions.priorityOrder ||
+      followData.waterfallRecoveryOrder ||
       followData.payoutTimeline.firstPayoutExpected ||
       typeof followData.additionalCapitalObligations.hasObligations === 'boolean'
   );
@@ -752,7 +835,7 @@ export function buildUniversalVentureModel(
 
   // ── Section 9: Revenue Ecosystem ──
   const revItems =
-    mm.revenue_breakdown !== undefined
+    'revenue_breakdown' in mm
       ? Array.isArray(mm.revenue_breakdown)
         ? mm.revenue_breakdown
         : []
@@ -766,25 +849,49 @@ export function buildUniversalVentureModel(
   const rawPlanned = Array.isArray((venture.arrangement_details as any)?.planned_revenue_channels)
     ? ((venture.arrangement_details as any).planned_revenue_channels as Array<any>)
     : [];
-  const plannedChannels = rawPlanned.map((ch, idx) => ({
-    id: String(ch?.id || `channel-${idx + 1}`),
-    title: String(ch?.title || ch?.name || 'Revenue Channel'),
-    detail: String(ch?.detail || ch?.description || ''),
-    statusLabel: String(ch?.statusLabel || ch?.status || 'Founder-reported'),
-  }));
+  const legacyRev =
+    rawPlanned.length === 0 ? extractLegacyRevenueSnapshot(venture) : { channels: [], snapshot: null };
+  const plannedChannels: RevenueEcosystemData['plannedChannels'] =
+    rawPlanned.length > 0
+      ? rawPlanned.map((ch, idx) => {
+          const statusLabel = String(ch?.statusLabel || ch?.status || 'Founder-reported');
+          const status = normalizeRevenueChannelStatus(ch?.status ?? ch?.statusLabel);
+          const reviewerVerified =
+            status === 'VERIFIED' &&
+            (ch?.verified_by_reviewer === true ||
+              ch?.provenance === 'CHECKED' ||
+              ch?.provenance === 'VERIFIED');
+          return {
+            id: String(ch?.id || `channel-${idx + 1}`),
+            title: String(ch?.title || ch?.name || 'Revenue Channel'),
+            detail: String(ch?.detail || ch?.description || ''),
+            statusLabel,
+            status,
+            provenance: reviewerVerified ? getProvenanceBadge('CHECKED') : founderProv,
+          };
+        })
+      : legacyRev.channels;
+  const hasCanonicalRevEco = revBreakdown.length > 0 || rawPlanned.length > 0;
+  const hasLegacyRevEco =
+    !hasCanonicalRevEco && (legacyRev.channels.length > 0 || Boolean(legacyRev.snapshot));
   const revEcoData: RevenueEcosystemData = {
     revenueBreakdown: revBreakdown,
-    customerConcentration: mm.customer_concentration || venture.operating_track_record?.top_customers_summary,
+    customerConcentration:
+      'customer_concentration' in mm
+        ? mm.customer_concentration
+        : !isV2
+          ? venture.operating_track_record?.top_customers_summary
+          : undefined,
     plannedChannels,
+    legacySnapshot: !hasCanonicalRevEco ? legacyRev.snapshot : null,
   };
-  const hasRevEco = revBreakdown.length > 0 || plannedChannels.length > 0;
   const s9: UniversalSectionEnvelope<RevenueEcosystemData> = {
     id: 'revenue_ecosystem',
     number: 9,
     chapter: 'RETURNS',
     title: 'Revenue Ecosystem & Customer Channels',
-    status: hasRevEco ? 'available' : 'missing',
-    provenance: hasRevEco ? founderProv : missingProv,
+    status: hasCanonicalRevEco ? 'available' : hasLegacyRevEco ? 'partial' : 'missing',
+    provenance: hasCanonicalRevEco || hasLegacyRevEco ? founderProv : missingProv,
     data: revEcoData,
   };
 
@@ -804,10 +911,17 @@ export function buildUniversalVentureModel(
     calculatedReturnMetrics: returnCalc,
     returnAssumptions: rets.return_assumptions ?? null,
     expectedPaymentSources: Array.isArray(rets.expected_payment_sources) ? rets.expected_payment_sources : [],
-    payoutFrequency: rets.payout_frequency ?? venture.arrangement_details?.payout_frequency ?? null,
+    payoutFrequency:
+      'payout_frequency' in rets
+        ? (rets.payout_frequency ?? null)
+        : !isV2 && venture.arrangement_details && 'payout_frequency' in venture.arrangement_details
+          ? (venture.arrangement_details.payout_frequency ?? null)
+          : null,
     downsideAssumptions: downsideRedacted
       ? null
-      : (gd.scenarios?.downside?.assumptions ?? (rets as any).downside_assumptions ?? null),
+      : gd.scenarios?.downside && 'assumptions' in gd.scenarios.downside
+        ? (gd.scenarios.downside.assumptions ?? null)
+        : ((rets as any).downside_assumptions ?? null),
     downsideRedacted,
   };
   const hasReturnsContent =
@@ -872,13 +986,22 @@ export function buildUniversalVentureModel(
         : [],
     },
     successionPlan: fg.succession_plan ?? null,
+    legacySnapshot: execItems.length === 0 ? extractLegacyTeamSnapshot(venture) : null,
   };
   const s11: UniversalSectionEnvelope<FounderAndTeamData> = {
     id: 'founder_and_team',
     number: 11,
     chapter: 'TRUST',
     title: 'Founder, Execution History & Team',
-    status: ownerRedacted ? 'restricted' : execItems.length > 0 || teamData.industryExperienceYears !== null ? 'available' : 'partial',
+    status: ownerRedacted
+      ? 'restricted'
+      : execItems.length > 0
+        ? 'available'
+        : teamData.legacySnapshot
+          ? 'partial'
+          : teamData.industryExperienceYears !== null
+            ? 'available'
+            : 'partial',
     provenance: ownerRedacted ? restrictedProv : founderProv,
     data: teamData,
   };
@@ -912,6 +1035,7 @@ export function buildUniversalVentureModel(
       redacted: exitCondRedacted,
       text: exitCondRedacted ? null : (gre.exit_conditions_and_dependencies ?? null),
     },
+    legacySnapshot: exitCondRedacted ? null : extractLegacyRightsSnapshot(venture),
   };
   const hasRightsContent = Boolean(
     rightsData.reportingFrequency ||
@@ -919,29 +1043,86 @@ export function buildUniversalVentureModel(
       rightsData.proposedExitMechanism ||
       rightsData.exitConditions.text
   );
+  const hasLegacyRights = !hasRightsContent && Boolean(rightsData.legacySnapshot);
   const s13: UniversalSectionEnvelope<InvestorRightsAndExitData> = {
     id: 'investor_rights_and_exit',
     number: 13,
     chapter: 'TRUST',
     title: 'Investor Rights, Governance & Exit Path',
-    status: exitCondRedacted ? 'restricted' : hasRightsContent ? 'available' : 'missing',
-    provenance: exitCondRedacted ? restrictedProv : hasRightsContent ? founderProv : missingProv,
+    status: exitCondRedacted
+      ? 'restricted'
+      : hasRightsContent
+        ? 'available'
+        : hasLegacyRights
+          ? 'partial'
+          : 'missing',
+    provenance: exitCondRedacted
+      ? restrictedProv
+      : hasRightsContent || hasLegacyRights
+        ? founderProv
+        : missingProv,
     data: rightsData,
   };
 
   // ── Section 14: Trust, Evidence & Material Risks (ALWAYS PRESENT) ──
-  const ddf = venture.due_diligence_findings || {};
-  const findingKeys: Array<[string, string]> = [
+  const ddf = stripRestrictedReviewerSubfieldsDeep(venture.due_diligence_findings || {}) as Record<string, any>;
+  const brief = stripRestrictedReviewerSubfieldsDeep(venture.diligence_brief || {}) as Record<string, any>;
+  const canonicalFindingLabels: Record<string, string> = {
+    financials: 'Financial Records',
+    legal_compliance: 'Legal & Compliance',
+    founders_team: 'Founders & Team',
+    market_customers: 'Market & Customers',
+    business_model: 'Business Model',
+    crew_credentials: 'Lead Crew Contracts',
+    script_ip_copyright: 'Script IP & Copyright',
+    budget_breakdown: 'Production Budget Schedule',
+    comparable_multipliers: 'Peer Multipliers Check',
+    talent_binding: 'Lead Cast Dates',
+    operational_reality: 'Operations Check',
+    track_record: 'Historical Track Record',
+  };
+  const ignoredFindingKeys = new Set([
+    'contradictions',
+    ...RESTRICTED_REVIEWER_SUBKEYS,
+  ]);
+  const canonicalKeySet = new Set([
+    'financials',
+    'legal_compliance',
+    'founders_team',
+    'market_customers',
+    'business_model',
+  ]);
+  const extraFindingEntries = Object.entries(ddf).filter(
+    ([k, v]) =>
+      !ignoredFindingKeys.has(k) &&
+      !canonicalKeySet.has(k) &&
+      v &&
+      typeof v === 'object'
+  );
+  const canonicalFindingKeys: Array<[string, string]> = [
     ['financials', 'Financial Records'],
     ['legal_compliance', 'Legal & Compliance'],
     ['founders_team', 'Founders & Team'],
     ['market_customers', 'Market & Customers'],
     ['business_model', 'Business Model'],
   ];
-  const diligenceFindings = findingKeys.map(([key, label]) => ({
+  const hasAnyPopulatedCanonical = canonicalFindingKeys.some(
+    ([k]) => Boolean(ddf[k] || brief[k])
+  );
+  const selectedFindingsList: Array<[string, string]> = [
+    ...(!hasAnyPopulatedCanonical && extraFindingEntries.length > 0 ? [] : canonicalFindingKeys),
+    ...extraFindingEntries.map(([k]): [string, string] => [
+      k,
+      canonicalFindingLabels[k] ||
+        k
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (ch) => ch.toUpperCase()),
+    ]),
+  ];
+  const diligenceFindings = selectedFindingsList.map(([key, label]) => ({
     key,
     label,
-    badge: getReviewerFindingBadge((ddf as any)[key] || (venture.diligence_brief as any)?.[key]),
+    badge: getReviewerFindingBadge(ddf[key] || brief[key]),
   }));
   const claims = extractFounderSubmittedClaims(venture).map((claim) => ({
     claim,
@@ -966,6 +1147,7 @@ export function buildUniversalVentureModel(
     },
     missingInformation: Array.isArray(venture.missing_information) ? venture.missing_information : [],
     contradictions: Array.isArray((ddf as any).contradictions) ? (ddf as any).contradictions : [],
+    legacySnapshot: legalDetailsRedacted || riskRegister.length > 0 ? null : extractLegacyTrustSnapshot(venture),
   };
   const s14: UniversalSectionEnvelope<TrustEvidenceAndRisksData> = {
     id: 'trust_evidence_and_risks',
@@ -974,7 +1156,7 @@ export function buildUniversalVentureModel(
     title: 'Trust, Evidence & Material Risks',
     status: legalDetailsRedacted
       ? 'restricted'
-      : riskRegister.length > 0 || claims.length > 0
+      : riskRegister.length > 0 && claims.length > 0
         ? 'available'
         : 'partial',
     provenance: legalDetailsRedacted ? restrictedProv : founderProv,

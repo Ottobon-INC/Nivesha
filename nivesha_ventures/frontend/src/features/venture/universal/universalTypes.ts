@@ -80,6 +80,7 @@ export interface MyMoneySimulationOutput {
     capitalTargetINR: number | null;
     unitPriceINR: number | null;
     totalUnits: number | null;
+    availableUnits?: number | null;
     selectedINR: number | null;
     selectedUnits: number | null;
   };
@@ -146,6 +147,8 @@ export interface LegacyPerformanceSnapshot {
   items: Array<{ label: string; value: string }>;
 }
 
+export type LegacySnapshotBlock = LegacyPerformanceSnapshot;
+
 export interface BusinessPerformanceData {
   periods: FinancialPeriodSummary[];
   currentPosition: {
@@ -182,6 +185,7 @@ export interface MarketAndGrowthData {
     downside?: { projectedIncrementalRevenue: ResolvedMoneyDisplay; marginPct?: number | null; assumptions?: string | null };
   };
   growthDriversSummary?: string | null;
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface CapitalCompositionData {
@@ -237,6 +241,7 @@ export interface UseOfFundsData {
     }>;
   };
   deploymentTimelineMonths?: number | null;
+  legacyProseSummary?: string | null;
 }
 
 export interface FollowYourMoneyData {
@@ -261,10 +266,29 @@ export interface FollowYourMoneyData {
   repaymentConflictNote?: string | null;
 }
 
+export type RevenueChannelStatus =
+  | 'VERIFIED'
+  | 'SIGNED'
+  | 'ACTIVE'
+  | 'PLANNED'
+  | 'IN_DISCUSSION'
+  | 'UNVERIFIED'
+  | 'UNSIGNED'
+  | 'INACTIVE'
+  | 'UNKNOWN';
+
 export interface RevenueEcosystemData {
   revenueBreakdown: Array<{ name: string; annualRevenueINR: number | null; sharePct?: number | null; note?: string }>;
   customerConcentration?: Record<string, any>;
-  plannedChannels: Array<{ id: string; title: string; detail: string; statusLabel: string }>;
+  plannedChannels: Array<{
+    id: string;
+    title: string;
+    detail: string;
+    statusLabel: string;
+    status: RevenueChannelStatus;
+    provenance: ProvenanceBadgeSpec;
+  }>;
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface ReturnsAndDownsideData {
@@ -300,6 +324,7 @@ export interface FounderAndTeamData {
     members: Array<{ name: string; role: string; responsibilities: string; fullTime: boolean }>;
   };
   successionPlan?: NonNullable<ContinuityPlan['founder_governance']>['succession_plan'] | null;
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface BusinessReadinessData {
@@ -320,6 +345,7 @@ export interface InvestorRightsAndExitData {
     redacted: boolean;
     text?: string | null;
   };
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface TrustEvidenceAndRisksData {
@@ -341,6 +367,7 @@ export interface TrustEvidenceAndRisksData {
   };
   missingInformation: string[];
   contradictions: string[];
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface ConnectWithFounderData {

@@ -501,7 +501,13 @@ export function formatOptionalINR(
   return formatINR(value);
 }
 
-/** Return True when a venture explicitly carries canonical schema_version: "2.0" blocks. */
+/**
+ * Return true when a venture explicitly carries `schema_version: "2.0"` on one of its
+ * founder data containers (`operating_track_record`, `growth_plan`, `continuity_plan`, or `custom_answers`).
+ *
+ * Note: `calculated_metrics.schema_version` is the backend metrics-envelope version and
+ * must never be used to decide the founder data format.
+ */
 export function isCanonicalV2Venture(
   venture: Partial<VentureDetail> | Partial<VentureCard> | null | undefined
 ): boolean {
@@ -511,7 +517,6 @@ export function isCanonicalV2Venture(
     venture.operating_track_record?.schema_version === '2.0' ||
     venture.growth_plan?.schema_version === '2.0' ||
     venture.continuity_plan?.schema_version === '2.0' ||
-    vDetail.custom_answers?.schema_version === '2.0' ||
-    vDetail.calculated_metrics?.schema_version === '2.0'
+    vDetail.custom_answers?.schema_version === '2.0'
   );
 }

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "verify:phase1": "rolldown src/shared/verifyPhase1.ts --format esm --file node_modules/.cache/verify/verifyPhase1.mjs && node node_modules/.cache/verify/verifyPhase1.mjs",
     "verify:phase4": "rolldown src/shared/verifyPhase4Types.ts --format esm --file node_modules/.cache/verify/verifyPhase4Types.mjs && node node_modules/.cache/verify/verifyPhase4Types.mjs",
-    "verify:universal": "rolldown src/features/venture/universal/verifyUniversalModel.ts --format esm --file node_modules/.cache/verify/verifyUniversalModel.mjs && node node_modules/.cache/verify/verifyUniversalModel.mjs"
+    "verify:universal": "rolldown src/features/venture/universal/verifyUniversalModel.ts --format esm --file node_modules/.cache/verify/verifyUniversalModel.mjs && node node_modules/.cache/verify/verifyUniversalModel.mjs",
+    "verify:universal-ui": "rolldown src/features/venture/universal/verifyUniversalUI.tsx --format esm --platform node --moduleTypes .css:empty --file node_modules/.cache/verify/verifyUniversalUI.mjs && node node_modules/.cache/verify/verifyUniversalUI.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

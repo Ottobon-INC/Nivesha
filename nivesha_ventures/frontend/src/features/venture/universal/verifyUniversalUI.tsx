@@ -1,0 +1,269 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { VentureDetail } from '../../../shared/types';
+import { UniversalVenturePDP } from './components/UniversalVenturePDP';
+import { getShareButtonState, runPreviewSafeAction } from './universalSelection';
+
+function assert(condition: unknown, message: string): void {
+  if (!condition) {
+    throw new Error(`UI assertion failed: ${message}`);
+  }
+}
+
+function makeFixtureVenture(overrides: Partial<VentureDetail> = {}): VentureDetail {
+  return {
+    id: 'ven-ui-test-01',
+    founder_id: 'usr-founder-ui',
+    founder_name: 'Karthik Rao',
+    founder_title: 'Producer',
+    company_name: 'Garuda Pictures Pvt Ltd',
+    tag_line: 'Mythological feature film slate',
+    business_context: 'Pre-production locked.',
+    sector: 'Media & Film',
+    location: 'Hyderabad',
+    stage: 'Pre-Production',
+    capital_target: 60000000,
+    ticket_min: 2500000,
+    ticket_max: 20000000,
+    currency: 'INR',
+    capital_structures: ['FRACTIONAL_EQUITY_UNITS'],
+    verification_status: 'PARTIALLY_VERIFIED',
+    traction_metrics: [],
+    created_at: '2026-01-10T00:00:00Z',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    diligence_brief: {},
+    custom_answers: { business_type: 'FILM_ENTERTAINMENT' },
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    version: 1,
+    ...overrides,
+  };
+}
+
+function sliceSection(html: string, startId: string, endId?: string): string {
+  const startIdx = html.indexOf(`id="${startId}"`);
+  assert(startIdx !== -1, `Section #${startId} missing from rendered HTML`);
+  if (!endId) return html.slice(startIdx);
+  const endIdx = html.indexOf(`id="${endId}"`, startIdx);
+  return endIdx === -1 ? html.slice(startIdx) : html.slice(startIdx, endIdx);
+}
+
+const noopHandlers = {
+  onBack: () => undefined,
+  onRequestConnection: () => undefined,
+  onOpenChat: () => undefined,
+  onOpenLogin: () => undefined,
+  onOpenAppointmentModal: () => undefined,
+};
+
+// 1. T2A-01: Disabled My Money fixture -> no "Selected:", no "₹25 Lakh" in Connect or draft, no "exploration amount", general enquiry present
+{
+  const disabledFilm = makeFixtureVenture({
+    id: 'ven-film-01',
+    arrangement_details: {
+      total_budget: 120000000,
+      capital_sought: 60000000,
+      unit_price: 2500000,
+      total_units: 24,
+    },
+  });
+
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP venture={disabledFilm} currentUser={null} {...noopHandlers} />
+  );
+  assert(!html.includes('Selected:'), 'T2A-01 UI: nav must not show Selected: pill when disabled');
+  const connectHtml = sliceSection(html, 'sec-act');
+  assert(!connectHtml.includes('₹25 Lakh'), 'T2A-01 UI: Connect must not show ₹25 Lakh when disabled');
+  assert(
+    !connectHtml.toLowerCase().includes('exploration amount'),
+    'T2A-01 UI: Connect must not show exploration amount copy when disabled'
+  );
+  assert(
+    connectHtml.includes('Send Clarification Question'),
+    'T2A-01 UI: General enquiry button must still be present'
+  );
+  assert(
+    connectHtml.includes(`Hi Karthik Rao, I&#x27;m exploring Garuda Pictures Pvt Ltd and would like to clarify:`),
+    'T2A-01 UI: Draft note must use general enquiry wording without amount'
+  );
+}
+
+// 2. T2A-02 / H-1: Enabled fixture deriving 3 available units from funding_mix commitments (no available_units field), ticket_min=25L, ticket_max=50L -> only 1 & 2 units (₹25 Lakh, ₹50 Lakh)
+{
+  const limitedUnitFilm = makeFixtureVenture({
+    id: 'ven-film-limited-units',
+    capital_target: 10000000, // ₹1 Cr = 4 units * ₹25L
+    ticket_min: 2500000,
+    ticket_max: 5000000,
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: { schema_version: '2.0' },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+    arrangement_details: {
+      unit_price: 2500000,
+      total_units: 4,
+      capital_and_valuation: {
+        funding_mix: {
+          cash_received_inr: { status: 'PROVIDED', value: 2500000 }, // 1 unit committed -> 3 units available
+          signed_commitments_inr: { status: 'PROVIDED', value: 0 },
+        },
+      },
+    },
+  });
+
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP venture={limitedUnitFilm} currentUser={null} {...noopHandlers} />
+  );
+  const ticketHtml = sliceSection(html, 'sec-ticket', 'sec-money');
+  const connectHtml = sliceSection(html, 'sec-act');
+
+  assert(ticketHtml.includes('₹25 Lakh'), 'T2A-02 UI: My Money shows 1 unit (₹25 Lakh)');
+  assert(ticketHtml.includes('₹50 Lakh'), 'T2A-02 UI: My Money shows 2 units (₹50 Lakh)');
+  assert(!ticketHtml.includes('₹75 Lakh'), 'T2A-02 UI: My Money must not offer ₹75 Lakh (exceeds ticket_max)');
+  assert(!ticketHtml.includes('₹1 Cr'), 'T2A-02 UI: My Money must not offer ₹1 Cr (exceeds ticket_max & available_units)');
+  assert(!ticketHtml.includes('₹2 Cr'), 'T2A-02 UI: My Money must not offer ₹2 Cr');
+
+  assert(connectHtml.includes('₹25 Lakh'), 'T2A-02 UI: Connect shows 1 unit chip (₹25 Lakh)');
+  assert(connectHtml.includes('₹50 Lakh'), 'T2A-02 UI: Connect shows 2 units chip (₹50 Lakh)');
+  assert(!connectHtml.includes('₹75 Lakh'), 'T2A-02 UI: Connect must not offer ₹75 Lakh');
+  assert(!connectHtml.includes('₹1 Cr'), 'T2A-02 UI: Connect must not offer ₹1 Cr');
+  assert(!connectHtml.includes('₹2 Cr'), 'T2A-02 UI: Connect must not offer ₹2 Cr');
+}
+
+// 3. T2A-04: "Unverified / Unsigned LOI" never gets verified tone class
+{
+  const revUnverified = makeFixtureVenture({
+    id: 'ven-rev-unverified',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: { schema_version: '2.0' },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+    arrangement_details: {
+      planned_revenue_channels: [
+        {
+          id: 'ch-unv',
+          title: 'Regional Syndicate LOI',
+          detail: 'Pending execution',
+          statusLabel: 'Unverified / Unsigned LOI',
+          status: 'Unverified / Unsigned LOI',
+        },
+      ],
+    },
+  });
+
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP venture={revUnverified} currentUser={null} {...noopHandlers} />
+  );
+  const revHtml = sliceSection(html, 'sec-revenue', 'sec-recovery');
+  assert(revHtml.includes('Unverified / Unsigned LOI'), 'T2A-04 UI: renders channel label');
+  assert(!revHtml.includes('nv-status-pill verified'), 'T2A-04 UI: must never apply verified tone class');
+  assert(revHtml.includes('nv-status-pill risk'), 'T2A-04 UI: applies negative risk tone class');
+  assert(revHtml.includes('Founder-reported'), 'T2A-04 UI: shows Founder-reported provenance pill');
+}
+
+// 4. T2A-05: zero-total allocations -> no % text in Use of Funds section
+{
+  const zeroSpend = makeFixtureVenture({
+    id: 'ven-spend-zero',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: { schema_version: '2.0' },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+    arrangement_details: {
+      capital_and_valuation: {
+        capital_allocation_items: [
+          { item: 'Production Schedule', category: 'CAPEX', amount_inr: 0 },
+          { item: 'Marketing Pool', category: 'OPEX', amount_inr: null },
+        ],
+      },
+    },
+  });
+
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP venture={zeroSpend} currentUser={null} {...noopHandlers} />
+  );
+  const spendHtml = sliceSection(html, 'sec-spend', 'sec-ticket');
+  assert(!spendHtml.includes('%'), 'T2A-05 UI: Use of Funds must contain no % text when total is 0');
+  assert(spendHtml.includes('Amount not provided'), 'T2A-05 UI: shows Amount not provided');
+  assert(spendHtml.includes('Founder-declared allocation'), 'T2A-05 UI: labels canonical allocation source');
+  assert(!spendHtml.includes('nv-spend-fill'), 'T2A-05 UI: must not render allocation bars without valid positive amounts');
+}
+
+// 5. Preview mode: Share control disabled label + spy callback action tests
+{
+  const previewVenture = makeFixtureVenture({
+    connection_status: 'CONNECTED',
+    connection_id: 'conn-prev-1',
+  });
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP
+      venture={previewVenture}
+      currentUser={null}
+      isPreviewMode={true}
+      isPreviewSimulation={true}
+      previewAudience="INVESTOR_POST_CONSENT"
+      {...noopHandlers}
+    />
+  );
+
+  assert(
+    html.includes('Sharing disabled in preview'),
+    'Preview UI: Share button displays "Sharing disabled in preview"'
+  );
+  const shareState = getShareButtonState(true, false);
+  assert(shareState.disabled === true, 'Preview helper: Share state marked disabled');
+  assert(shareState.label === 'Sharing disabled in preview', 'Preview helper: Share label matches');
+
+  let shareCalls = 0;
+  let requestConnCalls = 0;
+  let chatCalls = 0;
+  let appointmentCalls = 0;
+  let loginCalls = 0;
+
+  assert(
+    runPreviewSafeAction(true, () => {
+      shareCalls += 1;
+    }) === false,
+    'Preview spy: Share guard blocks callback'
+  );
+  assert(
+    runPreviewSafeAction(true, () => {
+      requestConnCalls += 1;
+    }) === false,
+    'Preview spy: Request Connection guard blocks callback'
+  );
+  assert(
+    runPreviewSafeAction(true, () => {
+      chatCalls += 1;
+    }) === false,
+    'Preview spy: Direct Chat guard blocks callback'
+  );
+  assert(
+    runPreviewSafeAction(true, () => {
+      appointmentCalls += 1;
+    }) === false,
+    'Preview spy: Book Call guard blocks callback'
+  );
+  assert(
+    runPreviewSafeAction(true, () => {
+      loginCalls += 1;
+    }) === false,
+    'Preview spy: Login prompt guard blocks callback'
+  );
+
+  assert(
+    shareCalls + requestConnCalls + chatCalls + appointmentCalls + loginCalls === 0,
+    'Preview spy: zero action callbacks invoked when isPreviewMode=true'
+  );
+
+  let nonPreviewCalls = 0;
+  assert(
+    runPreviewSafeAction(false, () => {
+      nonPreviewCalls += 1;
+    }) === true && nonPreviewCalls === 1,
+    'Non-preview: action callback executes once'
+  );
+}
+
+console.log('verifyUniversalUI: ALL UI CHECKS PASSED');

@@ -320,6 +320,7 @@ export function evaluateUnitsParticipation(
       capitalTargetINR: bounds.capitalTargetINR,
       unitPriceINR: setup.unitPriceINR,
       totalUnits: setup.totalUnits,
+      availableUnits: setup.availableUnits,
       selectedINR,
       selectedUnits: units,
     },

@@ -8,7 +8,21 @@ import {
   resolveMoneyFieldDisplay,
 } from '../../../shared/ventureDisplayHelpers';
 import { extractInvestorBenefits, parseAnnualRateInput } from './adapters/sharedAdapterHelpers';
+import {
+  extractLegacyMarketSnapshot,
+  extractLegacyPerformanceSnapshot,
+  extractLegacyRevenueSnapshot,
+  extractLegacyRightsSnapshot,
+  extractLegacyTeamSnapshot,
+  extractLegacyTrustSnapshot,
+  parseLegacyUseOfCapitalItems,
+} from './adapters/legacyV1';
 import { isUnitModeEligible } from './adapters/units';
+import {
+  getSelectableParticipationOptions,
+  isFilmSector,
+  normalizeRevenueChannelStatus,
+} from './universalSelection';
 import { buildUniversalVentureModel } from './universalVentureModel';
 
 function assert(condition: unknown, message: string): void {
@@ -504,6 +518,54 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   );
   assertEqual(legacyModel.sections.useOfFunds.data.estimatedFromLegacy, true, 'Estimated legacy alloc flag');
   assertEqual(legacyModel.sections.useOfFunds.data.allocationItems.length, 2, 'R-08: Parsed legacy alloc count');
+
+  // Legacy film-style fixture (venture_story.use_of_capital, waterfall_recovery_order, domain DD keys, plannedChannels)
+  const legacyFilm = baseVenture({
+    id: 'ven-film-legacy-check',
+    sector: 'Film / Entertainment',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    capital_target: 60000000,
+    ticket_min: 2500000,
+    ticket_max: 20000000,
+    custom_answers: { business_type: 'FILM_ENTERTAINMENT' },
+    operating_track_record: {
+      past_projects: '2 Feature Films delivered',
+      distribution_loi: 'Non-binding LOI received',
+    },
+    growth_plan: {
+      theatrical_release_window: 'Q4 2027',
+      satellite_ott_strategy: 'Early talks with OTT platforms',
+      music_rights_valuation: 'Projected ₹2.5 Cr music rights',
+    },
+    continuity_plan: {},
+    arrangement_details: {
+      unit_price: 2500000,
+      total_units: 24,
+      waterfall_recovery_order: '1. P&A costs -> 2. Investor Principal Recoupment -> 3. Equity Profit Split',
+      credit_tiers: [{ tier: 'Associate Producer', min_investment: '₹25 Lakhs (1 Unit)', perks: 'Title credit' }],
+    },
+    due_diligence_findings: {
+      crew_credentials: { status: 'VERIFIED', finding: 'Crew contracted.' },
+      comparable_multipliers: { status: 'UNRESOLVED_CHECK', finding: 'Peer comparison only.' },
+    },
+    venture_story: {
+      venture_overview: 'Mythological action film.',
+      use_of_capital: 'Production shooting schedule (₹3.8 Cr), VFX & CGI pipeline (₹1.8 Cr), Sound design & post-production (₹40 L).',
+    },
+  });
+  const legacyFilmModel = buildUniversalVentureModel(legacyFilm);
+  assertEqual(legacyFilmModel.sections.useOfFunds.data.allocationItems.length, 3, 'Legacy venture_story.use_of_capital parsed');
+  assertEqual(legacyFilmModel.sections.useOfFunds.data.estimatedFromLegacy, true, 'Legacy film useOfFunds marked estimated');
+  assert(
+    Boolean(legacyFilmModel.sections.followYourMoney.data.waterfallRecoveryOrder?.includes('P&A')),
+    'Legacy arrangement_details.waterfall_recovery_order mapped'
+  );
+  assertEqual(legacyFilmModel.sections.revenueEcosystem.data.plannedChannels.length, 4, 'Legacy film plannedChannels mapped');
+  assertEqual(legacyFilmModel.sections.trustEvidenceAndRisks.data.diligenceFindings.length, 2, 'Domain DD findings preserved');
+  assertEqual(legacyFilmModel.sections.trustEvidenceAndRisks.data.diligenceFindings[0].badge.status, 'VERIFIED', 'Verified crew finding preserved');
+  assertEqual(legacyFilmModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'Legacy Garuda disables units when availability unconfirmed');
+  assertEqual(legacyFilmModel.sections.interactiveMyMoney.data.disabledReason, 'Unit availability not confirmed', 'Legacy Garuda explicit unit reason');
+  assertEqual(legacyFilmModel.sections.interactiveMyMoney.data.investorBenefits.length, 1, 'Legacy Garuda credit_tiers preserved');
 
   // R-07: Canonical v2 venture with no periods must NEVER fall back to legacy financial snapshot
   const v2NoPeriods = baseVenture({
@@ -1113,4 +1175,608 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(modelInputRedacted.sections.interactiveMyMoney.data.provenance.kind, 'RESTRICTED', 'T-F07: distinct RESTRICTED provenance');
 }
 
-console.log('verifyUniversalModel: ALL 8 SCENARIOS PASSED');
+// 9. F-1: Legacy v1.0 ven-film-01 fixture exposes partial legacy snapshots without enabling calculations, and never falls back in v2/cleared containers
+{
+  const filmV1Fixture = baseVenture({
+    id: 'ven-film-01',
+    proposed_arrangement: 'Fractional Equity Participation with Screen Credits',
+    capital_target: 60000000,
+    ticket_min: 2500000,
+    ticket_max: 20000000,
+    custom_answers: {
+      business_type: 'FILM_ENTERTAINMENT',
+      proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    },
+    continuity_plan: undefined,
+    calculated_metrics: { schema_version: '2.0', metrics: {} },
+    arrangement_details: {
+      total_budget: 120000000,
+      capital_sought: 60000000,
+      unit_price: 2500000,
+      total_units: 24,
+      waterfall_recovery_order:
+        '1. P&A costs -> 2. Investor Principal Recoupment (First Out) -> 3. Talent Backend Pool -> 4. Equity Profit Split',
+      credit_tiers: [
+        { tier: 'Associate Producer', min_investment: '₹25 Lakhs (1 Unit)', perks: 'Title credit' },
+        { tier: 'Co-Producer', min_investment: '₹50 Lakhs (2 Units)', perks: 'Separate title card' },
+      ],
+    },
+    operating_track_record: {
+      past_projects: '2 Feature Films delivered (2021 & 2023), cumulative theatrical gross ₹42 Cr',
+      declared_box_office_multipliers: '5x to 7x for comparable category films (Hanu-Man, Karthikeya 2)',
+      declared_box_office_label: 'Historical Industry Benchmark (Not a Guaranteed Return)',
+      distribution_loi: 'Non-binding Letter of Intent received from 2 regional distributors for Nizam & Ceeded territories',
+    },
+    growth_plan: {
+      theatrical_release_window: 'Q4 2027 (Diwali Festival Window)',
+      satellite_ott_strategy: 'Direct-to-digital pre-sale talks initiated with Zee5 & Prime Video post-first look teaser',
+      music_rights_valuation: 'Projected ₹2.5 Cr audio/music rights recovery backed by Sam CS composition deal',
+    },
+    venture_story: {
+      venture_overview: "Mythological action thriller 'Garuda' produced by Vayuputra Productions.",
+      current_position: 'Script locked, primary cast signed, visual effects pre-visualization completed for 18 core action sequences.',
+      opportunity: 'Pan-Indian demand for visual folklore spectacles.',
+      use_of_capital: 'Production shooting schedule (₹3.8 Cr), VFX & CGI pipeline (₹1.8 Cr), Sound design & post-production (₹40 L).',
+      execution_capability: 'Production house with 2 profitable regional releases, veteran VFX supervisors.',
+      risks_and_dependencies: 'Release window competition, VFX schedule overruns, and censor certification clearance.',
+      investor_participation: 'Tiered screen credits (Associate to Main Producer), quarterly audited line-item expense ledger.',
+      evidence_and_next_steps: 'Script copyright and crew contracts verified.',
+    },
+    missing_information: [
+      'Final binding Long-Form Agreement for Hindi dubbing satellite rights.',
+      'Independent completion bond insurance quotation.',
+    ],
+  });
+
+  const filmModel = buildUniversalVentureModel(filmV1Fixture);
+
+  assertEqual(filmModel.sections.businessPerformance.status, 'partial', 'F-1 S3: partial on legacy v1 fixture');
+  assert(
+    Boolean(filmModel.sections.businessPerformance.data.legacySnapshot?.items.some((i) => i.label === 'Current Position (Legacy)')),
+    'F-1 S3: current_position present in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.marketAndGrowth.status, 'partial', 'F-1 S4: partial on legacy v1 fixture');
+  assert(
+    Boolean(filmModel.sections.marketAndGrowth.data.legacySnapshot?.items.some((i) => i.value.includes('5x to 7x'))),
+    'F-1 S4: box office multipliers present in legacy snapshot'
+  );
+  assert(
+    Boolean(filmModel.sections.marketAndGrowth.data.legacySnapshot?.items.some((i) => i.label === 'Target Release Window (Legacy)')),
+    'F-1 S4: theatrical release window present in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.useOfFunds.status, 'partial', 'F-1 S6: partial on legacy v1 use_of_capital');
+  assertEqual(filmModel.sections.useOfFunds.data.estimatedFromLegacy, true, 'F-1 S6: marked estimatedFromLegacy');
+  assertEqual(filmModel.sections.useOfFunds.data.allocationItems.length, 3, 'F-1 S6: parsed 3 allocation items');
+  assert(
+    Boolean(filmModel.sections.useOfFunds.data.legacyProseSummary?.includes('Production shooting schedule')),
+    'F-1 S6: preserves raw legacy prose summary'
+  );
+
+  assertEqual(filmModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'F-1 S7: My Money calculation stays disabled');
+  assertEqual(
+    filmModel.sections.interactiveMyMoney.data.disabledReason,
+    'Unit availability not confirmed',
+    'F-1 S7: preserves R-02 disabled reason'
+  );
+  assertEqual(filmModel.sections.interactiveMyMoney.data.investorBenefits.length, 2, 'F-1 S7: credit tiers preserved on v1');
+
+  assertEqual(filmModel.sections.revenueEcosystem.status, 'partial', 'F-1 S9: partial on legacy revenue channels');
+  assertEqual(filmModel.sections.revenueEcosystem.data.plannedChannels.length, 4, 'F-1 S9: 4 legacy revenue channels restored');
+  assertEqual(
+    filmModel.sections.revenueEcosystem.data.legacySnapshot ?? null,
+    null,
+    'G-3 S9: omits duplicate legacySnapshot items already rendered as plannedChannels'
+  );
+
+  assertEqual(filmModel.sections.founderAndTeam.status, 'partial', 'F-1 S11: partial with legacy execution snapshot');
+  assert(
+    Boolean(filmModel.sections.founderAndTeam.data.legacySnapshot?.items.some((i) => i.label === 'Past Projects (Legacy)')),
+    'F-1 S11: past_projects restored in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.investorRightsAndExit.status, 'partial', 'F-1 S13: partial with legacy investor_participation');
+  assert(
+    Boolean(filmModel.sections.investorRightsAndExit.data.legacySnapshot?.items.some((i) => i.label === 'Investor Participation & Rights (Legacy)')),
+    'F-1 S13: investor_participation restored in legacy snapshot'
+  );
+
+  assertEqual(filmModel.sections.trustEvidenceAndRisks.status, 'partial', 'F-1 S14: partial with legacy risks & evidence');
+  assert(
+    Boolean(filmModel.sections.trustEvidenceAndRisks.data.legacySnapshot?.items.some((i) => i.label === 'Risks & Dependencies (Legacy)')),
+    'F-1 S14: risks_and_dependencies restored in legacy snapshot'
+  );
+
+  // Canonical v2 venture with same legacy prose MUST NOT resurrect legacy snapshots
+  const canonicalV2SameProse = baseVenture({
+    ...filmV1Fixture,
+    id: 'ven-v2-no-legacy-resurrection',
+    custom_answers: { ...filmV1Fixture.custom_answers, schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+    operating_track_record: { ...filmV1Fixture.operating_track_record, schema_version: '2.0' },
+    growth_plan: { ...filmV1Fixture.growth_plan, schema_version: '2.0' },
+  });
+  const v2NoResModel = buildUniversalVentureModel(canonicalV2SameProse);
+  assertEqual(v2NoResModel.sections.marketAndGrowth.status, 'missing', 'F-1 v2: S4 never falls back to legacy prose');
+  assertEqual(v2NoResModel.sections.marketAndGrowth.data.legacySnapshot ?? null, null, 'F-1 v2: S4 legacySnapshot null');
+  assertEqual(v2NoResModel.sections.useOfFunds.status, 'missing', 'F-1 v2: S6 never falls back to legacy use_of_capital');
+  assertEqual(v2NoResModel.sections.revenueEcosystem.status, 'missing', 'F-1 v2: S9 never falls back to legacy channels');
+  assertEqual(v2NoResModel.sections.investorRightsAndExit.status, 'missing', 'F-1 v2: S13 never falls back');
+  assertEqual(v2NoResModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'F-1 v2: S14 legacySnapshot null');
+
+  // Non-v2 venture with explicitly cleared canonical containers MUST NOT fall back
+  const nonV2Cleared = baseVenture({
+    ...filmV1Fixture,
+    id: 'ven-v1-cleared-no-resurrection',
+    growth_plan: {
+      ...filmV1Fixture.growth_plan,
+      market_model: { comparables: [], revenue_breakdown: [] },
+    },
+    arrangement_details: {
+      ...filmV1Fixture.arrangement_details,
+      planned_revenue_channels: [],
+      capital_and_valuation: { capital_allocation_items: [] },
+    },
+    venture_story: {
+      ...filmV1Fixture.venture_story,
+      governance_risk_exit: { risk_register: [] },
+    },
+  });
+  const clearedModel = buildUniversalVentureModel(nonV2Cleared);
+  assertEqual(clearedModel.sections.marketAndGrowth.status, 'missing', 'F-1 cleared: S4 market_model prevents legacy fallback');
+  assertEqual(clearedModel.sections.useOfFunds.status, 'missing', 'F-1 cleared: S6 cleared array prevents legacy fallback');
+  assertEqual(clearedModel.sections.revenueEcosystem.status, 'missing', 'F-1 cleared: S9 cleared array prevents legacy fallback');
+  assertEqual(clearedModel.sections.investorRightsAndExit.status, 'missing', 'F-1 cleared: S13 defined governance prevents legacy fallback');
+  assertEqual(clearedModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'F-1 cleared: S14 risk_register prevents legacy fallback');
+}
+
+// 10. G-2: Canonical v2 detection from founder containers only (never calculated_metrics.schema_version)
+{
+  const legacyWithBackendMetricsV2 = baseVenture({
+    id: 'ven-g2-metrics-v2-only',
+    custom_answers: { business_type: 'FILM_ENTERTAINMENT' },
+    operating_track_record: { past_projects: 'Prior release' },
+    growth_plan: { theatrical_release_window: 'Q4 2027' },
+    continuity_plan: {},
+    calculated_metrics: { schema_version: '2.0', metrics: {} },
+  });
+  assertEqual(
+    isCanonicalV2Venture(legacyWithBackendMetricsV2),
+    false,
+    'G-2: calculated_metrics.schema_version === "2.0" alone must NOT mark venture as canonical v2'
+  );
+
+  // Separately verify each founder container alone marks canonical v2
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, operating_track_record: { schema_version: '2.0' } }),
+    true,
+    'G-2: operating_track_record.schema_version === "2.0" marks v2'
+  );
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, growth_plan: { schema_version: '2.0' } }),
+    true,
+    'G-2: growth_plan.schema_version === "2.0" marks v2'
+  );
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, continuity_plan: { schema_version: '2.0' } }),
+    true,
+    'G-2: continuity_plan.schema_version === "2.0" marks v2'
+  );
+  assertEqual(
+    isCanonicalV2Venture({ ...legacyWithBackendMetricsV2, custom_answers: { schema_version: '2.0' } }),
+    true,
+    'G-2: custom_answers.schema_version === "2.0" marks v2'
+  );
+
+  // Canonical v2 venture carrying legacy strings returns null from every legacy extractor & no section shows legacy snapshots
+  const v2WithLegacyStrings = baseVenture({
+    id: 'ven-g2-canonical-with-legacy-strings',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      past_projects: '2 historical films',
+      declared_box_office_multipliers: '5x–7x benchmark',
+      distribution_loi: 'Regional LOI',
+    },
+    growth_plan: {
+      schema_version: '2.0',
+      theatrical_release_window: 'Diwali 2027',
+      satellite_ott_strategy: 'OTT talks',
+      music_rights_valuation: '₹2.5 Cr',
+    },
+    continuity_plan: { schema_version: '2.0' },
+    venture_story: {
+      opportunity: 'Legacy market opportunity prose',
+      current_position: 'Legacy current position prose',
+      execution_capability: 'Legacy execution prose',
+      investor_participation: 'Legacy investor participation prose',
+      risks_and_dependencies: 'Legacy risk prose',
+      use_of_capital: 'Shooting (₹3.8 Cr)',
+      evidence_and_next_steps: 'Legacy evidence prose',
+    },
+    calculated_metrics: { schema_version: '2.0', metrics: {} },
+  });
+
+  assertEqual(extractLegacyPerformanceSnapshot(v2WithLegacyStrings), null, 'G-2: S3 legacy extractor returns null for v2');
+  assertEqual(extractLegacyMarketSnapshot(v2WithLegacyStrings), null, 'G-2: S4 legacy extractor returns null for v2');
+  const v2RevLegacy = extractLegacyRevenueSnapshot(v2WithLegacyStrings);
+  assertEqual(v2RevLegacy.channels.length, 0, 'G-2: S9 legacy channels empty for v2');
+  assertEqual(v2RevLegacy.snapshot, null, 'G-2: S9 legacy snapshot null for v2');
+  assertEqual(extractLegacyTeamSnapshot(v2WithLegacyStrings), null, 'G-2: S11 legacy extractor returns null for v2');
+  assertEqual(extractLegacyRightsSnapshot(v2WithLegacyStrings), null, 'G-2: S13 legacy extractor returns null for v2');
+  assertEqual(extractLegacyTrustSnapshot(v2WithLegacyStrings), null, 'G-2: S14 legacy extractor returns null for v2');
+  assertEqual(parseLegacyUseOfCapitalItems(v2WithLegacyStrings).length, 0, 'G-2: S6 legacy parser empty for v2');
+
+  const v2CleanModel = buildUniversalVentureModel(v2WithLegacyStrings);
+  assertEqual(v2CleanModel.sections.businessPerformance.data.legacySnapshot ?? null, null, 'G-2 model: no S3 legacySnapshot');
+  assertEqual(v2CleanModel.sections.marketAndGrowth.data.legacySnapshot ?? null, null, 'G-2 model: no S4 legacySnapshot');
+  assertEqual(v2CleanModel.sections.useOfFunds.data.estimatedFromLegacy, false, 'G-2 model: S6 not estimatedFromLegacy');
+  assertEqual(v2CleanModel.sections.useOfFunds.data.legacyProseSummary ?? null, null, 'G-2 model: no S6 legacyProseSummary');
+  assertEqual(v2CleanModel.sections.revenueEcosystem.data.legacySnapshot ?? null, null, 'G-2 model: no S9 legacySnapshot');
+  assertEqual(v2CleanModel.sections.founderAndTeam.data.legacySnapshot ?? null, null, 'G-2 model: no S11 legacySnapshot');
+  assertEqual(v2CleanModel.sections.investorRightsAndExit.data.legacySnapshot ?? null, null, 'G-2 model: no S13 legacySnapshot');
+  assertEqual(v2CleanModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'G-2 model: no S14 legacySnapshot');
+}
+
+// 11. T2A-02: getSelectableParticipationOptions pure rules (disabled, unit availability, ticket bounds)
+{
+  // Disabled calculation -> always []
+  assertEqual(
+    getSelectableParticipationOptions(
+      {
+        minINR: 2500000,
+        maxINR: 5000000,
+        capitalTargetINR: 60000000,
+        unitPriceINR: 2500000,
+        totalUnits: 24,
+        availableUnits: 10,
+        selectedINR: null,
+        selectedUnits: null,
+      },
+      false
+    ).length,
+    0,
+    'T2A-02: disabled calculation returns empty selectable options'
+  );
+
+  // Unit mode: never fall back to totalUnits when availableUnits missing
+  assertEqual(
+    getSelectableParticipationOptions(
+      {
+        minINR: 2500000,
+        maxINR: 20000000,
+        capitalTargetINR: 60000000,
+        unitPriceINR: 2500000,
+        totalUnits: 24,
+        availableUnits: null,
+        selectedINR: 2500000,
+        selectedUnits: 1,
+      },
+      true
+    ).length,
+    0,
+    'T2A-02: missing availableUnits returns [] even when totalUnits=24'
+  );
+
+  // H-1: arrangement_details.available_units alone (no funding_mix commitments) must NOT enable unit calc
+  const declaredAvailWithoutCommitments = baseVenture({
+    id: 'ven-h1-unread-available-units',
+    proposed_arrangement: 'FRACTIONAL_EQUITY_UNITS',
+    capital_target: 60000000,
+    ticket_min: 2500000,
+    ticket_max: 20000000,
+    arrangement_details: {
+      unit_price: 2500000,
+      total_units: 24,
+      available_units: 10,
+    } as any,
+  });
+  const h1Model = buildUniversalVentureModel(declaredAvailWithoutCommitments);
+  assertEqual(
+    h1Model.sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'H-1: available_units without funding_mix commitments keeps calc disabled'
+  );
+  assertEqual(
+    h1Model.sections.interactiveMyMoney.data.disabledReason,
+    'Unit availability not confirmed',
+    'H-1: explicit disabled reason when commitments absent'
+  );
+  assertEqual(
+    h1Model.sections.interactiveMyMoney.data.bounds.availableUnits ?? null,
+    null,
+    'H-1: bounds.availableUnits stays null when disabled'
+  );
+  assertEqual(
+    getSelectableParticipationOptions(
+      h1Model.sections.interactiveMyMoney.data.bounds,
+      h1Model.sections.interactiveMyMoney.data.calculationEnabled
+    ).length,
+    0,
+    'H-1: zero amount/unit options emitted when disabled'
+  );
+
+  // Unit mode: availableUnits=3, ticket_max=50L -> only 1 & 2 units
+  const limitedOpts = getSelectableParticipationOptions(
+    {
+      minINR: 2500000,
+      maxINR: 5000000,
+      capitalTargetINR: 60000000,
+      unitPriceINR: 2500000,
+      totalUnits: 24,
+      availableUnits: 3,
+      selectedINR: 2500000,
+      selectedUnits: 1,
+    },
+    true
+  );
+  assertEqual(limitedOpts.map((o) => o.units).join(','), '1,2', 'T2A-02: unit options respect ticket_max=50L and avail=3');
+
+  // Unit mode with invalid ticket bounds (max > capital_target) -> bounds ignored as limits, availability still enforced
+  const invalidBoundsUnitOpts = getSelectableParticipationOptions(
+    {
+      minINR: 10000000,
+      maxINR: 90000000,
+      capitalTargetINR: 60000000,
+      unitPriceINR: 2500000,
+      totalUnits: 24,
+      availableUnits: 2,
+      selectedINR: null,
+      selectedUnits: null,
+    },
+    true
+  );
+  assertEqual(
+    invalidBoundsUnitOpts.map((o) => o.units).join(','),
+    '1,2',
+    'T2A-02: invalid bounds do not cap units, but availableUnits=2 still gates options'
+  );
+
+  // Amount mode: valid bounds vs invalid bounds
+  const amtOpts = getSelectableParticipationOptions(
+    {
+      minINR: 500000,
+      maxINR: 2500000,
+      capitalTargetINR: 10000000,
+      unitPriceINR: null,
+      totalUnits: null,
+      availableUnits: null,
+      selectedINR: 500000,
+      selectedUnits: null,
+    },
+    true
+  );
+  assertEqual(
+    amtOpts.map((o) => o.amountINR).join(','),
+    '500000,1500000,2500000',
+    'T2A-02: valid amount bounds produce min/mid/max'
+  );
+
+  assertEqual(
+    getSelectableParticipationOptions(
+      {
+        minINR: null,
+        maxINR: 2500000,
+        capitalTargetINR: 10000000,
+        unitPriceINR: null,
+        totalUnits: null,
+        availableUnits: null,
+        selectedINR: null,
+        selectedUnits: null,
+      },
+      true
+    ).length,
+    0,
+    'T2A-02: invalid amount bounds return [] without invented midpoints'
+  );
+}
+
+// 12. T2A-03: Canonical explicit null/cleared values stop legacy fallbacks; non-v2 absent keys fall back
+{
+  const explicitNullV2 = baseVenture({
+    id: 'ven-t2a-03-v2-nulls',
+    proposed_arrangement: 'DEBT',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      annual_financials: [
+        { period: 'FY24', period_type: 'FULL_FY', revenue_inr: { status: 'PROVIDED', value: 5000000 } } as any,
+      ],
+      top_customers_summary: { summary: 'Legacy top customer summary must stay ignored' },
+    },
+    financial_records: { periods: [] },
+    growth_plan: {
+      schema_version: '2.0',
+      market_model: { customer_concentration: null as any, revenue_breakdown: null as any },
+    },
+    continuity_plan: { schema_version: '2.0' },
+    arrangement_details: {
+      waterfall_recovery_order: 'Legacy waterfall order',
+      repayment_conflict_note: 'Legacy conflict note',
+      payout_frequency: 'Quarterly Legacy',
+      interest_rate: 15,
+      tenure_months: 24,
+      credit_tiers: [{ tier: 'Old Tier', perks: 'Should stay ignored' }],
+      investor_benefits: [],
+      arrangement_specific: {
+        debt: {
+          interest_rate_pct: null as unknown as number,
+          tenure_months: null as unknown as number,
+          repayment_structure_type: 'EMI_REDUCING_BALANCE',
+        },
+      },
+      returns: {
+        payout_definitions: { priority_order: null as unknown as string },
+        repayment_conflict_note: null as unknown as string,
+        payout_frequency: null as unknown as string,
+      },
+    },
+  });
+
+  const explicitNullModel = buildUniversalVentureModel(explicitNullV2);
+  assertEqual(
+    explicitNullModel.sections.followYourMoney.data.waterfallRecoveryOrder,
+    null,
+    'T2A-03: explicit priority_order: null stops fallback to legacy arrangement_details.waterfall_recovery_order'
+  );
+  assertEqual(
+    explicitNullModel.sections.followYourMoney.data.repaymentConflictNote,
+    null,
+    'T2A-03: explicit repayment_conflict_note: null stops fallback'
+  );
+  assertEqual(
+    explicitNullModel.sections.revenueEcosystem.data.customerConcentration,
+    null,
+    'T2A-03: explicit customer_concentration: null stops fallback to top_customers_summary'
+  );
+  assertEqual(
+    explicitNullModel.sections.returnsAndDownside.data.payoutFrequency,
+    null,
+    'T2A-03: explicit payout_frequency: null stops fallback'
+  );
+  assertEqual(
+    explicitNullModel.sections.businessPerformance.data.periods.length,
+    0,
+    'T2A-03: explicit financial_records.periods [] stops fallback to annual_financials'
+  );
+  assertEqual(
+    explicitNullModel.sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'T2A-03: explicit debt null rate/tenure disables calculation instead of falling back to arrangement_details legacy keys'
+  );
+
+  // Non-v2 with canonical key absent -> falls back to legacy
+  const nonV2AbsentKeys = baseVenture({
+    id: 'ven-t2a-03-nonv2-absent',
+    custom_answers: {},
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    arrangement_details: {
+      waterfall_recovery_order: '1. Senior Ops -> 2. Investor First Out',
+      repayment_conflict_note: 'Priority clarification pending',
+      payout_frequency: 'Quarterly Legacy',
+    },
+  });
+  const nonV2FallbackModel = buildUniversalVentureModel(nonV2AbsentKeys);
+  assertEqual(
+    nonV2FallbackModel.sections.followYourMoney.data.waterfallRecoveryOrder,
+    '1. Senior Ops -> 2. Investor First Out',
+    'T2A-03: non-v2 with absent priority_order falls back to legacy waterfall_recovery_order'
+  );
+  assertEqual(
+    nonV2FallbackModel.sections.followYourMoney.data.repaymentConflictNote,
+    'Priority clarification pending',
+    'T2A-03: non-v2 with absent conflict note falls back'
+  );
+}
+
+// 13. T2A-04 & T2A-06: Revenue channel status enum normalization & isFilmSector routing coverage
+{
+  assertEqual(normalizeRevenueChannelStatus('Unverified / Unsigned LOI'), 'UNVERIFIED', 'T2A-04: negative unverified wins');
+  assertEqual(normalizeRevenueChannelStatus('Not Verified'), 'UNVERIFIED', 'T2A-04: Not Verified -> UNVERIFIED');
+  assertEqual(normalizeRevenueChannelStatus('Unsigned Contract'), 'UNSIGNED', 'T2A-04: Unsigned -> UNSIGNED');
+  assertEqual(normalizeRevenueChannelStatus('Inactive'), 'INACTIVE', 'T2A-04: Inactive -> INACTIVE');
+  assertEqual(normalizeRevenueChannelStatus('Non-Binding LOI'), 'PLANNED', 'T2A-04: Non-Binding LOI -> PLANNED');
+  assertEqual(normalizeRevenueChannelStatus('Signed Agreement'), 'SIGNED', 'T2A-04: Signed -> SIGNED');
+  assertEqual(normalizeRevenueChannelStatus('Active'), 'ACTIVE', 'T2A-04: Active -> ACTIVE');
+  assertEqual(normalizeRevenueChannelStatus('Verified'), 'VERIFIED', 'T2A-04: Verified -> VERIFIED');
+  assertEqual(normalizeRevenueChannelStatus('Something custom'), 'UNKNOWN', 'T2A-04: Unknown text -> UNKNOWN');
+
+  const revStatusModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-t2a-04-rev',
+      arrangement_details: {
+        planned_revenue_channels: [
+          { title: 'Signed Offtake', detail: 'Contracted', status: 'SIGNED' },
+          { title: 'Unverified LOI', detail: 'Draft', statusLabel: 'Unverified / Unsigned LOI' },
+          { title: 'Reviewer Checked Line', detail: 'Audited', status: 'VERIFIED', verified_by_reviewer: true },
+        ],
+      },
+    })
+  );
+  const channels = revStatusModel.sections.revenueEcosystem.data.plannedChannels;
+  assertEqual(channels[0].status, 'SIGNED', 'T2A-04 model: SIGNED preserved');
+  assertEqual(channels[0].provenance.kind, 'FOUNDER_REPORTED', 'T2A-04 model: founder SIGNED gets FOUNDER_REPORTED');
+  assertEqual(channels[1].status, 'UNVERIFIED', 'T2A-04 model: Unverified LOI normalized to UNVERIFIED');
+  assertEqual(channels[2].provenance.kind, 'CHECKED', 'T2A-04 model: reviewer-verified gets CHECKED provenance');
+
+  // T2A-06: isFilmSector positive & negative assertions
+  assertEqual(isFilmSector(baseVenture({ sector: 'Film / Entertainment', custom_answers: {} })), true, 'T2A-06: Film / Entertainment true');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Cinema', custom_answers: {} })), true, 'T2A-06: Cinema true');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Creative Media', custom_answers: {} })), true, 'T2A-06: Creative Media true');
+  assertEqual(
+    isFilmSector(baseVenture({ sector: 'Consumer Goods', custom_answers: { business_type: 'FILM_ENTERTAINMENT' } })),
+    true,
+    'T2A-06: business_type FILM_ENTERTAINMENT true'
+  );
+  assertEqual(isFilmSector(baseVenture({ sector: 'Manufacturing / Industrial', custom_answers: {} })), false, 'T2A-06: Manufacturing false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Healthcare', custom_answers: {} })), false, 'T2A-06: Healthcare false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Real Estate', custom_answers: {} })), false, 'T2A-06: Real Estate false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Logistics', custom_answers: {} })), false, 'T2A-06: Logistics false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Retail / Footwear', custom_answers: {} })), false, 'T2A-06: Retail / Footwear false');
+  assertEqual(isFilmSector(null), false, 'T2A-06: null venture false');
+
+  // Second non-seed film fixture (Cinema, non-v2, no units, only ticket bounds)
+  const secondFilm = baseVenture({
+    id: 'ven-cinema-second',
+    sector: 'Cinema',
+    proposed_arrangement: 'Participation Units',
+    capital_target: 20000000,
+    ticket_min: 1000000,
+    ticket_max: 5000000,
+    custom_answers: {},
+    operating_track_record: { past_projects: '1 regional feature' },
+    growth_plan: {},
+    continuity_plan: {},
+  });
+  const secondFilmModel = buildUniversalVentureModel(secondFilm);
+  assertEqual(secondFilmModel.allSections.length, 15, 'T2A-06: second film fixture builds all 15 sections');
+  assertEqual(secondFilmModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'T2A-06: missing units keeps calculation disabled');
+  assertEqual(secondFilmModel.sections.founderAndTeam.status, 'partial', 'T2A-06: non-v2 cinema legacy snapshot preserved');
+}
+
+// 14. T2A-07: Section 14 recursively strips restricted reviewer subkeys at top-level and nested depths
+{
+  const leakedFindingsVenture = baseVenture({
+    id: 'ven-t2a-07-leaked-ddf',
+    due_diligence_findings: {
+      internal_notes: 'TOP_LEVEL_SECRET_01',
+      private_notes: ['TOP_LEVEL_SECRET_02'],
+      financials: {
+        status: 'VERIFIED',
+        finding: 'Verified revenue ledger.',
+        reviewer_notes: 'NESTED_SECRET_03',
+        working_papers: { file: 'WP-1', memo: 'NESTED_SECRET_04' },
+        attachments: [{ restricted_evidence: 'ARRAY_SECRET_05', internal_assessment: 'ARRAY_SECRET_06' }],
+      } as any,
+    },
+    diligence_brief: {
+      internal_assessment: 'BRIEF_SECRET_07',
+      financials: {
+        status: 'VERIFIED',
+        finding: 'Safe summary',
+        reviewer_notes: 'BRIEF_NESTED_SECRET_08',
+      },
+    } as any,
+  });
+
+  const s14Model = buildUniversalVentureModel(leakedFindingsVenture);
+  const serializedS14 = JSON.stringify(s14Model.sections.trustEvidenceAndRisks.data);
+  for (const marker of [
+    'TOP_LEVEL_SECRET_01',
+    'TOP_LEVEL_SECRET_02',
+    'NESTED_SECRET_03',
+    'NESTED_SECRET_04',
+    'ARRAY_SECRET_05',
+    'ARRAY_SECRET_06',
+    'BRIEF_SECRET_07',
+    'BRIEF_NESTED_SECRET_08',
+  ]) {
+    assert(!serializedS14.includes(marker), `T2A-07: S14 output leaked marker ${marker}`);
+  }
+  assertEqual(s14Model.sections.trustEvidenceAndRisks.data.diligenceFindings[0].badge.status, 'VERIFIED', 'T2A-07: non-restricted finding still preserved');
+}
+
+console.log('verifyUniversalModel: ALL 14 SCENARIOS PASSED');
