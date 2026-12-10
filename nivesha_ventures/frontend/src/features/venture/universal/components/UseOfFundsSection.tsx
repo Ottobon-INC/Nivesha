@@ -164,6 +164,13 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
                     </div>
                   )}
                 </div>
+
+                {data.legacyResidualNote && (
+                  <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    <strong style={{ color: 'var(--text-main)' }}>Founder note (legacy):</strong>{' '}
+                    {data.legacyResidualNote}
+                  </p>
+                )}
               </div>
             ) : data.legacyProseSummary ? null : (
               <SectionStatusCard status="missing" note="Itemized allocation lines not yet provided by the founder." />

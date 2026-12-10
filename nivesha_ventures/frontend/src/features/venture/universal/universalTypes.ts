@@ -244,6 +244,7 @@ export interface UseOfFundsData {
   };
   deploymentTimelineMonths?: number | null;
   legacyProseSummary?: string | null;
+  legacyResidualNote?: string | null;
 }
 
 export interface FollowYourMoneyData {

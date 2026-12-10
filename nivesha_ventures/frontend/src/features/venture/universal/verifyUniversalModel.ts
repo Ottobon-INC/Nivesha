@@ -19,7 +19,12 @@ import {
   extractLegacyTeamSnapshot,
   extractLegacyTrustSnapshot,
   parseLegacyUseOfCapitalItems,
+  parseLegacyUseOfCapitalWithResidual,
 } from './adapters/legacyV1';
+import {
+  formatLegacyMappedValue,
+  LEGACY_FIELD_MAP,
+} from './legacyFieldMap';
 import { isUnitModeEligible } from './adapters/units';
 import {
   getSelectableParticipationOptions,
@@ -1861,10 +1866,38 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
     }
   };
 
+  const assertAllFiniteNumbers = (node: unknown, path: string): void => {
+    if (node === null || node === undefined) return;
+    if (typeof node === 'number') {
+      assert(Number.isFinite(node), `T2B-07: non-finite number at ${path}: ${String(node)}`);
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => assertAllFiniteNumbers(item, `${path}[${idx}]`));
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        assertAllFiniteNumbers(v, `${path}.${k}`);
+      }
+    }
+  };
+
+  // T2B-05: allowlist entries themselves map each (container, key) uniquely
+  const mapPairKeys = new Set(LEGACY_FIELD_MAP.map((e) => `${e.container}.${e.key}`));
+  assertEqual(
+    mapPairKeys.size,
+    LEGACY_FIELD_MAP.length,
+    'T2B-05: LEGACY_FIELD_MAP must contain unique (container, key) pairs'
+  );
+
   const allMissing: string[] = [];
   for (const seed of ALL_SEED_VENTURES) {
     const model = buildUniversalVentureModel(seed);
     assertEqual(model.allSections.length, 15, `B-6 (${seed.id}): must return all 15 sections`);
+
+    // T2B-07 #5: walk model recursively before serializing to catch NaN/Infinity numbers
+    assertAllFiniteNumbers(model.sections, `sections(${seed.id})`);
 
     const baseline = BASELINE_EXPECTATIONS[seed.id];
     assert(Boolean(baseline), `B-6: baseline expectation defined for ${seed.id}`);
@@ -1881,6 +1914,64 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
       assert(!/\bInfinity\b/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain Infinity`);
       assert(!/"undefined"/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain "undefined"`);
       assert(!secSerialized.includes('[object Object]'), `B-6 (${seed.id} ${sec.id}): must not contain [object Object]`);
+    }
+
+    // T2B-05 & T2B-07 #1: Every populated allowlisted field appears in its mapped section and its legacySnapshot is in no other section
+    const sectionSnapshotStrings = new Map<number, string>();
+    const sectionDataStrings = new Map<number, string>();
+    for (const sec of model.allSections) {
+      sectionDataStrings.set(sec.number, JSON.stringify(sec.data));
+      const snap = (sec.data as Record<string, unknown>)?.legacySnapshot;
+      sectionSnapshotStrings.set(sec.number, snap ? JSON.stringify(snap) : '');
+    }
+
+    for (const entry of LEGACY_FIELD_MAP) {
+      if (entry.renderMode === 'LABEL_SUFFIX') continue;
+      const containerObj = (seed as unknown as Record<string, unknown>)[entry.container] as
+        | Record<string, unknown>
+        | undefined;
+      if (!containerObj || !(entry.key in containerObj)) continue;
+      const rawVal = containerObj[entry.key];
+
+      if (entry.key === 'credit_tiers') {
+        assert(
+          sectionDataStrings.get(7)?.includes('Associate Producer') ?? false,
+          `T2B-07 (${seed.id}): credit_tiers missing from S7`
+        );
+        continue;
+      }
+
+      const formatted = formatLegacyMappedValue(entry.format, rawVal);
+      if (formatted === null) continue;
+
+      const targetDataStr = sectionDataStrings.get(entry.section) || '';
+      const matchedInTarget =
+        targetDataStr.includes(formatted) ||
+        (seed.id === 'ven-malabar-01' &&
+          entry.key === 'offered_interest_rate' &&
+          targetDataStr.includes('16.5% p.a.')) ||
+        (seed.id === 'ven-film-01' &&
+          entry.key === 'unit_price' &&
+          targetDataStr.includes('₹25 Lakh')) ||
+        (seed.id === 'ven-film-01' &&
+          entry.key === 'total_units' &&
+          targetDataStr.includes('24 units'));
+      assert(
+        matchedInTarget,
+        `T2B-07 (${seed.id}): ${entry.container}.${entry.key} ("${formatted}") missing from mapped S${entry.section}`
+      );
+
+      // Single-section legacySnapshot check (excluding CHANNEL_CARD / HERO_OVERVIEW / USE_OF_CAPITAL / WATERFALL modes)
+      if ((entry.renderMode ?? 'SNAPSHOT') === 'SNAPSHOT') {
+        for (const [secNum, snapStr] of sectionSnapshotStrings.entries()) {
+          if (secNum === entry.section || !snapStr) continue;
+          const exactLabelMatch = snapStr.includes(`"${entry.label}"`);
+          assert(
+            !exactLabelMatch,
+            `T2B-05 (${seed.id}): ${entry.container}.${entry.key} leaked into S${secNum} legacySnapshot`
+          );
+        }
+      }
     }
 
     const leaves: Array<{ path: string; value: string | number }> = [];
@@ -1957,4 +2048,145 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   );
 }
 
-console.log('verifyUniversalModel: ALL 15 SCENARIOS PASSED');
+// 16. T2B-02..07: Allowlist confidentiality, explicit canonical null blocking, semantic formatting & residual Use of Funds
+{
+  const confidentialFixture = baseVenture({
+    id: 'ven-t2b-confidentiality',
+    custom_answers: {},
+    proposed_arrangement: 'SECURED_COLLATERAL_DEBT',
+    operating_track_record: {
+      primary_clients: 'SAFE_ALLOWED_CLIENT',
+      annual_turnover: { redacted: true, value: 'LEAK_REDACT_TURNOVER' } as any,
+      founder_private_note: 'SECRET_UNKNOWN_OTR_KEY',
+    } as any,
+    growth_plan: {
+      expansion_target: { status: 'REDACTED_PRE_CONSENT', value: 'LEAK_REDACT_EXPANSION' } as any,
+      internal_strategy: 'SECRET_UNKNOWN_GP_KEY',
+    } as any,
+    continuity_plan: {
+      personal_guarantee_details: 'SECRET_CP_PLAIN_STRING',
+    } as any,
+    arrangement_details: {
+      secret_side_letter: 'SECRET_UNKNOWN_ARR_KEY',
+    } as any,
+    venture_story: {
+      secret_memo: 'SECRET_UNKNOWN_STORY_KEY',
+    } as any,
+    due_diligence_findings: {
+      financials: {
+        status: 'VERIFIED',
+        finding: 'Audited turnover checked.',
+        reviewer_notes: 'SECRET_NESTED_REVIEWER_KEY',
+      },
+    } as any,
+    diligence_brief: {
+      working_papers: { doc: 'SECRET_WORKING_PAPERS_KEY' },
+    } as any,
+  });
+  assertEqual(isCanonicalV2Venture(confidentialFixture), false, 'T2B-07: confidential fixture must be non-v2');
+  const confModel = buildUniversalVentureModel(confidentialFixture);
+  const confSerialized = JSON.stringify(confModel.sections);
+  assert(confSerialized.includes('SAFE_ALLOWED_CLIENT'), 'T2B-07: allowlisted legacy field still renders');
+  assertEqual(confModel.sections.marketAndGrowth.data.legacySnapshot, null, 'T2B-07: redacted gp field has no fallback');
+  for (const secret of [
+    'LEAK_REDACT_TURNOVER',
+    'SECRET_UNKNOWN_OTR_KEY',
+    'LEAK_REDACT_EXPANSION',
+    'SECRET_UNKNOWN_GP_KEY',
+    'SECRET_CP_PLAIN_STRING',
+    'SECRET_UNKNOWN_ARR_KEY',
+    'SECRET_UNKNOWN_STORY_KEY',
+    'SECRET_NESTED_REVIEWER_KEY',
+    'SECRET_WORKING_PAPERS_KEY',
+  ]) {
+    assert(!confSerialized.includes(secret), `T2B-07: confidentiality leak detected for ${secret}`);
+  }
+
+  // Explicit canonical null blocks each legacy section on non-v2 ventures
+  const canonicalNullBlocked = baseVenture({
+    id: 'ven-t2b-canonical-null-block',
+    custom_answers: {},
+    financial_records: { periods: null } as any,
+    operating_track_record: {
+      annual_turnover: '₹5 Cr',
+      past_projects: '3 Prior Releases',
+    },
+    growth_plan: {
+      market_model: null as any,
+      expansion_target: '5 New Cities',
+    },
+    arrangement_details: {
+      structure_name: 'Unblocked Legacy Arrangement',
+    },
+    continuity_plan: {
+      founder_governance: { execution_history: null },
+    } as any,
+    venture_story: {
+      governance_risk_exit: null as any,
+      investor_participation: 'Quarterly board seat',
+    },
+  });
+  assertEqual(isCanonicalV2Venture(canonicalNullBlocked), false, 'T2B-03: canonical null fixture is non-v2');
+  const blockedModel = buildUniversalVentureModel(canonicalNullBlocked);
+  assertEqual(blockedModel.sections.businessPerformance.data.legacySnapshot, null, 'T2B-03: financial_records.periods=null blocks S3 legacy');
+  assertEqual(blockedModel.sections.marketAndGrowth.data.legacySnapshot, null, 'T2B-03: growth_plan.market_model=null blocks S4 legacy');
+  assertEqual(blockedModel.sections.founderAndTeam.data.legacySnapshot, null, 'T2B-03: execution_history=null blocks S11 legacy');
+  assertEqual(blockedModel.sections.investorRightsAndExit.data.legacySnapshot, null, 'T2B-03: governance_risk_exit=null blocks S13 legacy');
+  assert(
+    JSON.stringify(blockedModel.sections.interactiveMyMoney.data.legacySnapshot).includes('Unblocked Legacy Arrangement'),
+    'T2B-03: unblocked S7 legacy field still renders alongside blocked sections'
+  );
+
+  // T2B-04 formatting checks across seed models
+  const apexSeed = ALL_SEED_VENTURES.find((v) => v.id === 'ven-debt-03')!;
+  const apexModel = buildUniversalVentureModel(apexSeed);
+  const apexS7Str = JSON.stringify(apexModel.sections.interactiveMyMoney.data);
+  const apexS13Str = JSON.stringify(apexModel.sections.investorRightsAndExit.data);
+  assert(apexS13Str.includes('4.6x Principal Loan Amount (460% collateral cover)'), 'T2B-04: coverage ratio formatted as text');
+  assert(!apexS13Str.includes('₹4.6'), 'T2B-04: coverage ratio never INR-formatted');
+  assert(apexS7Str.includes('18 months'), 'T2B-04: tenure_months formatted as "18 months"');
+  assert(apexS7Str.includes(formatINR(2500000)), 'T2B-04: loan_amount 2500000 INR-formatted');
+
+  const shoeSeed = ALL_SEED_VENTURES.find((v) => v.id === 'ven-shoe-02')!;
+  const shoeModel = buildUniversalVentureModel(shoeSeed);
+  const shoeS3Str = JSON.stringify(shoeModel.sections.businessPerformance.data);
+  assert(shoeS3Str.includes('14.2% on B2B contract manufacturing'), 'T2B-04: ebitda_margin formatted as text');
+  assert(!shoeS3Str.includes('₹14.2'), 'T2B-04: ebitda_margin never INR-formatted');
+
+  const filmSeed = ALL_SEED_VENTURES.find((v) => v.id === 'ven-film-01')!;
+  const filmModel = buildUniversalVentureModel(filmSeed);
+  assert(JSON.stringify(filmModel.sections.interactiveMyMoney.data).includes('24'), 'T2B-04: total_units preserved as integer count');
+  assert(!JSON.stringify(filmModel.sections.interactiveMyMoney.data).includes('₹24'), 'T2B-04: total_units never INR-formatted');
+
+  // T2B-06 residual narrative checks
+  const debtAlloc = parseLegacyUseOfCapitalWithResidual(apexSeed);
+  assertEqual(debtAlloc.items.length, 2, 'T2B-06: parses 2 billet/insert items on Apex');
+  assertEqual(debtAlloc.residualNote, null, 'T2B-06: Apex leaves no meaningful residual');
+
+  const withResidual = baseVenture({
+    id: 'ven-t2b-residual',
+    custom_answers: {},
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    venture_story: {
+      use_of_capital: 'Production shoot (₹3.8 Cr), VFX pipeline (₹1.8 Cr), plus contingency reserve held in escrow.',
+    },
+  });
+  const residualRes = buildUniversalVentureModel(withResidual).sections.useOfFunds.data;
+  assertEqual(residualRes.allocationItems.length, 2, 'T2B-06: parses 2 allocation items');
+  assertEqual(residualRes.legacyResidualNote, 'contingency reserve held in escrow', 'T2B-06: preserves >= 3 word residual');
+
+  const shortResidual = parseLegacyUseOfCapitalWithResidual(
+    baseVenture({
+      custom_answers: {},
+      operating_track_record: {},
+      growth_plan: {},
+      continuity_plan: {},
+      venture_story: { use_of_capital: 'Audio mixing (₹10 L) and misc.' },
+    })
+  );
+  assertEqual(shortResidual.residualNote, null, 'T2B-06: ignores short < 3 word residual');
+}
+
+console.log('verifyUniversalModel: ALL 16 SCENARIOS PASSED');

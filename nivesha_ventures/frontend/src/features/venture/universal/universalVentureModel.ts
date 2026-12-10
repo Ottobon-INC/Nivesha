@@ -31,8 +31,12 @@ import {
   extractLegacyRightsSnapshot,
   extractLegacyTeamSnapshot,
   extractLegacyTrustSnapshot,
-  parseLegacyUseOfCapitalItems,
+  parseLegacyUseOfCapitalWithResidual,
 } from './adapters/legacyV1';
+import {
+  isLegacySectionBlocked,
+  RESTRICTED_REVIEWER_SUBKEYS,
+} from './legacyFieldMap';
 import { evaluatePartialBuyoutParticipation } from './adapters/partialBuyout';
 import { evaluateRevenueShareParticipation } from './adapters/revenueShare';
 import { makeDisabledMyMoney, resolveTicketBounds } from './adapters/sharedAdapterHelpers';
@@ -63,15 +67,6 @@ import type {
 } from './universalTypes';
 
 const MAX_GALLERY_IMAGES = 6;
-
-const RESTRICTED_REVIEWER_SUBKEYS = new Set([
-  'internal_notes',
-  'reviewer_notes',
-  'working_papers',
-  'restricted_evidence',
-  'private_notes',
-  'internal_assessment',
-]);
 
 /**
  * Defense-in-depth mirror of backend `strip_restricted_reviewer_subfields`:
@@ -700,13 +695,20 @@ export function buildUniversalVentureModel(
         timingMonth: a.timing_month ?? null,
       }))
     : [];
-  const legacyAllocation = v2Allocation.length === 0 ? parseLegacyUseOfCapitalItems(venture) : [];
+  const legacyAllocationParsed =
+    v2Allocation.length === 0
+      ? parseLegacyUseOfCapitalWithResidual(venture)
+      : { items: [], residualNote: null };
+  const legacyAllocation = legacyAllocationParsed.items;
   const allocationItems = v2Allocation.length > 0 ? v2Allocation : legacyAllocation;
   const partialRedacted = Boolean(capVal.partial_funding_redacted);
   const milestonesRedacted = Boolean(capVal.deployment_milestones_redacted);
   const s6Restricted = partialRedacted || milestonesRedacted;
+  const s6Blocked = isLegacySectionBlocked(venture, [
+    'arrangement_details.capital_and_valuation.capital_allocation_items',
+  ]);
   const rawLegacyUseProse =
-    !isV2 && !Array.isArray(capVal.capital_allocation_items) && !s6Restricted
+    !s6Blocked && !s6Restricted
       ? [
           (venture.arrangement_details as any)?.use_of_capital,
           capVal.use_of_proceeds_summary,
@@ -720,6 +722,7 @@ export function buildUniversalVentureModel(
     estimatedFromLegacy:
       v2Allocation.length === 0 && (legacyAllocation.length > 0 || Boolean(rawLegacyUseProse)),
     legacyProseSummary: rawLegacyUseProse,
+    legacyResidualNote: legacyAllocationParsed.residualNote,
     contingencyAllocation: resolveMoneyFieldDisplay(capVal.contingency_allocation_inr),
     partialFundingStrategy: {
       redacted: partialRedacted,
