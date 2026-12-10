@@ -27,9 +27,9 @@ export function evaluatePartialBuyoutParticipation(
   }
 
   const primaryRaw =
-    pbSpec.primary_capex_inr !== undefined ? pbSpec.primary_capex_inr : mix.primary_capex_inr;
+    'primary_capex_inr' in pbSpec ? pbSpec.primary_capex_inr : mix.primary_capex_inr;
   const secondaryRaw =
-    pbSpec.secondary_buyout_inr !== undefined ? pbSpec.secondary_buyout_inr : mix.secondary_buyout_inr;
+    'secondary_buyout_inr' in pbSpec ? pbSpec.secondary_buyout_inr : mix.secondary_buyout_inr;
   const stakePctRaw = pbSpec.buyout_stake_pct;
 
   const primaryRes = inspectNumericInput(primaryRaw, { allowZero: true });

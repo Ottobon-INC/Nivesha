@@ -1,6 +1,7 @@
 import React from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { MyMoneySimulationOutput, UniversalSectionEnvelope } from '../universalTypes';
+import { getSelectableParticipationOptions } from '../universalSelection';
 import { ProvenanceBadge, SectionStatusCard } from './SectionPrimitives';
 
 export const MANDATORY_SIMULATION_DISCLAIMER =
@@ -8,7 +9,7 @@ export const MANDATORY_SIMULATION_DISCLAIMER =
 
 interface MyMoneySectionProps {
   section: UniversalSectionEnvelope<MyMoneySimulationOutput>;
-  selectedUnits: number;
+  selectedUnits: number | null;
   selectedAmountINR: number | null;
   onSelectUnits: (units: number) => void;
   onSelectAmountINR: (amountINR: number) => void;
@@ -29,14 +30,14 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
   const minINR = bounds.minINR;
   const maxINR = bounds.maxINR;
   const currentINR =
-    selectedAmountINR !== null && minINR !== null && maxINR !== null
-      ? Math.min(Math.max(selectedAmountINR, minINR), maxINR)
-      : bounds.selectedINR ?? minINR;
+    data.calculationEnabled && selectedAmountINR !== null
+      ? selectedAmountINR
+      : data.calculationEnabled
+        ? bounds.selectedINR
+        : null;
 
-  const unitPresets =
-    data.mode === 'UNITS' && bounds.unitPriceINR && bounds.totalUnits
-      ? [1, 2, 4, 8].filter((u) => u <= bounds.totalUnits!)
-      : [];
+  const participationOptions = getSelectableParticipationOptions(bounds, data.calculationEnabled);
+  const unitPresets = participationOptions.filter((opt) => opt.kind === 'UNIT' && opt.units !== null);
 
   return (
     <section id="sec-ticket" className="nv-story-band nv-band-dark-ticket">
@@ -97,22 +98,23 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
           </div>
         ) : (
           <div style={{ marginTop: '14px' }}>
-            {data.mode === 'UNITS' && bounds.unitPriceINR && unitPresets.length > 0 && (
+            {data.mode === 'UNITS' && unitPresets.length > 0 && (
               <div className="nv-ticket-pills" role="group" aria-label="Select proposed unit count">
-                {unitPresets.map((u) => {
-                  const amt = u * bounds.unitPriceINR!;
+                {unitPresets.map((opt) => {
+                  const u = opt.units!;
+                  const amt = opt.amountINR;
                   const matchedTier = data.investorBenefits.find(
                     (b) => b.min_investment_inr === amt || b.tier_name.toLowerCase().includes(`${u} unit`)
                   );
                   return (
                     <button
-                      key={u}
+                      key={opt.key}
                       type="button"
                       aria-pressed={selectedUnits === u}
                       onClick={() => onSelectUnits(u)}
                       className={`nv-tk-btn ${selectedUnits === u ? 'active' : ''}`}
                     >
-                      <strong>{formatINR(amt)}</strong>
+                      <strong>{opt.label}</strong>
                       <span>
                         {u} unit{u > 1 ? 's' : ''}
                         {matchedTier ? ` · ${matchedTier.tier_name}` : ''}

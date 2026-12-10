@@ -1,6 +1,6 @@
 import type { VentureDetail } from '../../../../shared/types';
 import { formatINR } from '../../../../shared/formatters';
-import { getProvenanceBadge } from '../../../../shared/ventureDisplayHelpers';
+import { getProvenanceBadge, isCanonicalV2Venture } from '../../../../shared/ventureDisplayHelpers';
 import type { MyMoneyScheduleItem, MyMoneySimulationOutput } from '../universalTypes';
 import {
   MY_MONEY_DISCLAIMER,
@@ -35,9 +35,11 @@ function areScheduleRowsValid(rows: MyMoneyScheduleItem[] | undefined): boolean 
   );
 }
 
-function pickFirstDefined(...candidates: unknown[]): unknown {
-  for (const c of candidates) {
-    if (c !== undefined) return c;
+function resolvePresentKey(candidates: Array<{ obj: Record<string, any>; key: string }>): unknown {
+  for (const { obj, key } of candidates) {
+    if (key in obj) {
+      return obj[key];
+    }
   }
   return undefined;
 }
@@ -48,6 +50,7 @@ export function evaluateDebtParticipation(
 ): MyMoneySimulationOutput {
   const arr = (venture.arrangement_details || {}) as Record<string, any>;
   const debt = (arr.arrangement_specific?.debt || {}) as Record<string, any>;
+  const isV2 = isCanonicalV2Venture(venture);
   const bounds = resolveTicketBounds(venture, requestedAmountINR);
 
   if (bounds.hasRestricted || isRedactedValue(debt) || isRedactedValue(debt.repayment_structure_type)) {
@@ -56,16 +59,19 @@ export function evaluateDebtParticipation(
     });
   }
 
-  const rateRaw = pickFirstDefined(
-    debt.interest_rate_pct,
-    debt.offered_interest_rate,
-    arr.offered_interest_rate,
-    arr.offered_return_rate,
-    arr.interest_rate
-  );
+  const rateRaw = resolvePresentKey([
+    { obj: debt, key: 'interest_rate_pct' },
+    { obj: debt, key: 'offered_interest_rate' },
+    { obj: arr, key: 'offered_interest_rate' },
+    { obj: arr, key: 'offered_return_rate' },
+    ...(!isV2 ? [{ obj: arr, key: 'interest_rate' }] : []),
+  ]);
   const rateRes = parseAnnualRateInput(rateRaw);
 
-  const tenureRaw = pickFirstDefined(debt.tenure_months, arr.tenure_months);
+  const tenureRaw = resolvePresentKey([
+    { obj: debt, key: 'tenure_months' },
+    ...(!isV2 ? [{ obj: arr, key: 'tenure_months' }] : []),
+  ]);
   const tenureRes = inspectNumericInput(tenureRaw, { allowZero: false, integerOnly: true });
 
   if (rateRes.state === 'restricted' || tenureRes.state === 'restricted') {

@@ -148,7 +148,12 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
           conn.clarificationItems[0]?.question ||
           'Review open diligence questions or send a clarification enquiry without committing funds.',
         metrics: [
-          [selectedCapital ? formatINR(selectedCapital) : 'Optional', 'Enquiry Ticket'],
+          [
+            s.interactiveMyMoney.data.calculationEnabled && selectedCapital
+              ? formatINR(selectedCapital)
+              : 'General enquiry, no amount',
+            'Enquiry Ticket',
+          ],
           [conn.canMessageDirectly ? 'Direct Chat Ready' : 'Request Introduction', 'Action'],
         ],
       });

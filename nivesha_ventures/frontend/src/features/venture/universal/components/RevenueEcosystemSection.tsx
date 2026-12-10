@@ -5,7 +5,7 @@ import type {
   RevenueEcosystemData,
   UniversalSectionEnvelope,
 } from '../universalTypes';
-import { SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
 
 interface RevenueEcosystemSectionProps {
   section: UniversalSectionEnvelope<RevenueEcosystemData>;
@@ -53,10 +53,18 @@ export const RevenueEcosystemSection: React.FC<RevenueEcosystemSectionProps> = (
   const rightChannels = channels.slice(mid);
   const hubImg = gallery[0]?.url || null;
 
-  const toneForLabel = (label: string): 'verified' | 'partial' | 'risk' | 'neutral' => {
-    if (/verified|signed|active/i.test(label)) return 'verified';
-    if (/unconfirmed|loi|early|talks|pending/i.test(label)) return 'partial';
-    if (/missing|not on file|risk/i.test(label)) return 'risk';
+  const toneForChannel = (
+    ch: RevenueEcosystemData['plannedChannels'][number]
+  ): 'verified' | 'partial' | 'risk' | 'neutral' => {
+    if (ch.status === 'VERIFIED' && ch.provenance.kind === 'CHECKED') {
+      return 'verified';
+    }
+    if (ch.status === 'UNVERIFIED' || ch.status === 'UNSIGNED' || ch.status === 'INACTIVE') {
+      return 'risk';
+    }
+    if (ch.status === 'PLANNED' || ch.status === 'IN_DISCUSSION') {
+      return 'partial';
+    }
     return 'neutral';
   };
 
@@ -95,7 +103,10 @@ export const RevenueEcosystemSection: React.FC<RevenueEcosystemSectionProps> = (
                     <div key={ch.id} className="nv-rev-stream" style={{ transitionDelay: `${idx * 100}ms` }}>
                       <div className="nv-rev-stream-head">
                         <strong>{ch.title}</strong>
-                        <span className={`nv-status-pill ${toneForLabel(ch.statusLabel)}`}>{ch.statusLabel}</span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span className={`nv-status-pill ${toneForChannel(ch)}`}>{ch.statusLabel}</span>
+                          {toneForChannel(ch) !== 'verified' && <ProvenanceBadge spec={ch.provenance} dark />}
+                        </div>
                       </div>
                       <p>{ch.detail}</p>
                     </div>
@@ -125,7 +136,10 @@ export const RevenueEcosystemSection: React.FC<RevenueEcosystemSectionProps> = (
                     <div key={ch.id} className="nv-rev-stream" style={{ transitionDelay: `${(idx + mid) * 100}ms` }}>
                       <div className="nv-rev-stream-head">
                         <strong>{ch.title}</strong>
-                        <span className={`nv-status-pill ${toneForLabel(ch.statusLabel)}`}>{ch.statusLabel}</span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span className={`nv-status-pill ${toneForChannel(ch)}`}>{ch.statusLabel}</span>
+                          {toneForChannel(ch) !== 'verified' && <ProvenanceBadge spec={ch.provenance} dark />}
+                        </div>
                       </div>
                       <p>{ch.detail}</p>
                     </div>

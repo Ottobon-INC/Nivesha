@@ -145,7 +145,7 @@ export function extractInvestorBenefits(venture: VentureDetail): InvestorBenefit
         Boolean(b && typeof b === 'object' && (b.tier_name || b.benefit_summary))
     );
   }
-  if (arr.investor_benefits !== undefined) {
+  if ('investor_benefits' in arr) {
     return [];
   }
   // Legacy credit_tiers[] fallback is allowed ONLY for non-v2 ventures where investor_benefits is absent.
@@ -181,6 +181,7 @@ export function makeDisabledMyMoney(
     provenanceKind?: 'MISSING' | 'RESTRICTED';
     unitPriceINR?: number | null;
     totalUnits?: number | null;
+    availableUnits?: number | null;
     selectedUnits?: number | null;
     mismatchFlag?: string | null;
     summaryLines?: MyMoneySimulationOutput['summaryLines'];
@@ -202,8 +203,9 @@ export function makeDisabledMyMoney(
       capitalTargetINR: bounds.capitalTargetINR,
       unitPriceINR: opts?.unitPriceINR ?? null,
       totalUnits: opts?.totalUnits ?? null,
-      selectedINR: bounds.selectedINR,
-      selectedUnits: opts?.selectedUnits ?? null,
+      availableUnits: opts?.availableUnits ?? null,
+      selectedINR: null,
+      selectedUnits: null,
     },
     summaryLines: opts?.summaryLines ?? [],
     tranches: opts?.tranches,

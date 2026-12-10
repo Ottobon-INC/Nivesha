@@ -6,6 +6,7 @@ import type {
   MyMoneySimulationOutput,
   UniversalSectionEnvelope,
 } from '../universalTypes';
+import { getSelectableParticipationOptions, runPreviewSafeAction } from '../universalSelection';
 import { SectionHeader } from './SectionPrimitives';
 
 interface ConnectWithFounderSectionProps {
@@ -15,8 +16,7 @@ interface ConnectWithFounderSectionProps {
   companyName: string;
   founderName: string;
   currentUser: User | null;
-  selectedUnits: number;
-  selectedAmountINR: number | null;
+  selectedUnits: number | null;
   selectedCapital: number | null;
   missingInformation: string[];
   diligenceQuestions?: string[];
@@ -37,7 +37,6 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
   founderName,
   currentUser,
   selectedUnits,
-  selectedAmountINR,
   selectedCapital,
   missingInformation,
   diligenceQuestions = [],
@@ -98,44 +97,39 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
     return basePrompts;
   }, [data.clarificationItems, diligenceQuestions, missingInformation]);
 
-  const ticketPresets = useMemo(() => {
-    if (bounds.unitPriceINR && bounds.totalUnits) {
-      return [1, 2, 4, 8]
-        .filter((u) => u <= bounds.totalUnits!)
-        .map((u) => ({
-          key: `u-${u}`,
-          label: formatINR(u * bounds.unitPriceINR!),
-          active: selectedUnits === u,
-          onSelect: () => {
-            onSelectUnits(u);
-            onSelectAmountINR(u * bounds.unitPriceINR!);
-            setEditedManually(false);
-          },
-        }));
-    }
-    if (bounds.minINR && bounds.maxINR && bounds.maxINR > bounds.minINR) {
-      const mid = Math.round((bounds.minINR + bounds.maxINR) / 2);
-      return [bounds.minINR, mid, bounds.maxINR].map((amt, i) => ({
-        key: `amt-${i}`,
-        label: formatINR(amt),
-        active: selectedAmountINR === amt,
+  const participationOptions = useMemo(
+    () => getSelectableParticipationOptions(bounds, myMoney.calculationEnabled),
+    [bounds, myMoney.calculationEnabled]
+  );
+
+  const ticketPresets = useMemo(
+    () =>
+      participationOptions.map((opt) => ({
+        key: opt.key,
+        label: opt.label,
+        active:
+          opt.kind === 'UNIT'
+            ? selectedUnits === opt.units
+            : selectedCapital === opt.amountINR,
         onSelect: () => {
-          onSelectAmountINR(amt);
+          if (opt.kind === 'UNIT' && opt.units !== null) {
+            onSelectUnits(opt.units);
+          } else {
+            onSelectAmountINR(opt.amountINR);
+          }
           setEditedManually(false);
         },
-      }));
-    }
-    return [];
-  }, [bounds.unitPriceINR, bounds.totalUnits, bounds.minINR, bounds.maxINR, selectedUnits, selectedAmountINR, onSelectUnits, onSelectAmountINR]);
+      })),
+    [participationOptions, selectedUnits, selectedCapital, onSelectUnits, onSelectAmountINR]
+  );
 
-  const activeCapLabel = selectedCapital
-    ? formatINR(selectedCapital)
-    : bounds.capitalTargetINR
-      ? formatINR(bounds.capitalTargetINR)
-      : 'this venture';
+  const activeSelectionLabel =
+    myMoney.calculationEnabled && selectedCapital !== null ? formatINR(selectedCapital) : null;
 
   const activePrompt = promptItems[questionIdx] || promptItems[0];
-  const defaultNote = `Hi ${founderName}, I am evaluating a potential ${activeCapLabel} participation in ${companyName}. Could you clarify: ${activePrompt?.question || ''}`;
+  const defaultNote = activeSelectionLabel
+    ? `Hi ${founderName}, I am evaluating a potential ${activeSelectionLabel} participation in ${companyName}. Could you clarify: ${activePrompt?.question || ''}`
+    : `Hi ${founderName}, I'm exploring ${companyName} and would like to clarify: ${activePrompt?.question || ''}`;
   const effectiveNote = editedManually ? manualNote : defaultNote;
 
   return (
@@ -145,8 +139,8 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
           kicker="Connect with Founder & Clarifications"
           title={`Clarify Open Terms With ${founderName}`}
           subtitle={
-            selectedCapital
-              ? `Your enquiry includes your selected exploration amount (${activeCapLabel}). Sending a question does not commit funds.`
+            activeSelectionLabel
+              ? `Your enquiry includes your selected exploration amount (${activeSelectionLabel}). Sending a question does not commit funds.`
               : 'Review open clarifications or send an enquiry directly to the founder without committing funds.'
           }
           status={status}
@@ -242,12 +236,13 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
                 type="button"
                 disabled={isPreviewMode}
                 onClick={() => {
-                  if (isPreviewMode) return;
-                  if (!currentUser) {
-                    onOpenLogin();
-                    return;
-                  }
-                  onRequestConnection(ventureId, effectiveNote);
+                  runPreviewSafeAction(isPreviewMode, () => {
+                    if (!currentUser) {
+                      onOpenLogin();
+                      return;
+                    }
+                    onRequestConnection(ventureId, effectiveNote);
+                  });
                 }}
                 className="nv-pdp-blue-btn"
               >
@@ -263,8 +258,9 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
                   type="button"
                   disabled={isPreviewMode}
                   onClick={() => {
-                    if (isPreviewMode) return;
-                    onOpenChat(data.connectionId!);
+                    runPreviewSafeAction(isPreviewMode, () => {
+                      onOpenChat(data.connectionId!);
+                    });
                   }}
                   className="nv-pdp-secondary-btn"
                   style={{ width: 'auto' }}
@@ -277,10 +273,13 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
                 type="button"
                 disabled={isPreviewMode}
                 onClick={() => {
-                  if (isPreviewMode) return;
-                  onOpenAppointmentModal(
-                    `Review ${activeCapLabel} participation: ${activePrompt?.short || 'terms & safeguards'}`
-                  );
+                  runPreviewSafeAction(isPreviewMode, () => {
+                    onOpenAppointmentModal(
+                      activeSelectionLabel
+                        ? `Review ${activeSelectionLabel} participation: ${activePrompt?.short || 'terms & safeguards'}`
+                        : `Discuss ${companyName}: ${activePrompt?.short || 'terms & safeguards'}`
+                    );
+                  });
                 }}
                 className="nv-pdp-secondary-btn"
                 style={{ width: 'auto' }}

@@ -355,6 +355,12 @@
   cursor: not-allowed;
 }
 
+.nv-spend-fill-legacy {
+  box-sizing: border-box;
+  border: 1.5px dashed #b48a3e;
+  background: rgba(180, 138, 62, 0.24);
+}
+
 /* Responsive Breakpoints (375, 768, 1024, 1440) */
 @media (max-width: 960px) {
   .nv-univ-grid-2,

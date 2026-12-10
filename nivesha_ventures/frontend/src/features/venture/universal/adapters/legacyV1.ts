@@ -11,6 +11,7 @@ import type {
   RevenueEcosystemData,
   UseOfFundsData,
 } from '../universalTypes';
+import { normalizeRevenueChannelStatus } from '../universalSelection';
 import {
   extractInvestorBenefits,
   formatBoundsLabel,
@@ -56,20 +57,31 @@ export function extractLegacyPerformanceSnapshot(
     }
   };
 
-  pushIfPresent('Annual Turnover (Legacy)', fr.annual_turnover ?? otr.annual_turnover);
-  pushIfPresent('Historical Annual Revenue (Legacy)', fr.historical_annual_revenue ?? otr.historical_annual_revenue);
+  pushIfPresent('Annual Turnover (Legacy)', 'annual_turnover' in fr ? fr.annual_turnover : otr.annual_turnover);
+  pushIfPresent(
+    'Historical Annual Revenue (Legacy)',
+    'historical_annual_revenue' in fr ? fr.historical_annual_revenue : otr.historical_annual_revenue
+  );
   pushIfPresent('Declared Monthly Revenue (Legacy)', ca.declared_monthly_revenue);
-  const prof = fr.profitability_status ?? otr.profitability_status;
+  const prof = 'profitability_status' in fr ? fr.profitability_status : otr.profitability_status;
   if (typeof prof === 'string' && prof.trim()) {
     items.push({ label: 'Profitability Status', value: prof.trim() });
   }
-  pushIfPresent('Current Assets (Legacy)', fr.current_assets ?? otr.current_assets);
-  pushIfPresent('Current Liabilities (Legacy)', fr.current_liabilities ?? otr.current_liabilities);
+  pushIfPresent('Current Assets (Legacy)', 'current_assets' in fr ? fr.current_assets : otr.current_assets);
   pushIfPresent(
-    'Total Debt / Existing Loans (Legacy)',
-    fr.total_debt ?? fr.existing_loans_amount ?? otr.total_debt ?? otr.existing_loans_amount
+    'Current Liabilities (Legacy)',
+    'current_liabilities' in fr ? fr.current_liabilities : otr.current_liabilities
   );
-  const hasLoans = fr.existing_loans ?? otr.existing_loans;
+  const debtLegacyRaw =
+    'total_debt' in fr
+      ? fr.total_debt
+      : 'existing_loans_amount' in fr
+        ? fr.existing_loans_amount
+        : 'total_debt' in otr
+          ? otr.total_debt
+          : otr.existing_loans_amount;
+  pushIfPresent('Total Debt / Existing Loans (Legacy)', debtLegacyRaw);
+  const hasLoans = 'existing_loans' in fr ? fr.existing_loans : otr.existing_loans;
   if (typeof hasLoans === 'boolean') {
     items.push({ label: 'Existing Loans Reported', value: hasLoans ? 'Yes' : 'No' });
   }
@@ -150,38 +162,52 @@ export function extractLegacyRevenueSnapshot(venture: VentureDetail): {
   const otr = (venture.operating_track_record || {}) as Record<string, any>;
   const channels: RevenueEcosystemData['plannedChannels'] = [];
 
+  const founderProv = getProvenanceBadge('FOUNDER_REPORTED');
+
   // Every legacy field mapped into `channels` is omitted from `snapshot` so Section 9
   // never repeats the exact same text inside a "Founder-reported legacy snapshot" card.
   if (typeof gp.theatrical_release_window === 'string' && gp.theatrical_release_window.trim()) {
+    const statusLabel = 'Planned Window';
     channels.push({
       id: 'theatrical',
       title: 'Theatrical Box Office',
       detail: `Planned window: ${gp.theatrical_release_window.trim()}`,
-      statusLabel: 'Planned Window',
+      statusLabel,
+      status: normalizeRevenueChannelStatus(statusLabel),
+      provenance: founderProv,
     });
   }
   if (typeof gp.satellite_ott_strategy === 'string' && gp.satellite_ott_strategy.trim()) {
+    const statusLabel = 'Early Talks · Unconfirmed';
     channels.push({
       id: 'ott',
       title: 'OTT & Satellite Rights',
       detail: gp.satellite_ott_strategy.trim(),
-      statusLabel: 'Early Talks · Unconfirmed',
+      statusLabel,
+      status: normalizeRevenueChannelStatus(statusLabel),
+      provenance: founderProv,
     });
   }
   if (typeof gp.music_rights_valuation === 'string' && gp.music_rights_valuation.trim()) {
+    const statusLabel = 'Projected Value';
     channels.push({
       id: 'music',
       title: 'Audio & Music Rights',
       detail: gp.music_rights_valuation.trim(),
-      statusLabel: 'Projected Value',
+      statusLabel,
+      status: normalizeRevenueChannelStatus(statusLabel),
+      provenance: founderProv,
     });
   }
   if (typeof otr.distribution_loi === 'string' && otr.distribution_loi.trim()) {
+    const statusLabel = 'Non-Binding LOI';
     channels.push({
       id: 'distribution-loi',
       title: 'Regional Distribution LOI',
       detail: otr.distribution_loi.trim(),
-      statusLabel: 'Non-Binding LOI',
+      statusLabel,
+      status: normalizeRevenueChannelStatus(statusLabel),
+      provenance: founderProv,
     });
   }
 

@@ -65,7 +65,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
   isPreviewSimulation = false,
   previewAudience = 'INVESTOR_PRE_CONSENT',
 }) => {
-  const [selectedUnits, setSelectedUnits] = useState<number>(1);
+  const [selectedUnits, setSelectedUnits] = useState<number | null>(null);
   const [selectedAmountINR, setSelectedAmountINR] = useState<number | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = useState<boolean>(false);
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
@@ -81,15 +81,10 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
     [venture, matchCase, mandate, selectedUnits, selectedAmountINR]
   );
 
+  // Single source of truth: every UI consumer reads only model-validated effective selection.
   const myMoney = model.sections.interactiveMyMoney.data;
-  const syncedCapital = useMemo(() => {
-    if (myMoney.bounds.selectedINR !== null) return myMoney.bounds.selectedINR;
-    if (selectedAmountINR !== null) return selectedAmountINR;
-    if (myMoney.bounds.unitPriceINR && selectedUnits >= 1) {
-      return selectedUnits * myMoney.bounds.unitPriceINR;
-    }
-    return null;
-  }, [myMoney.bounds.selectedINR, myMoney.bounds.unitPriceINR, selectedAmountINR, selectedUnits]);
+  const syncedCapital = myMoney.calculationEnabled ? myMoney.bounds.selectedINR : null;
+  const syncedUnits = myMoney.calculationEnabled ? myMoney.bounds.selectedUnits : null;
 
   const arrDetails = (venture.arrangement_details || {}) as Record<string, any>;
   const declaredTotalBudgetINR =
@@ -104,6 +99,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
     : null;
 
   const handleCopyShare = () => {
+    if (isPreviewMode) return;
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(window.location.href);
       setCopiedShare(true);
@@ -139,6 +135,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
         calculationEnabled={myMoney.calculationEnabled}
         copiedShare={copiedShare}
         walkthroughOpen={walkthroughOpen}
+        isPreviewMode={isPreviewMode}
         onBack={onBack}
         onCopyShare={handleCopyShare}
         onToggleWalkthrough={() => setWalkthroughOpen((w) => !w)}
@@ -191,8 +188,8 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
 
         <MyMoneySection
           section={s.interactiveMyMoney}
-          selectedUnits={selectedUnits}
-          selectedAmountINR={selectedAmountINR}
+          selectedUnits={syncedUnits}
+          selectedAmountINR={syncedCapital}
           onSelectUnits={(u) => {
             setSelectedUnits(u);
             if (myMoney.bounds.unitPriceINR) {
@@ -250,12 +247,16 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
           companyName={venture.company_name}
           founderName={venture.founder_name}
           currentUser={currentUser}
-          selectedUnits={selectedUnits}
-          selectedAmountINR={selectedAmountINR}
+          selectedUnits={syncedUnits}
           selectedCapital={syncedCapital}
           missingInformation={s.trustEvidenceAndRisks.data.missingInformation}
           diligenceQuestions={venture.diligence_brief?.questions_for_founder}
-          onSelectUnits={setSelectedUnits}
+          onSelectUnits={(u) => {
+            setSelectedUnits(u);
+            if (myMoney.bounds.unitPriceINR) {
+              setSelectedAmountINR(u * myMoney.bounds.unitPriceINR);
+            }
+          }}
           onSelectAmountINR={setSelectedAmountINR}
           onRequestConnection={onRequestConnection}
           onOpenChat={onOpenChat}

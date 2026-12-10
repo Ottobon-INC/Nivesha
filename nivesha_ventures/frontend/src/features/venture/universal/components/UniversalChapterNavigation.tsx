@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { UniversalChapterKey } from '../universalTypes';
+import { getShareButtonState, runPreviewSafeAction } from '../universalSelection';
 
 interface UniversalChapterNavItem {
   id: UniversalChapterKey;
@@ -47,6 +48,7 @@ interface UniversalChapterNavigationProps {
   calculationEnabled?: boolean;
   copiedShare: boolean;
   walkthroughOpen: boolean;
+  isPreviewMode?: boolean;
   onBack: () => void;
   onCopyShare: () => void;
   onToggleWalkthrough: () => void;
@@ -57,6 +59,7 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
   calculationEnabled = false,
   copiedShare,
   walkthroughOpen,
+  isPreviewMode = false,
   onBack,
   onCopyShare,
   onToggleWalkthrough,
@@ -148,8 +151,16 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
           >
             <span>{walkthroughOpen ? '✕ Close Brief' : '▶ 30s Brief'}</span>
           </button>
-          <button type="button" onClick={onCopyShare} className="nv-pdp-action-btn nv-hide-xs">
-            <span>{copiedShare ? 'Copied' : 'Share'}</span>
+          <button
+            type="button"
+            disabled={getShareButtonState(isPreviewMode, copiedShare).disabled}
+            onClick={() => {
+              runPreviewSafeAction(isPreviewMode, onCopyShare);
+            }}
+            className="nv-pdp-action-btn nv-hide-xs"
+            title={isPreviewMode ? 'Sharing disabled in preview' : 'Copy share link'}
+          >
+            <span>{getShareButtonState(isPreviewMode, copiedShare).label}</span>
           </button>
           <button type="button" onClick={() => window.print()} className="nv-pdp-action-btn nv-hide-xs">
             <span>Print</span>

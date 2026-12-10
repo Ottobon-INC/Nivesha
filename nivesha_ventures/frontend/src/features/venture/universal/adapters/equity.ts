@@ -22,8 +22,10 @@ export function evaluateEquityParticipation(
 
   const hasMultiTranche =
     Array.isArray(arr.funding_components) && arr.funding_components.length > 0;
+  const pbObj = (arr.arrangement_specific?.partial_buyout || {}) as Record<string, any>;
+  const secondaryRaw = 'secondary_buyout_inr' in pbObj ? pbObj.secondary_buyout_inr : capVal.funding_mix?.secondary_buyout_inr;
   const secondaryBuyoutPool = inspectNumericInput(
-    arr.arrangement_specific?.partial_buyout?.secondary_buyout_inr ?? capVal.funding_mix?.secondary_buyout_inr,
+    secondaryRaw,
     { allowZero: false }
   );
   const arrangementText = `${venture.proposed_arrangement || ''} ${eq.instrument || ''} ${eq.share_class || ''}`;
@@ -48,13 +50,9 @@ export function evaluateEquityParticipation(
   }
 
   const preMoneyRaw =
-    eq.pre_money_valuation_inr !== undefined
-      ? eq.pre_money_valuation_inr
-      : capVal.pre_money_valuation_inr;
+    'pre_money_valuation_inr' in eq ? eq.pre_money_valuation_inr : capVal.pre_money_valuation_inr;
   const dilutionRaw =
-    eq.primary_dilution_pct !== undefined
-      ? eq.primary_dilution_pct
-      : capVal.primary_dilution_pct;
+    'primary_dilution_pct' in eq ? eq.primary_dilution_pct : capVal.primary_dilution_pct;
 
   const preMoneyRes = inspectNumericInput(preMoneyRaw, { allowZero: false });
   const dilutionRes = inspectNumericInput(dilutionRaw, { allowZero: false });

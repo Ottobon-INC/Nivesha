@@ -18,6 +18,11 @@ import {
   parseLegacyUseOfCapitalItems,
 } from './adapters/legacyV1';
 import { isUnitModeEligible } from './adapters/units';
+import {
+  getSelectableParticipationOptions,
+  isFilmSector,
+  normalizeRevenueChannelStatus,
+} from './universalSelection';
 import { buildUniversalVentureModel } from './universalVentureModel';
 
 function assert(condition: unknown, message: string): void {
@@ -1414,4 +1419,326 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(v2CleanModel.sections.trustEvidenceAndRisks.data.legacySnapshot ?? null, null, 'G-2 model: no S14 legacySnapshot');
 }
 
-console.log('verifyUniversalModel: ALL 10 SCENARIOS PASSED');
+// 11. T2A-02: getSelectableParticipationOptions pure rules (disabled, unit availability, ticket bounds)
+{
+  // Disabled calculation -> always []
+  assertEqual(
+    getSelectableParticipationOptions(
+      {
+        minINR: 2500000,
+        maxINR: 5000000,
+        capitalTargetINR: 60000000,
+        unitPriceINR: 2500000,
+        totalUnits: 24,
+        availableUnits: 10,
+        selectedINR: null,
+        selectedUnits: null,
+      },
+      false
+    ).length,
+    0,
+    'T2A-02: disabled calculation returns empty selectable options'
+  );
+
+  // Unit mode: never fall back to totalUnits when availableUnits missing
+  assertEqual(
+    getSelectableParticipationOptions(
+      {
+        minINR: 2500000,
+        maxINR: 20000000,
+        capitalTargetINR: 60000000,
+        unitPriceINR: 2500000,
+        totalUnits: 24,
+        availableUnits: null,
+        selectedINR: 2500000,
+        selectedUnits: 1,
+      },
+      true
+    ).length,
+    0,
+    'T2A-02: missing availableUnits returns [] even when totalUnits=24'
+  );
+
+  // Unit mode: availableUnits=3, ticket_max=50L -> only 1 & 2 units
+  const limitedOpts = getSelectableParticipationOptions(
+    {
+      minINR: 2500000,
+      maxINR: 5000000,
+      capitalTargetINR: 60000000,
+      unitPriceINR: 2500000,
+      totalUnits: 24,
+      availableUnits: 3,
+      selectedINR: 2500000,
+      selectedUnits: 1,
+    },
+    true
+  );
+  assertEqual(limitedOpts.map((o) => o.units).join(','), '1,2', 'T2A-02: unit options respect ticket_max=50L and avail=3');
+
+  // Unit mode with invalid ticket bounds (max > capital_target) -> bounds ignored as limits, availability still enforced
+  const invalidBoundsUnitOpts = getSelectableParticipationOptions(
+    {
+      minINR: 10000000,
+      maxINR: 90000000,
+      capitalTargetINR: 60000000,
+      unitPriceINR: 2500000,
+      totalUnits: 24,
+      availableUnits: 2,
+      selectedINR: null,
+      selectedUnits: null,
+    },
+    true
+  );
+  assertEqual(
+    invalidBoundsUnitOpts.map((o) => o.units).join(','),
+    '1,2',
+    'T2A-02: invalid bounds do not cap units, but availableUnits=2 still gates options'
+  );
+
+  // Amount mode: valid bounds vs invalid bounds
+  const amtOpts = getSelectableParticipationOptions(
+    {
+      minINR: 500000,
+      maxINR: 2500000,
+      capitalTargetINR: 10000000,
+      unitPriceINR: null,
+      totalUnits: null,
+      availableUnits: null,
+      selectedINR: 500000,
+      selectedUnits: null,
+    },
+    true
+  );
+  assertEqual(
+    amtOpts.map((o) => o.amountINR).join(','),
+    '500000,1500000,2500000',
+    'T2A-02: valid amount bounds produce min/mid/max'
+  );
+
+  assertEqual(
+    getSelectableParticipationOptions(
+      {
+        minINR: null,
+        maxINR: 2500000,
+        capitalTargetINR: 10000000,
+        unitPriceINR: null,
+        totalUnits: null,
+        availableUnits: null,
+        selectedINR: null,
+        selectedUnits: null,
+      },
+      true
+    ).length,
+    0,
+    'T2A-02: invalid amount bounds return [] without invented midpoints'
+  );
+}
+
+// 12. T2A-03: Canonical explicit null/cleared values stop legacy fallbacks; non-v2 absent keys fall back
+{
+  const explicitNullV2 = baseVenture({
+    id: 'ven-t2a-03-v2-nulls',
+    proposed_arrangement: 'DEBT',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      annual_financials: [
+        { period: 'FY24', period_type: 'FULL_FY', revenue_inr: { status: 'PROVIDED', value: 5000000 } } as any,
+      ],
+      top_customers_summary: { summary: 'Legacy top customer summary must stay ignored' },
+    },
+    financial_records: { periods: [] },
+    growth_plan: {
+      schema_version: '2.0',
+      market_model: { customer_concentration: null as any, revenue_breakdown: null as any },
+    },
+    continuity_plan: { schema_version: '2.0' },
+    arrangement_details: {
+      waterfall_recovery_order: 'Legacy waterfall order',
+      repayment_conflict_note: 'Legacy conflict note',
+      payout_frequency: 'Quarterly Legacy',
+      interest_rate: 15,
+      tenure_months: 24,
+      credit_tiers: [{ tier: 'Old Tier', perks: 'Should stay ignored' }],
+      investor_benefits: [],
+      arrangement_specific: {
+        debt: {
+          interest_rate_pct: null as unknown as number,
+          tenure_months: null as unknown as number,
+          repayment_structure_type: 'EMI_REDUCING_BALANCE',
+        },
+      },
+      returns: {
+        payout_definitions: { priority_order: null as unknown as string },
+        repayment_conflict_note: null as unknown as string,
+        payout_frequency: null as unknown as string,
+      },
+    },
+  });
+
+  const explicitNullModel = buildUniversalVentureModel(explicitNullV2);
+  assertEqual(
+    explicitNullModel.sections.followYourMoney.data.waterfallRecoveryOrder,
+    null,
+    'T2A-03: explicit priority_order: null stops fallback to legacy arrangement_details.waterfall_recovery_order'
+  );
+  assertEqual(
+    explicitNullModel.sections.followYourMoney.data.repaymentConflictNote,
+    null,
+    'T2A-03: explicit repayment_conflict_note: null stops fallback'
+  );
+  assertEqual(
+    explicitNullModel.sections.revenueEcosystem.data.customerConcentration,
+    null,
+    'T2A-03: explicit customer_concentration: null stops fallback to top_customers_summary'
+  );
+  assertEqual(
+    explicitNullModel.sections.returnsAndDownside.data.payoutFrequency,
+    null,
+    'T2A-03: explicit payout_frequency: null stops fallback'
+  );
+  assertEqual(
+    explicitNullModel.sections.businessPerformance.data.periods.length,
+    0,
+    'T2A-03: explicit financial_records.periods [] stops fallback to annual_financials'
+  );
+  assertEqual(
+    explicitNullModel.sections.interactiveMyMoney.data.calculationEnabled,
+    false,
+    'T2A-03: explicit debt null rate/tenure disables calculation instead of falling back to arrangement_details legacy keys'
+  );
+
+  // Non-v2 with canonical key absent -> falls back to legacy
+  const nonV2AbsentKeys = baseVenture({
+    id: 'ven-t2a-03-nonv2-absent',
+    custom_answers: {},
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    arrangement_details: {
+      waterfall_recovery_order: '1. Senior Ops -> 2. Investor First Out',
+      repayment_conflict_note: 'Priority clarification pending',
+      payout_frequency: 'Quarterly Legacy',
+    },
+  });
+  const nonV2FallbackModel = buildUniversalVentureModel(nonV2AbsentKeys);
+  assertEqual(
+    nonV2FallbackModel.sections.followYourMoney.data.waterfallRecoveryOrder,
+    '1. Senior Ops -> 2. Investor First Out',
+    'T2A-03: non-v2 with absent priority_order falls back to legacy waterfall_recovery_order'
+  );
+  assertEqual(
+    nonV2FallbackModel.sections.followYourMoney.data.repaymentConflictNote,
+    'Priority clarification pending',
+    'T2A-03: non-v2 with absent conflict note falls back'
+  );
+}
+
+// 13. T2A-04 & T2A-06: Revenue channel status enum normalization & isFilmSector routing coverage
+{
+  assertEqual(normalizeRevenueChannelStatus('Unverified / Unsigned LOI'), 'UNVERIFIED', 'T2A-04: negative unverified wins');
+  assertEqual(normalizeRevenueChannelStatus('Not Verified'), 'UNVERIFIED', 'T2A-04: Not Verified -> UNVERIFIED');
+  assertEqual(normalizeRevenueChannelStatus('Unsigned Contract'), 'UNSIGNED', 'T2A-04: Unsigned -> UNSIGNED');
+  assertEqual(normalizeRevenueChannelStatus('Inactive'), 'INACTIVE', 'T2A-04: Inactive -> INACTIVE');
+  assertEqual(normalizeRevenueChannelStatus('Non-Binding LOI'), 'PLANNED', 'T2A-04: Non-Binding LOI -> PLANNED');
+  assertEqual(normalizeRevenueChannelStatus('Signed Agreement'), 'SIGNED', 'T2A-04: Signed -> SIGNED');
+  assertEqual(normalizeRevenueChannelStatus('Active'), 'ACTIVE', 'T2A-04: Active -> ACTIVE');
+  assertEqual(normalizeRevenueChannelStatus('Verified'), 'VERIFIED', 'T2A-04: Verified -> VERIFIED');
+  assertEqual(normalizeRevenueChannelStatus('Something custom'), 'UNKNOWN', 'T2A-04: Unknown text -> UNKNOWN');
+
+  const revStatusModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-t2a-04-rev',
+      arrangement_details: {
+        planned_revenue_channels: [
+          { title: 'Signed Offtake', detail: 'Contracted', status: 'SIGNED' },
+          { title: 'Unverified LOI', detail: 'Draft', statusLabel: 'Unverified / Unsigned LOI' },
+          { title: 'Reviewer Checked Line', detail: 'Audited', status: 'VERIFIED', verified_by_reviewer: true },
+        ],
+      },
+    })
+  );
+  const channels = revStatusModel.sections.revenueEcosystem.data.plannedChannels;
+  assertEqual(channels[0].status, 'SIGNED', 'T2A-04 model: SIGNED preserved');
+  assertEqual(channels[0].provenance.kind, 'FOUNDER_REPORTED', 'T2A-04 model: founder SIGNED gets FOUNDER_REPORTED');
+  assertEqual(channels[1].status, 'UNVERIFIED', 'T2A-04 model: Unverified LOI normalized to UNVERIFIED');
+  assertEqual(channels[2].provenance.kind, 'CHECKED', 'T2A-04 model: reviewer-verified gets CHECKED provenance');
+
+  // T2A-06: isFilmSector positive & negative assertions
+  assertEqual(isFilmSector(baseVenture({ sector: 'Film / Entertainment', custom_answers: {} })), true, 'T2A-06: Film / Entertainment true');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Cinema', custom_answers: {} })), true, 'T2A-06: Cinema true');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Creative Media', custom_answers: {} })), true, 'T2A-06: Creative Media true');
+  assertEqual(
+    isFilmSector(baseVenture({ sector: 'Consumer Goods', custom_answers: { business_type: 'FILM_ENTERTAINMENT' } })),
+    true,
+    'T2A-06: business_type FILM_ENTERTAINMENT true'
+  );
+  assertEqual(isFilmSector(baseVenture({ sector: 'Manufacturing / Industrial', custom_answers: {} })), false, 'T2A-06: Manufacturing false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Healthcare', custom_answers: {} })), false, 'T2A-06: Healthcare false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Real Estate', custom_answers: {} })), false, 'T2A-06: Real Estate false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Logistics', custom_answers: {} })), false, 'T2A-06: Logistics false');
+  assertEqual(isFilmSector(baseVenture({ sector: 'Retail / Footwear', custom_answers: {} })), false, 'T2A-06: Retail / Footwear false');
+  assertEqual(isFilmSector(null), false, 'T2A-06: null venture false');
+
+  // Second non-seed film fixture (Cinema, non-v2, no units, only ticket bounds)
+  const secondFilm = baseVenture({
+    id: 'ven-cinema-second',
+    sector: 'Cinema',
+    proposed_arrangement: 'Participation Units',
+    capital_target: 20000000,
+    ticket_min: 1000000,
+    ticket_max: 5000000,
+    custom_answers: {},
+    operating_track_record: { past_projects: '1 regional feature' },
+    growth_plan: {},
+    continuity_plan: {},
+  });
+  const secondFilmModel = buildUniversalVentureModel(secondFilm);
+  assertEqual(secondFilmModel.allSections.length, 15, 'T2A-06: second film fixture builds all 15 sections');
+  assertEqual(secondFilmModel.sections.interactiveMyMoney.data.calculationEnabled, false, 'T2A-06: missing units keeps calculation disabled');
+  assertEqual(secondFilmModel.sections.founderAndTeam.status, 'partial', 'T2A-06: non-v2 cinema legacy snapshot preserved');
+}
+
+// 14. T2A-07: Section 14 recursively strips restricted reviewer subkeys at top-level and nested depths
+{
+  const leakedFindingsVenture = baseVenture({
+    id: 'ven-t2a-07-leaked-ddf',
+    due_diligence_findings: {
+      internal_notes: 'TOP_LEVEL_SECRET_01',
+      private_notes: ['TOP_LEVEL_SECRET_02'],
+      financials: {
+        status: 'VERIFIED',
+        finding: 'Verified revenue ledger.',
+        reviewer_notes: 'NESTED_SECRET_03',
+        working_papers: { file: 'WP-1', memo: 'NESTED_SECRET_04' },
+        attachments: [{ restricted_evidence: 'ARRAY_SECRET_05', internal_assessment: 'ARRAY_SECRET_06' }],
+      } as any,
+    },
+    diligence_brief: {
+      internal_assessment: 'BRIEF_SECRET_07',
+      financials: {
+        status: 'VERIFIED',
+        finding: 'Safe summary',
+        reviewer_notes: 'BRIEF_NESTED_SECRET_08',
+      },
+    } as any,
+  });
+
+  const s14Model = buildUniversalVentureModel(leakedFindingsVenture);
+  const serializedS14 = JSON.stringify(s14Model.sections.trustEvidenceAndRisks.data);
+  for (const marker of [
+    'TOP_LEVEL_SECRET_01',
+    'TOP_LEVEL_SECRET_02',
+    'NESTED_SECRET_03',
+    'NESTED_SECRET_04',
+    'ARRAY_SECRET_05',
+    'ARRAY_SECRET_06',
+    'BRIEF_SECRET_07',
+    'BRIEF_NESTED_SECRET_08',
+  ]) {
+    assert(!serializedS14.includes(marker), `T2A-07: S14 output leaked marker ${marker}`);
+  }
+  assertEqual(s14Model.sections.trustEvidenceAndRisks.data.diligenceFindings[0].badge.status, 'VERIFIED', 'T2A-07: non-restricted finding still preserved');
+}
+
+console.log('verifyUniversalModel: ALL 14 SCENARIOS PASSED');

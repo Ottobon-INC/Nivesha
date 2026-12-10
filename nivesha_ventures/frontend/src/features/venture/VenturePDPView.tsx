@@ -14,6 +14,7 @@ import {
 } from '../../shared/ventureDisplayHelpers';
 import './VenturePDPView.css';
 import { UniversalVenturePDP } from './universal/components/UniversalVenturePDP';
+import { isFilmSector } from './universal/universalSelection';
 
 interface VenturePDPViewProps {
   venture: VentureDetail | null;
@@ -24,13 +25,6 @@ interface VenturePDPViewProps {
   onOpenChat?: (connectionId: string) => void;
   onOpenLogin: (role?: UserRole, isRegister?: boolean) => void;
 }
-
-const isFilmSector = (v: VentureDetail | null): boolean =>
-  Boolean(
-    v &&
-      (/film|cinema|motion picture|creative media|entertainment/i.test(v.sector || '') ||
-        (v as any).custom_answers?.business_type === 'FILM_ENTERTAINMENT')
-  );
 
 export const VenturePDPView: React.FC<VenturePDPViewProps> = ({
   venture: initialVenture,

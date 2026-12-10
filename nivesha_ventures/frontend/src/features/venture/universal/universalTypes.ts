@@ -80,6 +80,7 @@ export interface MyMoneySimulationOutput {
     capitalTargetINR: number | null;
     unitPriceINR: number | null;
     totalUnits: number | null;
+    availableUnits?: number | null;
     selectedINR: number | null;
     selectedUnits: number | null;
   };
@@ -265,10 +266,28 @@ export interface FollowYourMoneyData {
   repaymentConflictNote?: string | null;
 }
 
+export type RevenueChannelStatus =
+  | 'VERIFIED'
+  | 'SIGNED'
+  | 'ACTIVE'
+  | 'PLANNED'
+  | 'IN_DISCUSSION'
+  | 'UNVERIFIED'
+  | 'UNSIGNED'
+  | 'INACTIVE'
+  | 'UNKNOWN';
+
 export interface RevenueEcosystemData {
   revenueBreakdown: Array<{ name: string; annualRevenueINR: number | null; sharePct?: number | null; note?: string }>;
   customerConcentration?: Record<string, any>;
-  plannedChannels: Array<{ id: string; title: string; detail: string; statusLabel: string }>;
+  plannedChannels: Array<{
+    id: string;
+    title: string;
+    detail: string;
+    statusLabel: string;
+    status: RevenueChannelStatus;
+    provenance: ProvenanceBadgeSpec;
+  }>;
   legacySnapshot?: LegacySnapshotBlock | null;
 }
 
