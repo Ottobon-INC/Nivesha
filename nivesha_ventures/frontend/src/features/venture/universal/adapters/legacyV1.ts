@@ -602,6 +602,20 @@ export function extractLegacyTrustSnapshot(venture: VentureDetail): LegacySnapsh
 }
 
 /**
+ * Cleans legacy `use_of_capital` fragment labels without rewriting founder wording.
+ */
+export function cleanLegacyAllocationLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const withoutConnector = trimmed
+    .replace(/^(?:(?:as\s+well\s+as|and|plus)(?=\s|$)|&)\s*/i, '')
+    .trim();
+  const withoutTrailingPunct = withoutConnector.replace(/[,;.:]+\s*$/, '').trim();
+  if (!withoutTrailingPunct) return '';
+  return withoutTrailingPunct.charAt(0).toUpperCase() + withoutTrailingPunct.slice(1);
+}
+
+/**
  * Parses legacy `use_of_capital` strings like `"Item (₹40L), Item 2 (₹20Cr)"` ONLY when venture
  * is non-v2.0, `capital_allocation_items` was never set (undefined, not `[]`), and nothing is redacted.
  */
@@ -633,7 +647,7 @@ export function parseLegacyUseOfCapitalItems(
   const parenRegex = /([^,;()]+?)\s*\((₹[^)]+)\)/g;
   let match: RegExpExecArray | null;
   while ((match = parenRegex.exec(rawUse)) !== null) {
-    const label = match[1].replace(/^and\s+/i, '').trim();
+    const label = cleanLegacyAllocationLabel(match[1]);
     const amountText = match[2].trim();
     if (label && amountText) {
       parsed.push({

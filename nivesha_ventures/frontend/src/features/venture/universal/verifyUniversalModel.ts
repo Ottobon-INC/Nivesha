@@ -11,6 +11,7 @@ import {
 } from '../../../shared/ventureDisplayHelpers';
 import { extractInvestorBenefits, parseAnnualRateInput } from './adapters/sharedAdapterHelpers';
 import {
+  cleanLegacyAllocationLabel,
   extractLegacyMarketSnapshot,
   extractLegacyPerformanceSnapshot,
   extractLegacyRevenueSnapshot,
@@ -1910,10 +1911,49 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
         }
       }
     }
+
+    // K-1: Legacy Use of Funds labels on all 7 seed fixtures must be cleaned cleanly
+    for (const alloc of model.sections.useOfFunds.data.allocationItems) {
+      assert(
+        !/^(?:and\s|&\s)/i.test(alloc.item) && !/^[a-z]/.test(alloc.item),
+        `K-1 (${seed.id}): allocation label "${alloc.item}" must not start with "and ", "& ", or lowercase`
+      );
+      assert(
+        !/[,;.:]$/.test(alloc.item),
+        `K-1 (${seed.id}): allocation label "${alloc.item}" must not end with punctuation`
+      );
+    }
   }
   assert(
     allMissing.length === 0,
     `B-6 lost leaves across seed ventures -> ${allMissing.join(' || ')}`
+  );
+
+  // K-1: Unit checks for cleanLegacyAllocationLabel helper
+  assertEqual(
+    cleanLegacyAllocationLabel('and precision cutting inserts'),
+    'Precision cutting inserts',
+    'K-1: strip leading "and" and capitalize'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel(' & racking.'),
+    'Racking',
+    'K-1: strip leading "&" and trailing "."'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel('plus VFX pipeline;'),
+    'VFX pipeline',
+    'K-1: strip leading "plus" and trailing ";", keep VFX'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel('as well as STP'),
+    'STP',
+    'K-1: strip leading "as well as", keep STP'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel('Sound design & post-production'),
+    'Sound design & post-production',
+    'K-1: preserve internal "&" and valid casing'
   );
 }
 
