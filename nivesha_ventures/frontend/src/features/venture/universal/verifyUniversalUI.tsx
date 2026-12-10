@@ -1,6 +1,9 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { VentureDetail } from '../../../shared/types';
+import { getRecommendationFitLabel } from '../../investor/investorMatchLabels';
+import { VenturePDPView } from '../VenturePDPView';
+import { ALL_SEED_VENTURES, SEED_VENTURE_DEBT } from './__fixtures__/seedVentures';
 import { UniversalVenturePDP } from './components/UniversalVenturePDP';
 import { getShareButtonState, runPreviewSafeAction } from './universalSelection';
 
@@ -264,6 +267,50 @@ const noopHandlers = {
     }) === true && nonPreviewCalls === 1,
     'Non-preview: action callback executes once'
   );
+}
+
+// 6. B-6: All 7 seed ventures render cleanly in UniversalVenturePDP without runtime errors, NaN, or % Match
+for (const seed of ALL_SEED_VENTURES) {
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP venture={seed} currentUser={null} {...noopHandlers} />
+  );
+  assert(!/\bNaN\b/.test(html), `B-6 UI (${seed.id}): must not render NaN`);
+  assert(!/\bInfinity\b/.test(html), `B-6 UI (${seed.id}): must not render Infinity`);
+  assert(!/>undefined</.test(html), `B-6 UI (${seed.id}): must not render undefined`);
+  assert(!html.includes('[object Object]'), `B-6 UI (${seed.id}): must not render [object Object]`);
+  assert(
+    html.includes('Founder-reported legacy snapshot'),
+    `B-6 UI (${seed.id}): must show at least one Founder-reported legacy snapshot`
+  );
+  assert(!/%\s*Match/i.test(html), `B-6 UI (${seed.id}): must not show % Match`);
+}
+
+// 7. B-6 (B-1 routing): Rendering VenturePDPView with a non-film seed venture (Apex Debt) renders universal chapter navigation
+{
+  const apexHtml = renderToStaticMarkup(
+    <VenturePDPView venture={SEED_VENTURE_DEBT} currentUser={null} {...noopHandlers} />
+  );
+  assert(
+    apexHtml.includes('role="tablist"') && apexHtml.includes('aria-label="Venture chapters"'),
+    'B-1 UI: Non-film VenturePDPView renders UniversalVenturePDP chapter navigation'
+  );
+}
+
+// 8. B-6 (B-4 discovery): Pure outcome-to-label mapper produces qualitative labels without percentages
+{
+  const pairs: Array<[string | null | undefined, string]> = [
+    ['POTENTIALLY_SUITABLE', 'Potential fit'],
+    ['NEEDS_MORE_INFORMATION', 'More information needed'],
+    ['UNSUITABLE', 'Under review'],
+    [null, 'Under review'],
+    [undefined, 'Under review'],
+    ['OTHER_STATUS', 'Under review'],
+  ];
+  for (const [outcome, expected] of pairs) {
+    const label = getRecommendationFitLabel(outcome);
+    assert(label === expected, `B-4: outcome ${String(outcome)} mapped to "${label}", expected "${expected}"`);
+    assert(!label.includes('%'), `B-4: qualitative label "${label}" must not contain %`);
+  }
 }
 
 console.log('verifyUniversalUI: ALL UI CHECKS PASSED');

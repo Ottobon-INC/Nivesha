@@ -15,6 +15,7 @@ import { normalizeRevenueChannelStatus } from '../universalSelection';
 import {
   extractInvestorBenefits,
   formatBoundsLabel,
+  isRedactedValue,
   makeDisabledMyMoney,
   MY_MONEY_DISCLAIMER,
   resolveTicketBounds,
@@ -23,6 +24,25 @@ import {
 function formatLegacyAmount(val: unknown): string | null {
   if (typeof val === 'number' && Number.isFinite(val)) {
     return formatINR(val);
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return val.trim();
+  }
+  return null;
+}
+
+function humanizeLegacyKey(key: string): string {
+  return key
+    .replace(/_inr$/i, '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+const INR_KEY_HINT = /inr|amount|revenue|turnover|debt|assets|liabilities|sales|valuation|budget|gmv|capital|interest_payable|sought|transaction_size/i;
+
+function formatLegacyFieldValue(key: string, val: unknown): string | null {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return INR_KEY_HINT.test(key) ? formatINR(val) : String(val);
   }
   if (typeof val === 'string' && val.trim()) {
     return val.trim();
@@ -50,10 +70,11 @@ export function extractLegacyPerformanceSnapshot(
   const ca = (venture.custom_answers || {}) as Record<string, any>;
   const items: Array<{ label: string; value: string }> = [];
 
-  const pushIfPresent = (label: string, raw: unknown) => {
+  const pushIfPresent = (label: string, raw: unknown, suffix?: unknown) => {
     const formatted = formatLegacyAmount(raw);
     if (formatted !== null) {
-      items.push({ label, value: formatted });
+      const note = typeof suffix === 'string' && suffix.trim() ? ` (${suffix.trim()})` : '';
+      items.push({ label, value: `${formatted}${note}` });
     }
   };
 
@@ -62,7 +83,13 @@ export function extractLegacyPerformanceSnapshot(
     'Historical Annual Revenue (Legacy)',
     'historical_annual_revenue' in fr ? fr.historical_annual_revenue : otr.historical_annual_revenue
   );
-  pushIfPresent('Declared Monthly Revenue (Legacy)', ca.declared_monthly_revenue);
+  const declaredMonthly =
+    'declared_monthly_revenue' in fr
+      ? fr.declared_monthly_revenue
+      : 'declared_monthly_revenue' in otr
+        ? otr.declared_monthly_revenue
+        : ca.declared_monthly_revenue;
+  pushIfPresent('Declared Monthly Revenue (Legacy)', declaredMonthly, otr.declared_monthly_revenue_label);
   const prof = 'profitability_status' in fr ? fr.profitability_status : otr.profitability_status;
   if (typeof prof === 'string' && prof.trim()) {
     items.push({ label: 'Profitability Status', value: prof.trim() });
@@ -85,6 +112,40 @@ export function extractLegacyPerformanceSnapshot(
   if (typeof hasLoans === 'boolean') {
     items.push({ label: 'Existing Loans Reported', value: hasLoans ? 'Yes' : 'No' });
   }
+
+  // Remaining operating_track_record scalar fields mapped to S3 (skip keys belonging to S4/S9/S11/S12 or already emitted).
+  const handledOtrKeys = new Set([
+    'schema_version',
+    'annual_financials',
+    'current_position',
+    'product_lines',
+    'top_customers_summary',
+    'annual_turnover',
+    'historical_annual_revenue',
+    'declared_monthly_revenue',
+    'declared_monthly_revenue_label',
+    'profitability_status',
+    'current_assets',
+    'current_liabilities',
+    'total_debt',
+    'existing_loans_amount',
+    'existing_loans',
+    'declared_box_office_multipliers',
+    'declared_box_office_label',
+    'distribution_loi',
+    'past_projects',
+    'past_developments',
+    'land_ownership',
+    'empanelment',
+  ]);
+  for (const [k, rawVal] of Object.entries(otr)) {
+    if (handledOtrKeys.has(k)) continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: formatted });
+    }
+  }
+
   const curPosText = venture.venture_story?.current_position;
   if (typeof curPosText === 'string' && curPosText.trim()) {
     items.push({ label: 'Current Position (Legacy)', value: curPosText.trim() });
@@ -136,8 +197,37 @@ export function extractLegacyMarketSnapshot(
   if (typeof gp.theatrical_release_window === 'string' && gp.theatrical_release_window.trim()) {
     items.push({ label: 'Target Release Window (Legacy)', value: gp.theatrical_release_window.trim() });
   }
+  const handledGpKeys = new Set([
+    'schema_version',
+    'market_model',
+    'growth_drivers',
+    'theatrical_release_window',
+    'satellite_ott_strategy',
+    'music_rights_valuation',
+    'projections_label',
+  ]);
+  for (const [k, rawVal] of Object.entries(gp)) {
+    if (handledGpKeys.has(k)) continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      const suffix =
+        k === 'projected_monthly_revenue' && typeof gp.projections_label === 'string' && gp.projections_label.trim()
+          ? ` (${gp.projections_label.trim()})`
+          : '';
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: `${formatted}${suffix}` });
+    }
+  }
   if (typeof story.opportunity === 'string' && story.opportunity.trim()) {
     items.push({ label: 'Market Opportunity (Legacy)', value: story.opportunity.trim() });
+  }
+
+  const cp = (venture.continuity_plan || {}) as Record<string, any>;
+  for (const [k, rawVal] of Object.entries(cp)) {
+    if (k === 'schema_version' || k === 'founder_governance') continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: formatted });
+    }
   }
 
   if (items.length === 0) return null;
@@ -211,10 +301,145 @@ export function extractLegacyRevenueSnapshot(venture: VentureDetail): {
     });
   }
 
+  // Unit economics & business-model narrative keys in arrangement_details go to Section 9 legacy snapshot.
+  const modelItems: Array<{ label: string; value: string }> = [];
+  const businessModelKeys: Array<[string, string]> = [
+    ['unit_economics', 'Unit Economics (Legacy)'],
+    ['hub_model', 'Hub & Fulfillment Model (Legacy)'],
+    ['shg_engagement', 'SHG & Delivery Partner Model (Legacy)'],
+    ['celebrity_partnership_model', 'Celebrity Partnership Model (Legacy)'],
+    ['calculated_margin_impact', 'Declared Margin Impact (Legacy)'],
+  ];
+  for (const [k, label] of businessModelKeys) {
+    const formatted = formatLegacyFieldValue(k, arr[k]);
+    if (formatted !== null) {
+      modelItems.push({ label, value: formatted });
+    }
+  }
+
   return {
     channels,
-    snapshot: null,
+    snapshot: modelItems.length > 0 ? { label: 'Founder-reported legacy snapshot', items: modelItems } : null,
   };
+}
+
+/**
+ * Legacy v1.0 capital requirement narrative snapshot for Section 5 (non-v2 only).
+ */
+export function extractLegacyCapitalSnapshot(venture: VentureDetail): LegacySnapshotBlock | null {
+  if (isCanonicalV2Venture(venture)) return null;
+  const capVal = (venture.arrangement_details?.capital_and_valuation || {}) as Record<string, any>;
+  if (
+    capVal.cap_table_redacted ||
+    'funding_mix' in capVal ||
+    'capital_secured_inr' in capVal
+  ) {
+    return null;
+  }
+
+  const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  const story = (venture.venture_story || {}) as Record<string, any>;
+  const items: Array<{ label: string; value: string }> = [];
+
+  if (typeof story.capital_requirement === 'string' && story.capital_requirement.trim()) {
+    items.push({ label: 'Capital Requirement (Legacy)', value: story.capital_requirement.trim() });
+  }
+  if (
+    typeof arr.calculated_budget_contribution === 'string' &&
+    arr.calculated_budget_contribution.trim()
+  ) {
+    items.push({
+      label: 'Budget Contribution Share (Legacy)',
+      value: arr.calculated_budget_contribution.trim(),
+    });
+  }
+  if (typeof arr.calculation_note === 'string' && arr.calculation_note.trim()) {
+    items.push({ label: 'Equity / IP Scope Note (Legacy)', value: arr.calculation_note.trim() });
+  }
+
+  const cp = (venture.continuity_plan || {}) as Record<string, any>;
+  for (const [k, rawVal] of Object.entries(cp)) {
+    if (k === 'schema_version' || k === 'founder_governance') continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: formatted });
+    }
+  }
+
+  if (items.length === 0) return null;
+  return { label: 'Founder-reported legacy snapshot', items };
+}
+
+/**
+ * Legacy v1.0 participation / arrangement terms snapshot for Section 7 (non-v2 only).
+ * Avoids repeating fields already displayed in `existingSummaryLines`.
+ */
+export function extractLegacyArrangementSnapshot(
+  venture: VentureDetail,
+  existingSummaryLines: MyMoneySimulationOutput['summaryLines']
+): LegacySnapshotBlock | null {
+  if (isCanonicalV2Venture(venture)) return null;
+  const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  if (isRedactedValue(arr)) return null;
+
+  const existingLabels = new Set(existingSummaryLines.map((l) => l.label.toLowerCase()));
+  const existingValues = existingSummaryLines.map((l) => l.value.toLowerCase());
+  const hasSummaryRate = existingLabels.has('stated annual rate');
+  const hasSummaryTenure = existingLabels.has('tenure');
+  const hasCoverageRatio = existingLabels.has('collateral coverage ratio');
+
+  const items: Array<{ label: string; value: string }> = [];
+  const arrKeys: Array<[string, string]> = [
+    ['structure_name', 'Structure Name (Legacy)'],
+    ['total_transaction_size', 'Total Transaction Size (Legacy)'],
+    ['loan_amount', 'Declared Loan Amount (Legacy)'],
+    ['requested_capital', 'Requested Capital (Legacy)'],
+    ['requested_amount', 'Requested Amount (Legacy)'],
+    ['funding_sought', 'Funding Sought (Legacy)'],
+    ['interest_rate', 'Stated Interest Rate (Legacy)'],
+    ['offered_interest_rate', 'Offered Interest Rate (Legacy)'],
+    ['calculation_basis', 'Interest Calculation Basis (Legacy)'],
+    ['tenure_months', 'Declared Tenure (Legacy)'],
+    ['total_interest_payable', 'Declared Total Interest Payable (Legacy)'],
+    ['proposed_return', 'Proposed Return (Legacy)'],
+    ['proposed_equity_offered', 'Proposed Equity Offered (Legacy)'],
+    ['equity_offered', 'Equity Offered (Legacy)'],
+    ['buyout_component', 'Buyout Component (Legacy)'],
+    ['primary_capex_component', 'Primary Capex Component (Legacy)'],
+    ['operational_valuation_basis', 'Operational Valuation Basis (Legacy)'],
+    ['returns_buffer', 'Returns / Refund Buffer (Legacy)'],
+    ['collateral_offered', 'Collateral Offered (Legacy)'],
+    ['collateral_valuation', 'Collateral Valuation (Legacy)'],
+    ['collateral_coverage_ratio', 'Collateral Coverage Ratio (Legacy)'],
+    ['security_structure', 'Security Structure (Legacy)'],
+    ['repayment_source', 'Repayment Source (Legacy)'],
+    ['equity_fallback', 'Equity Conversion Fallback (Legacy)'],
+    ['equity_conversion_fallback', 'Equity Conversion Fallback (Legacy)'],
+    ['governance_rights', 'Governance Rights (Legacy)'],
+  ];
+
+  for (const [k, label] of arrKeys) {
+    if (k === 'offered_interest_rate' && hasSummaryRate) continue;
+    if (k === 'tenure_months' && hasSummaryTenure) continue;
+    if (k === 'collateral_coverage_ratio' && hasCoverageRatio) continue;
+    if (isRedactedValue(arr[k])) continue;
+    const formatted = formatLegacyFieldValue(k, arr[k]);
+    if (formatted === null) continue;
+    const displayVal = k === 'tenure_months' && typeof arr[k] === 'number' ? `${formatted} months` : formatted;
+    if (existingValues.some((v) => v === displayVal.toLowerCase())) continue;
+    items.push({ label, value: displayVal });
+  }
+
+  const story = (venture.venture_story || {}) as Record<string, any>;
+  if (typeof story.investment_proposal === 'string' && story.investment_proposal.trim()) {
+    const val = story.investment_proposal.trim();
+    if (!existingValues.some((v) => v === val.toLowerCase())) {
+      items.push({ label: 'Investment Proposal Summary (Legacy)', value: val });
+    }
+  }
+
+  if (items.length === 0) return null;
+  return { label: 'Founder-reported legacy snapshot', items };
 }
 
 /**
@@ -238,8 +463,55 @@ export function extractLegacyTeamSnapshot(venture: VentureDetail): LegacySnapsho
   if (typeof otr.past_projects === 'string' && otr.past_projects.trim()) {
     items.push({ label: 'Past Projects (Legacy)', value: otr.past_projects.trim() });
   }
+  if (typeof otr.past_developments === 'string' && otr.past_developments.trim()) {
+    items.push({ label: 'Past Developments (Legacy)', value: otr.past_developments.trim() });
+  }
   if (typeof story.execution_capability === 'string' && story.execution_capability.trim()) {
     items.push({ label: 'Execution Capability (Legacy)', value: story.execution_capability.trim() });
+  }
+
+  const cp = (venture.continuity_plan || {}) as Record<string, any>;
+  for (const [k, rawVal] of Object.entries(cp)) {
+    if (k === 'schema_version' || k === 'founder_governance') continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: formatted });
+    }
+  }
+
+  if (items.length === 0) return null;
+  return { label: 'Founder-reported legacy snapshot', items };
+}
+
+/**
+ * Legacy v1.0 readiness / operational asset snapshot for Section 12 (non-v2 only).
+ */
+export function extractLegacyReadinessSnapshot(venture: VentureDetail): LegacySnapshotBlock | null {
+  if (isCanonicalV2Venture(venture)) return null;
+  const arr = (venture.arrangement_details || {}) as Record<string, any>;
+  const otr = (venture.operating_track_record || {}) as Record<string, any>;
+  const items: Array<{ label: string; value: string }> = [];
+
+  if (typeof arr.total_plots === 'string' && arr.total_plots.trim()) {
+    items.push({ label: 'Project Inventory / Plots (Legacy)', value: arr.total_plots.trim() });
+  }
+  if (typeof arr.development_timeline === 'string' && arr.development_timeline.trim()) {
+    items.push({ label: 'Development Timeline (Legacy)', value: arr.development_timeline.trim() });
+  }
+  if (typeof otr.land_ownership === 'string' && otr.land_ownership.trim()) {
+    items.push({ label: 'Land Ownership & Title (Legacy)', value: otr.land_ownership.trim() });
+  }
+  if (typeof otr.empanelment === 'string' && otr.empanelment.trim()) {
+    items.push({ label: 'Institutional Empanelment (Legacy)', value: otr.empanelment.trim() });
+  }
+
+  const cp = (venture.continuity_plan || {}) as Record<string, any>;
+  for (const [k, rawVal] of Object.entries(cp)) {
+    if (k === 'schema_version' || k === 'founder_governance') continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: formatted });
+    }
   }
 
   if (items.length === 0) return null;
@@ -254,12 +526,39 @@ export function extractLegacyRightsSnapshot(venture: VentureDetail): LegacySnaps
   const story = (venture.venture_story || {}) as Record<string, any>;
   if (story.governance_risk_exit !== undefined) return null;
 
+  const arr = (venture.arrangement_details || {}) as Record<string, any>;
   const items: Array<{ label: string; value: string }> = [];
   if (typeof story.investor_participation === 'string' && story.investor_participation.trim()) {
     items.push({
       label: 'Investor Participation & Rights (Legacy)',
       value: story.investor_participation.trim(),
     });
+  }
+  const rightsKeys: Array<[string, string]> = [
+    ['governance_rights', 'Governance Rights (Legacy)'],
+    ['collateral_offered', 'Collateral Offered (Legacy)'],
+    ['collateral_valuation', 'Collateral Valuation (Legacy)'],
+    ['collateral_coverage_ratio', 'Collateral Coverage Ratio (Legacy)'],
+    ['security_structure', 'Security Structure (Legacy)'],
+    ['repayment_source', 'Repayment Source (Legacy)'],
+    ['equity_fallback', 'Equity Conversion Fallback (Legacy)'],
+    ['equity_conversion_fallback', 'Equity Conversion Fallback (Legacy)'],
+  ];
+  for (const [k, label] of rightsKeys) {
+    if (isRedactedValue(arr[k])) continue;
+    const formatted = formatLegacyFieldValue(k, arr[k]);
+    if (formatted !== null) {
+      items.push({ label, value: formatted });
+    }
+  }
+
+  const cp = (venture.continuity_plan || {}) as Record<string, any>;
+  for (const [k, rawVal] of Object.entries(cp)) {
+    if (k === 'schema_version' || k === 'founder_governance') continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: formatted });
+    }
   }
 
   if (items.length === 0) return null;
@@ -287,6 +586,15 @@ export function extractLegacyTrustSnapshot(venture: VentureDetail): LegacySnapsh
       label: 'Evidence & Next Steps (Legacy)',
       value: story.evidence_and_next_steps.trim(),
     });
+  }
+
+  const cp = (venture.continuity_plan || {}) as Record<string, any>;
+  for (const [k, rawVal] of Object.entries(cp)) {
+    if (k === 'schema_version' || k === 'founder_governance') continue;
+    const formatted = formatLegacyFieldValue(k, rawVal);
+    if (formatted !== null) {
+      items.push({ label: `${humanizeLegacyKey(k)} (Legacy)`, value: formatted });
+    }
   }
 
   if (items.length === 0) return null;
@@ -335,15 +643,6 @@ export function parseLegacyUseOfCapitalItems(
         amountDisplay: amountText,
       });
     }
-  }
-
-  if (parsed.length === 0 && rawUse.trim()) {
-    parsed.push({
-      item: rawUse.trim(),
-      category: 'LEGACY_REPORTED',
-      amountINR: null,
-      amountDisplay: 'Amount not itemized in legacy disclosure',
-    });
   }
 
   return parsed;

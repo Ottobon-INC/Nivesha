@@ -1,4 +1,6 @@
 import type { CalculatedMetricItem, MoneyINRField, VentureDetail } from '../../../shared/types';
+import { formatINR } from '../../../shared/formatters';
+import { ALL_SEED_VENTURES } from './__fixtures__/seedVentures';
 import {
   formatMoneyINRDisplay,
   formatOptionalINR,
@@ -1779,4 +1781,140 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(s14Model.sections.trustEvidenceAndRisks.data.diligenceFindings[0].badge.status, 'VERIFIED', 'T2A-07: non-restricted finding still preserved');
 }
 
-console.log('verifyUniversalModel: ALL 14 SCENARIOS PASSED');
+// 15. B-6: All 7 seed ventures build cleanly, preserve exact main calculation baselines, have no lost content, and emit zero NaN/Infinity/undefined/[object Object]
+{
+  const BASELINE_EXPECTATIONS: Record<
+    string,
+    { arrangementKind: string; mode: string; calculationEnabled: boolean; disabledReason: string | null | undefined }
+  > = {
+    'ven-film-01': {
+      arrangementKind: 'UNITS',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Unit availability not confirmed',
+    },
+    'ven-debt-03': {
+      arrangementKind: 'LEGACY_V1',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Legacy narrative terms only — structured schedule pending founder disclosure',
+    },
+    'ven-malabar-01': {
+      arrangementKind: 'DEBT',
+      mode: 'INR_AMOUNT',
+      calculationEnabled: true,
+      disabledReason: undefined,
+    },
+    'ven-health-05': {
+      arrangementKind: 'PARTIAL_BUYOUT',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Terms pending founder disclosure',
+    },
+    'ven-logistics-04': {
+      arrangementKind: 'EQUITY',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Terms pending founder disclosure',
+    },
+    'ven-shoe-02': {
+      arrangementKind: 'REVENUE_SHARE',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Terms pending founder disclosure',
+    },
+    'ven-re-06': {
+      arrangementKind: 'LEGACY_V1',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Legacy narrative terms only — structured schedule pending founder disclosure',
+    },
+  };
+
+  // Explicit keys intentionally not echoed verbatim in section data (e.g. standalone label metadata merged or purely internal markers)
+  const EXEMPT_LEAF_KEYS = new Set<string>([]);
+
+  const collectLeaves = (
+    node: unknown,
+    prefix: string,
+    out: Array<{ path: string; value: string | number }>
+  ): void => {
+    if (node === null || node === undefined) return;
+    if (typeof node === 'string') {
+      if (node.trim().length > 0) out.push({ path: prefix, value: node });
+      return;
+    }
+    if (typeof node === 'number') {
+      if (Number.isFinite(node)) out.push({ path: prefix, value: node });
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => collectLeaves(item, `${prefix}[${idx}]`, out));
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        if (EXEMPT_LEAF_KEYS.has(k)) continue;
+        collectLeaves(v, `${prefix}.${k}`, out);
+      }
+    }
+  };
+
+  const allMissing: string[] = [];
+  for (const seed of ALL_SEED_VENTURES) {
+    const model = buildUniversalVentureModel(seed);
+    assertEqual(model.allSections.length, 15, `B-6 (${seed.id}): must return all 15 sections`);
+
+    const baseline = BASELINE_EXPECTATIONS[seed.id];
+    assert(Boolean(baseline), `B-6: baseline expectation defined for ${seed.id}`);
+    const myMoney = model.sections.interactiveMyMoney.data;
+    assertEqual(myMoney.arrangementKind, baseline.arrangementKind, `B-6 (${seed.id}): arrangementKind matches main`);
+    assertEqual(myMoney.mode, baseline.mode, `B-6 (${seed.id}): MyMoney mode matches main`);
+    assertEqual(myMoney.calculationEnabled, baseline.calculationEnabled, `B-6 (${seed.id}): calculationEnabled matches main`);
+    assertEqual(myMoney.disabledReason, baseline.disabledReason, `B-6 (${seed.id}): disabledReason matches main`);
+
+    const modelSerialized = JSON.stringify(model.sections);
+    for (const sec of model.allSections) {
+      const secSerialized = JSON.stringify(sec);
+      assert(!/\bNaN\b/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain NaN`);
+      assert(!/\bInfinity\b/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain Infinity`);
+      assert(!/"undefined"/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain "undefined"`);
+      assert(!secSerialized.includes('[object Object]'), `B-6 (${seed.id} ${sec.id}): must not contain [object Object]`);
+    }
+
+    const leaves: Array<{ path: string; value: string | number }> = [];
+    for (const containerKey of [
+      'arrangement_details',
+      'operating_track_record',
+      'growth_plan',
+      'continuity_plan',
+      'venture_story',
+    ] as const) {
+      collectLeaves((seed as unknown as Record<string, unknown>)[containerKey], containerKey, leaves);
+    }
+
+    for (const leaf of leaves) {
+      if (typeof leaf.value === 'number') {
+        const rawMatch = modelSerialized.includes(String(leaf.value));
+        const inrMatch = modelSerialized.includes(formatINR(leaf.value));
+        if (!rawMatch && !inrMatch) {
+          allMissing.push(`${seed.id}:${leaf.path}=${leaf.value} (${formatINR(leaf.value)})`);
+        }
+      } else if (!modelSerialized.includes(leaf.value)) {
+        // debt.ts normalizes e.g. "16.5% per annum" -> "16.5% p.a." in summaryLines, so verify the normalized form
+        const parsedRate = leaf.path.endsWith('interest_rate') ? parseAnnualRateInput(leaf.value) : null;
+        const normalizedRate =
+          parsedRate && parsedRate.state === 'available' ? `${parsedRate.value}% p.a.` : null;
+        if (!normalizedRate || !modelSerialized.includes(normalizedRate)) {
+          allMissing.push(`${seed.id}:${leaf.path}="${leaf.value}"`);
+        }
+      }
+    }
+  }
+  assert(
+    allMissing.length === 0,
+    `B-6 lost leaves across seed ventures -> ${allMissing.join(' || ')}`
+  );
+}
+
+console.log('verifyUniversalModel: ALL 15 SCENARIOS PASSED');

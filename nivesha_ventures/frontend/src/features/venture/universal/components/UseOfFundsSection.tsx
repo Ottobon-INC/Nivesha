@@ -169,7 +169,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
               <SectionStatusCard status="missing" note="Itemized allocation lines not yet provided by the founder." />
             )}
 
-            {data.legacyProseSummary && (
+            {enrichedItems.length === 0 && data.legacyProseSummary && (
               <div className="nv-univ-card mist">
                 <div className="nv-univ-card-title">
                   <span>Founder-reported legacy snapshot</span>

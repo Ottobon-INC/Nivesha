@@ -22,8 +22,11 @@ import { evaluateEquityParticipation } from './adapters/equity';
 import { evaluateHybridParticipation } from './adapters/hybrid';
 import {
   evaluateLegacyV1Arrangement,
+  extractLegacyArrangementSnapshot,
+  extractLegacyCapitalSnapshot,
   extractLegacyMarketSnapshot,
   extractLegacyPerformanceSnapshot,
+  extractLegacyReadinessSnapshot,
   extractLegacyRevenueSnapshot,
   extractLegacyRightsSnapshot,
   extractLegacyTeamSnapshot,
@@ -232,11 +235,16 @@ function resolveIndustryReadiness(venture: VentureDetail): BusinessReadinessData
     : [];
 
   const readinessItems = Array.isArray(items) ? items : [];
+  const legacyReadinessSnapshot =
+    readinessItems.length === 0 && approvals.length === 0
+      ? extractLegacyReadinessSnapshot(venture)
+      : null;
   return {
     sectorKey: matchedKey || venture.sector || 'General',
     readinessItems,
     pendingRegulatoryApprovals: approvals,
     usesGeneralDiligenceFallback: readinessItems.length === 0,
+    legacySnapshot: legacyReadinessSnapshot,
   };
 }
 
@@ -669,6 +677,7 @@ export function buildUniversalVentureModel(
       redacted: capTableRedacted,
       rows: capTableRedacted || !Array.isArray(capVal.cap_table) ? [] : capVal.cap_table,
     },
+    legacySnapshot: s5Restricted ? null : extractLegacyCapitalSnapshot(venture),
   };
   const s5: UniversalSectionEnvelope<CapitalCompositionData> = {
     id: 'capital_composition',
@@ -754,22 +763,37 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 7: Interactive "My Money" Simulation ──
-  const myMoney = selectMyMoneySimulation(venture, options);
+  const baseMyMoney = selectMyMoneySimulation(venture, options);
+  const myMoneyLegacySnapshot =
+    baseMyMoney.provenance.kind !== 'RESTRICTED'
+      ? extractLegacyArrangementSnapshot(venture, baseMyMoney.summaryLines)
+      : null;
+  const myMoney: MyMoneySimulationOutput = {
+    ...baseMyMoney,
+    legacySnapshot: myMoneyLegacySnapshot,
+  };
   const s7Status: SectionStatus =
     myMoney.provenance.kind === 'RESTRICTED'
       ? 'restricted'
       : myMoney.calculationEnabled
         ? 'available'
-        : myMoney.summaryLines.length > 0 || Boolean(myMoney.tranches?.length) || Boolean(myMoney.mismatchFlag)
+        : myMoney.summaryLines.length > 0 ||
+            Boolean(myMoney.tranches?.length) ||
+            Boolean(myMoney.mismatchFlag) ||
+            Boolean(myMoneyLegacySnapshot)
           ? 'partial'
           : 'missing';
+  const s7Provenance =
+    myMoney.provenance.kind === 'MISSING' && myMoneyLegacySnapshot
+      ? founderProv
+      : myMoney.provenance;
   const s7: UniversalSectionEnvelope<MyMoneySimulationOutput> = {
     id: 'interactive_my_money',
     number: 7,
     chapter: 'MY_MONEY',
     title: 'Interactive Participation ("My Money")',
     status: s7Status,
-    provenance: myMoney.provenance,
+    provenance: s7Provenance,
     statusReason: myMoney.disabledReason ?? myMoney.mismatchFlag ?? undefined,
     data: myMoney,
   };
