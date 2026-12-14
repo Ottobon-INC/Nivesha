@@ -161,9 +161,11 @@ export interface BusinessPerformanceData {
     shareholdersEquity: ResolvedMoneyDisplay;
     workingCapitalRequirement: ResolvedMoneyDisplay;
     contingentLiabilitiesNote?: string | null;
+    contingentLiabilitiesRedacted: boolean;
     debtScheduleRedacted: boolean;
   };
   calculatedMetrics: Record<string, CalculatedMetricItem>;
+  hasRestrictedDisclosures: boolean;
   legacySnapshot: LegacyPerformanceSnapshot | null;
 }
 
@@ -352,6 +354,34 @@ export interface InvestorRightsAndExitData {
   legacySnapshot?: LegacySnapshotBlock | null;
 }
 
+export interface FounderEvidenceClaimView {
+  id: string;
+  claimKey: string | null;
+  label: string;
+  section: string | null;
+  reportingPeriod: string | null;
+  dataClassification: string | null;
+  submissionStatus: string;
+  source: string | null;
+  evidenceRef: string | null;
+  note: string | null;
+  redacted: boolean;
+  badgeLabel: 'Founder-reported';
+}
+
+export interface EntityIdentifierField {
+  state: 'available' | 'restricted';
+  value: string | null;
+  displayText: string;
+}
+
+export interface EntityDetailsData {
+  legalEntityType: string | null;
+  incorporationYear: string | null;
+  cinLlpin: EntityIdentifierField | null;
+  gstin: EntityIdentifierField | null;
+}
+
 export interface TrustEvidenceAndRisksData {
   verificationBadge: TrustBadgeSpec;
   diligenceFindings: Array<{
@@ -363,6 +393,8 @@ export interface TrustEvidenceAndRisksData {
     claim: NormalizedFounderClaim;
     badge: TrustBadgeSpec & { subLabel?: string };
   }>;
+  founderEvidenceClaims: FounderEvidenceClaimView[];
+  entityDetails: EntityDetailsData | null;
   riskRegister: RiskRegisterItem[];
   legalDisputes: {
     pendingLitigationState: { state: 'available' | 'missing'; label: string };

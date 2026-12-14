@@ -52,7 +52,10 @@ import type {
   ConnectWithFounderData,
   FollowYourMoneyData,
   FounderAndTeamData,
+  FounderEvidenceClaimView,
   GalleryMediaItem,
+  EntityDetailsData,
+  EntityIdentifierField,
   InvestorCompatibilityData,
   InvestorRightsAndExitData,
   MarketAndGrowthData,
@@ -333,6 +336,18 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 3: Business Performance & Financials ──
+  const resolvePerfMoneyField = (raw: unknown, opts?: { isProjection?: boolean }) => {
+    if (isRedactedValue(raw)) {
+      return {
+        state: 'restricted' as const,
+        displayText: 'Disclosed post-consent',
+        numericValue: null,
+        provenance: restrictedProv,
+      };
+    }
+    return resolveMoneyFieldDisplay(raw as any, opts);
+  };
+
   const rawPeriods =
     venture.financial_records && 'periods' in venture.financial_records
       ? Array.isArray(venture.financial_records.periods)
@@ -347,10 +362,10 @@ export function buildUniversalVentureModel(
       period: String(p.period || ''),
       periodType: String(p.period_type || 'FULL_FY'),
       dataClassification: String(p.data_classification || 'HISTORICAL'),
-      revenue: resolveMoneyFieldDisplay(p.revenue_inr, { isProjection: isProj }),
-      ebitda: resolveMoneyFieldDisplay(p.ebitda_inr, { isProjection: isProj }),
-      netProfit: resolveMoneyFieldDisplay(p.net_profit_inr, { isProjection: isProj }),
-      operatingCashFlow: resolveMoneyFieldDisplay(p.operating_cash_flow_inr, { isProjection: isProj }),
+      revenue: resolvePerfMoneyField(p.revenue_inr, { isProjection: isProj }),
+      ebitda: resolvePerfMoneyField(p.ebitda_inr, { isProjection: isProj }),
+      netProfit: resolvePerfMoneyField(p.net_profit_inr, { isProjection: isProj }),
+      operatingCashFlow: resolvePerfMoneyField(p.operating_cash_flow_inr, { isProjection: isProj }),
     };
   });
 
@@ -359,7 +374,20 @@ export function buildUniversalVentureModel(
     cp.scheduled_debt_repayments?.redacted ||
       String(cp.scheduled_debt_repayments?.status || '') === 'REDACTED_PRE_CONSENT'
   );
-  const contingentAmt = resolveMoneyFieldDisplay(cp.contingent_liabilities?.amount_inr);
+  const contingentObjRedacted = isRedactedValue(cp.contingent_liabilities);
+  const contingentAmt = resolvePerfMoneyField(cp.contingent_liabilities?.amount_inr);
+  const contingentRedacted = contingentObjRedacted || contingentAmt.state === 'restricted';
+  const contingentLiabilitiesNote = contingentObjRedacted
+    ? null
+    : cp.contingent_liabilities?.has_contingent_liabilities === false
+      ? 'None reported (Founder-reported)'
+      : cp.contingent_liabilities?.has_contingent_liabilities === true
+        ? contingentAmt.state === 'restricted'
+          ? cp.contingent_liabilities?.description
+            ? `Disclosed post-consent — ${cp.contingent_liabilities.description}`
+            : null
+          : `${contingentAmt.displayText}${cp.contingent_liabilities?.description ? ` — ${cp.contingent_liabilities.description}` : ''}`
+        : null;
   const legacySnapshot = periods.length === 0 ? extractLegacyPerformanceSnapshot(venture) : null;
 
   const perfCalcMetrics = pickCalculatedMetrics(venture, [
@@ -383,21 +411,63 @@ export function buildUniversalVentureModel(
     'CALC-09',
   ]);
 
-  const hasAnyRedactedPerf =
-    debtSchedRedacted ||
+  const cashAndEquivalents = resolvePerfMoneyField(cp.cash_and_equivalents_inr);
+  const currentAssets = resolvePerfMoneyField(cp.current_assets_inr);
+  const currentLiabilities = resolvePerfMoneyField(cp.current_liabilities_inr);
+  const totalDebt = resolvePerfMoneyField(cp.total_debt_inr);
+  const shareholdersEquity = resolvePerfMoneyField(cp.shareholders_equity_inr);
+  const workingCapitalRequirement = resolvePerfMoneyField(cp.working_capital_requirement_inr);
+  const posFields = [
+    cashAndEquivalents,
+    currentAssets,
+    currentLiabilities,
+    totalDebt,
+    shareholdersEquity,
+    workingCapitalRequirement,
+  ];
+
+  const periodHasAvailable = periods.some(
+    (p: BusinessPerformanceData['periods'][number]) =>
+      p.revenue.state === 'available' ||
+      p.ebitda.state === 'available' ||
+      p.netProfit.state === 'available' ||
+      p.operatingCashFlow.state === 'available'
+  );
+  const periodHasRedacted =
     periods.some(
       (p: BusinessPerformanceData['periods'][number]) =>
         p.revenue.state === 'restricted' ||
         p.ebitda.state === 'restricted' ||
         p.netProfit.state === 'restricted' ||
         p.operatingCashFlow.state === 'restricted'
-    );
+    ) || rawPeriods.some((rawP: unknown) => Object.values(asRecord(rawP)).some(isRedactedValue));
+
+  const posHasAvailable =
+    posFields.some((f) => f.state === 'available') ||
+    (!contingentRedacted &&
+      (cp.contingent_liabilities?.has_contingent_liabilities === false ||
+        (cp.contingent_liabilities?.has_contingent_liabilities === true &&
+          contingentAmt.state === 'available')));
+  const posHasRedacted =
+    debtSchedRedacted || contingentRedacted || posFields.some((f) => f.state === 'restricted');
+
+  const calcHasAvailable = Object.values(perfCalcMetrics).some((m) => m.status === 'COMPUTED');
+  const calcHasRedacted = Object.values(perfCalcMetrics).some(
+    (m) => m.status === 'REDACTED_PRE_CONSENT'
+  );
+  const legacyHasAvailable = Boolean(legacySnapshot && legacySnapshot.items.length > 0);
+
+  const hasAnyAvailablePerf =
+    periodHasAvailable || posHasAvailable || calcHasAvailable || legacyHasAvailable;
+  const hasAnyRedactedPerf = periodHasRedacted || posHasRedacted || calcHasRedacted;
 
   const s3Status: SectionStatus = hasAnyRedactedPerf
-    ? 'restricted'
+    ? hasAnyAvailablePerf
+      ? 'partial'
+      : 'restricted'
     : periods.length > 0
       ? 'available'
-      : legacySnapshot
+      : legacySnapshot || posHasAvailable || calcHasAvailable
         ? 'partial'
         : 'missing';
 
@@ -405,21 +475,18 @@ export function buildUniversalVentureModel(
     periods,
     currentPosition: {
       asOfDate: cp.as_of_date ?? null,
-      cashAndEquivalents: resolveMoneyFieldDisplay(cp.cash_and_equivalents_inr),
-      currentAssets: resolveMoneyFieldDisplay(cp.current_assets_inr),
-      currentLiabilities: resolveMoneyFieldDisplay(cp.current_liabilities_inr),
-      totalDebt: resolveMoneyFieldDisplay(cp.total_debt_inr),
-      shareholdersEquity: resolveMoneyFieldDisplay(cp.shareholders_equity_inr),
-      workingCapitalRequirement: resolveMoneyFieldDisplay(cp.working_capital_requirement_inr),
-      contingentLiabilitiesNote:
-        cp.contingent_liabilities?.has_contingent_liabilities === false
-          ? 'None reported (Founder-reported)'
-          : cp.contingent_liabilities?.has_contingent_liabilities === true
-            ? `${contingentAmt.displayText}${cp.contingent_liabilities?.description ? ` — ${cp.contingent_liabilities.description}` : ''}`
-            : null,
+      cashAndEquivalents,
+      currentAssets,
+      currentLiabilities,
+      totalDebt,
+      shareholdersEquity,
+      workingCapitalRequirement,
+      contingentLiabilitiesNote,
+      contingentLiabilitiesRedacted: contingentRedacted,
       debtScheduleRedacted: debtSchedRedacted,
     },
     calculatedMetrics: perfCalcMetrics,
+    hasRestrictedDisclosures: hasAnyRedactedPerf,
     legacySnapshot,
   };
   const s3: UniversalSectionEnvelope<BusinessPerformanceData> = {
@@ -428,11 +495,12 @@ export function buildUniversalVentureModel(
     chapter: 'OVERVIEW',
     title: 'Business Performance & Financials',
     status: s3Status,
-    provenance: hasAnyRedactedPerf
-      ? restrictedProv
-      : periods.length > 0 || legacySnapshot
-        ? founderProv
-        : missingProv,
+    provenance:
+      hasAnyRedactedPerf && !hasAnyAvailablePerf
+        ? restrictedProv
+        : periods.length > 0 || legacySnapshot || hasAnyAvailablePerf
+          ? founderProv
+          : missingProv,
     data: perfData,
   };
 
@@ -1187,10 +1255,125 @@ export function buildUniversalVentureModel(
     label,
     badge: getReviewerFindingBadge(ddf[key] || brief[key]),
   }));
-  const claims = extractFounderSubmittedClaims(venture).map((claim) => ({
+  const rawStrippedClaims = Array.isArray(venture.custom_answers?.founder_evidence?.claims)
+    ? stripRestrictedReviewerSubfieldsDeep(venture.custom_answers!.founder_evidence!.claims!).map((c) => {
+        const rawStatusUpper = String(c.submission_status || c.status || '').toUpperCase();
+        const isRedacted = Boolean(c.redacted) || rawStatusUpper === 'REDACTED_PRE_CONSENT';
+        return isRedacted ? { ...c, source: null, evidence_ref: null } : c;
+      })
+    : [];
+  const strippedVentureForClaims: VentureDetail =
+    rawStrippedClaims.length > 0
+      ? {
+          ...venture,
+          custom_answers: {
+            ...(venture.custom_answers || {}),
+            founder_evidence: {
+              ...(venture.custom_answers?.founder_evidence || {}),
+              claims: rawStrippedClaims,
+            },
+          },
+        }
+      : venture;
+  const claims = extractFounderSubmittedClaims(strippedVentureForClaims).map((claim) => ({
     claim,
     badge: getFounderClaimBadge(claim),
   }));
+  const founderEvidenceClaims: FounderEvidenceClaimView[] = rawStrippedClaims.map((c, idx) => {
+    const rawSub = String(c.submission_status || '').trim();
+    const rawStatusUpper = String(c.submission_status || c.status || '').toUpperCase();
+    const isRedacted = Boolean(c.redacted) || rawStatusUpper === 'REDACTED_PRE_CONSENT';
+    const submissionStatus = isRedacted
+      ? 'REDACTED_PRE_CONSENT'
+      : rawSub || (rawStatusUpper === 'PENDING_EVIDENCE' ? 'PENDING_EVIDENCE' : 'SUBMITTED');
+    const claimKey = typeof c.claim_key === 'string' && c.claim_key.trim() ? c.claim_key.trim() : null;
+    const label =
+      (typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null) ||
+      claimKey ||
+      (isRedacted ? 'Confidential Evidence Claim (Disclosed Post-Consent)' : `Founder Claim ${idx + 1}`);
+    return {
+      id: String(c.claim_id || claimKey || `claim-${idx}`),
+      claimKey,
+      label,
+      section: isRedacted ? null : typeof c.section === 'string' && c.section.trim() ? c.section.trim() : null,
+      reportingPeriod:
+        isRedacted
+          ? null
+          : typeof c.reporting_period === 'string' && c.reporting_period.trim()
+            ? c.reporting_period.trim()
+            : null,
+      dataClassification:
+        isRedacted
+          ? null
+          : typeof c.data_classification === 'string' && c.data_classification.trim()
+            ? c.data_classification.trim()
+            : null,
+      submissionStatus,
+      source: isRedacted ? null : typeof c.source === 'string' && c.source.trim() ? c.source.trim() : null,
+      evidenceRef:
+        isRedacted
+          ? null
+          : typeof c.evidence_ref === 'string' && c.evidence_ref.trim()
+            ? c.evidence_ref.trim()
+            : null,
+      note: typeof c.note === 'string' && c.note.trim() ? c.note.trim() : null,
+      redacted: isRedacted,
+      badgeLabel: 'Founder-reported',
+    };
+  });
+
+  const rawEntityMeta = stripRestrictedReviewerSubfieldsDeep(
+    asRecord(venture.custom_answers?.entity_metadata)
+  );
+  const resolveEntityIdentifier = (
+    rawVal: unknown,
+    isRedacted: boolean
+  ): EntityIdentifierField | null => {
+    if (isRedacted) {
+      return {
+        state: 'restricted',
+        value: null,
+        displayText: 'Disclosed post-consent',
+      };
+    }
+    if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
+      const trimmed = rawVal.trim();
+      return {
+        state: 'available',
+        value: trimmed,
+        displayText: trimmed,
+      };
+    }
+    return null;
+  };
+  const legalEntityType =
+    typeof rawEntityMeta.legal_entity_type === 'string' && rawEntityMeta.legal_entity_type.trim()
+      ? rawEntityMeta.legal_entity_type.trim()
+      : null;
+  const incorporationYear =
+    typeof rawEntityMeta.incorporation_year === 'number' && Number.isFinite(rawEntityMeta.incorporation_year)
+      ? String(rawEntityMeta.incorporation_year)
+      : typeof rawEntityMeta.incorporation_year === 'string' && rawEntityMeta.incorporation_year.trim()
+        ? rawEntityMeta.incorporation_year.trim()
+        : null;
+  const cinLlpin = resolveEntityIdentifier(
+    rawEntityMeta.cin_llpin,
+    rawEntityMeta.cin_llpin_redacted === true
+  );
+  const gstin = resolveEntityIdentifier(
+    rawEntityMeta.gstin,
+    rawEntityMeta.gstin_redacted === true
+  );
+  const entityDetails: EntityDetailsData | null =
+    legalEntityType || incorporationYear || cinLlpin || gstin
+      ? {
+          legalEntityType,
+          incorporationYear,
+          cinLlpin,
+          gstin,
+        }
+      : null;
+
   const riskRegister = Array.isArray(gre.risk_register) ? gre.risk_register : [];
   const litigationState = resolveBooleanStateDisplay(gre.legal_disputes?.pending_litigation, {
     trueLabel: 'Yes — litigation disclosed',
@@ -1198,10 +1381,16 @@ export function buildUniversalVentureModel(
     nullLabel: 'Litigation status not disclosed',
   });
   const legalDetailsRedacted = Boolean(gre.legal_disputes?.details_redacted);
+  const hasRedactedClaimOrEntity =
+    founderEvidenceClaims.some((c) => c.redacted) ||
+    entityDetails?.cinLlpin?.state === 'restricted' ||
+    entityDetails?.gstin?.state === 'restricted';
   const trustData: TrustEvidenceAndRisksData = {
     verificationBadge: getVentureVerificationBadge(venture.verification_status),
     diligenceFindings,
     founderClaims: claims,
+    founderEvidenceClaims,
+    entityDetails,
     riskRegister,
     legalDisputes: {
       pendingLitigationState: litigationState,
@@ -1219,7 +1408,7 @@ export function buildUniversalVentureModel(
     title: 'Trust, Evidence & Material Risks',
     status: legalDetailsRedacted
       ? 'restricted'
-      : riskRegister.length > 0 && claims.length > 0
+      : riskRegister.length > 0 && founderEvidenceClaims.length > 0 && !hasRedactedClaimOrEntity
         ? 'available'
         : 'partial',
     provenance: legalDetailsRedacted ? restrictedProv : founderProv,

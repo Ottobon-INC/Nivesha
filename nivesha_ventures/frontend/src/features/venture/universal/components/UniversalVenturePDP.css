@@ -249,6 +249,35 @@
   border-bottom: none;
 }
 
+.nv-status-pill.locked {
+  background-color: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
+}
+
+.nv-univ-restricted-note {
+  margin: 8px 0 0 0;
+  font-size: 12.5px;
+  color: #9a3412;
+  line-height: 1.45;
+}
+
+.nv-evidence-claim-row {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--bg-primary, #f5f5f7);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.nv-evidence-claim-row.locked {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
 /* My Money Simulation & Disabled State */
 .nv-univ-mymoney-disclaimer {
   margin-top: 16px;

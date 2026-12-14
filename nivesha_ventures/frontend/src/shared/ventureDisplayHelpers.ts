@@ -199,7 +199,7 @@ export function extractFounderSubmittedClaims(
       id: String(c.claim_id || c.claim_key || `claim-${idx}`),
       label: String(c.label || c.claim_key || `Founder Claim ${idx + 1}`),
       note: String(c.note || ''),
-      source: String(c.source || ''),
+      source: isRedacted ? '' : String(c.source || ''),
       reportingPeriod: String(c.reporting_period || ''),
       confidentialityLevel: String(c.confidentiality_level || 'AUTHORIZED_INVESTOR'),
       submissionStatus,

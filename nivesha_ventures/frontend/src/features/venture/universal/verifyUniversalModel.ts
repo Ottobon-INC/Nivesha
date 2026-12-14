@@ -2344,4 +2344,225 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(apexTurnover, '₹3.85 Crores (FY24 GST verified)', 'R2-4: string annual_turnover kept verbatim');
 }
 
-console.log('verifyUniversalModel: ALL 17 SCENARIOS PASSED');
+// 18. R3-1..R3-3: Partial S3 redaction visibility, S14 founder_evidence.claims & entity_metadata
+{
+  const redactedField = { status: 'REDACTED_PRE_CONSENT', value: null } as unknown as MoneyINRField;
+  const r3BaseTrack = {
+    schema_version: '2.0',
+    annual_financials: [
+      {
+        period: 'FY24',
+        period_type: 'FULL_FY' as const,
+        period_end: '2024-03-31',
+        data_classification: 'HISTORICAL' as const,
+        revenue_inr: { status: 'PROVIDED' as const, value: 9000000 },
+        direct_costs_inr: { status: 'PROVIDED' as const, value: 4500000 },
+        fixed_opex_inr: { status: 'PROVIDED' as const, value: 1800000 },
+        variable_opex_inr: { status: 'PROVIDED' as const, value: 900000 },
+        ebitda_inr: { status: 'PROVIDED' as const, value: 1800000 },
+        interest_expense_inr: { status: 'PROVIDED' as const, value: 200000 },
+        net_profit_inr: redactedField,
+        operating_cash_flow_inr: redactedField,
+        cogs_inr: redactedField,
+      },
+    ],
+    current_position: {
+      as_of_date: '2024-03-31',
+      cash_and_equivalents_inr: { status: 'PROVIDED' as const, value: 1200000 },
+      total_debt_inr: redactedField,
+      scheduled_debt_repayments: { status: 'NOT_AVAILABLE' as const, redacted: true },
+    },
+  };
+
+  const r3PartialVenture = baseVenture({
+    id: 'ven-r3-1-partial',
+    operating_track_record: r3BaseTrack,
+    calculated_metrics: {
+      schema_version: '2.0',
+      metrics: {
+        revenue_growth_pct: {
+          status: 'COMPUTED',
+          value: '24.5',
+          unit: 'PERCENT',
+          formula_version: '2.0',
+          measurement_period: 'FY24',
+          assumptions: [],
+          source_inputs: ['revenue_inr'],
+          confidentiality: 'AUTHORIZED_INVESTOR',
+        },
+        net_profit_margin_pct: {
+          status: 'REDACTED_PRE_CONSENT',
+          value: null,
+          unit: 'PERCENT',
+          formula_version: '2.0',
+          measurement_period: 'FY24',
+          assumptions: [],
+          source_inputs: ['net_profit_inr'],
+          confidentiality: 'POST_CONSENT',
+        },
+      },
+    },
+  });
+
+  const r3PartialModel = buildUniversalVentureModel(r3PartialVenture);
+  assertEqual(r3PartialModel.sections.businessPerformance.status, 'partial', 'R3-1: partial redaction sets S3 status to partial');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.hasRestrictedDisclosures, true, 'R3-1: flags restricted disclosures');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.periods[0].revenue.displayText, '₹90 Lakh', 'R3-1: authorized revenue preserved');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.periods[0].netProfit.state, 'restricted', 'R3-1: net profit stays restricted');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.currentPosition.cashAndEquivalents.displayText, '₹12 Lakh', 'R3-1: available cash preserved');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.currentPosition.totalDebt.state, 'restricted', 'R3-1: redacted total debt stays restricted');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.calculatedMetrics.revenue_growth_pct.status, 'COMPUTED', 'R3-1: computed metric preserved');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.calculatedMetrics.net_profit_margin_pct.status, 'REDACTED_PRE_CONSENT', 'R3-1: dependent metric stays redacted');
+
+  const r3AllProvidedModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-1-available',
+      operating_track_record: {
+        schema_version: '2.0',
+        annual_financials: [
+          {
+            ...r3BaseTrack.annual_financials[0],
+            net_profit_inr: { status: 'PROVIDED', value: 1100000 },
+            operating_cash_flow_inr: { status: 'PROVIDED', value: 1400000 },
+            cogs_inr: { status: 'PROVIDED', value: 4500000 },
+          },
+        ],
+        current_position: {
+          as_of_date: '2024-03-31',
+          cash_and_equivalents_inr: { status: 'PROVIDED', value: 1200000 },
+          total_debt_inr: { status: 'PROVIDED', value: 2000000 },
+        },
+      },
+    })
+  );
+  assertEqual(r3AllProvidedModel.sections.businessPerformance.status, 'available', 'R3-1: all PROVIDED sets S3 status to available');
+  assertEqual(r3AllProvidedModel.sections.businessPerformance.data.hasRestrictedDisclosures, false, 'R3-1: no restricted disclosures');
+
+  const r3AllRedactedModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-1-restricted',
+      operating_track_record: {
+        schema_version: '2.0',
+        annual_financials: [
+          {
+            ...r3BaseTrack.annual_financials[0],
+            revenue_inr: redactedField,
+            ebitda_inr: redactedField,
+            net_profit_inr: redactedField,
+            operating_cash_flow_inr: redactedField,
+            cogs_inr: redactedField,
+          },
+        ],
+        current_position: {
+          as_of_date: '2024-03-31',
+          cash_and_equivalents_inr: redactedField,
+          total_debt_inr: redactedField,
+          scheduled_debt_repayments: { status: 'NOT_AVAILABLE', redacted: true },
+        },
+      },
+    })
+  );
+  assertEqual(r3AllRedactedModel.sections.businessPerformance.status, 'restricted', 'R3-1: all redacted sets S3 status to restricted');
+  assert(!JSON.stringify(r3AllRedactedModel.sections.businessPerformance.data).includes('₹'), 'R3-1: no ₹ values in S3 data when all redacted');
+
+  // R3-2 & R3-3: founder_evidence.claims[] and entity_metadata in Section 14
+  const r3TrustModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-2-3-trust',
+      custom_answers: {
+        schema_version: '2.0',
+        founder_evidence: {
+          claims: [
+            {
+              claim_id: 'clm-1',
+              claim_key: 'fy24_gst_turnover',
+              label: 'FY24 GST Turnover',
+              section: 'Business Performance',
+              reporting_period: 'FY24',
+              data_classification: 'HISTORICAL',
+              confidentiality_level: 'AUTHORIZED_INVESTOR',
+              submission_status: 'SUBMITTED',
+              source: 'GSTR-3B Annual Summary',
+              evidence_ref: 'DOC-GST-2024',
+              reviewer_notes: 'SECRET_CLAIM_REVIEWER_NOTE_01',
+              nested: { reviewer_notes: 'SECRET_CLAIM_NESTED_02' },
+            },
+            {
+              claim_id: 'clm-2',
+              label: 'Confidential Evidence Claim (Disclosed Post-Consent)',
+              confidentiality_level: 'POST_CONSENT',
+              submission_status: 'REDACTED_PRE_CONSENT',
+              redacted: true,
+              source: 'SHOULD_NOT_APPEAR_SOURCE',
+              evidence_ref: 'SHOULD_NOT_APPEAR_REF',
+              note: 'Unlocks after mutual consent approval.',
+            },
+            {
+              claim_id: 'clm-3',
+              claim_key: 'self_claimed_verified',
+              label: 'Founder Self-Verified Metric',
+              status: 'VERIFIED',
+              source: 'Internal Ledger',
+            },
+          ],
+        },
+        entity_metadata: {
+          legal_entity_type: 'Private Limited',
+          incorporation_year: 2020,
+          cin_llpin: 'U12345KA2020PTC000000',
+          gstin: '29ABCDE1234F1Z5',
+        },
+      },
+    })
+  );
+
+  const s14 = r3TrustModel.sections.trustEvidenceAndRisks.data;
+  assertEqual(s14.founderEvidenceClaims.length, 3, 'R3-2: extracts all 3 founder_evidence claims');
+  assertEqual(s14.founderEvidenceClaims[0].source, 'GSTR-3B Annual Summary', 'R3-2: preserves authorized claim source');
+  assertEqual(s14.founderEvidenceClaims[0].evidenceRef, 'DOC-GST-2024', 'R3-2: preserves authorized claim evidence_ref');
+  assertEqual(s14.founderEvidenceClaims[1].redacted, true, 'R3-2: preserves redacted flag');
+  assertEqual(s14.founderEvidenceClaims[1].source, null, 'R3-2: suppresses source on redacted stub');
+  assertEqual(s14.founderEvidenceClaims[1].evidenceRef, null, 'R3-2: suppresses evidence_ref on redacted stub');
+  assertEqual(s14.founderEvidenceClaims[2].badgeLabel, 'Founder-reported', 'R3-2: status=VERIFIED still tagged Founder-reported');
+  assertEqual(s14.founderEvidenceClaims[2].submissionStatus, 'SUBMITTED', 'R3-2: status=VERIFIED does not leak into submissionStatus');
+
+  const s14Json = JSON.stringify(s14);
+  assert(!s14Json.includes('SECRET_CLAIM_REVIEWER_NOTE_01'), 'R3-2: strips top-level reviewer_notes from claims');
+  assert(!s14Json.includes('SECRET_CLAIM_NESTED_02'), 'R3-2: strips nested reviewer_notes from claims');
+  assert(!s14Json.includes('SHOULD_NOT_APPEAR_SOURCE'), 'R3-2: strips source from redacted claim');
+  assert(!s14Json.includes('SHOULD_NOT_APPEAR_REF'), 'R3-2: strips ref from redacted claim');
+
+  assertEqual(s14.entityDetails?.legalEntityType, 'Private Limited', 'R3-3: legal_entity_type extracted');
+  assertEqual(s14.entityDetails?.incorporationYear, '2020', 'R3-3: incorporation_year extracted');
+  assertEqual(s14.entityDetails?.cinLlpin?.displayText, 'U12345KA2020PTC000000', 'R3-3: cin_llpin extracted');
+  assertEqual(s14.entityDetails?.gstin?.displayText, '29ABCDE1234F1Z5', 'R3-3: gstin extracted');
+  assert(
+    !JSON.stringify(r3TrustModel.sections.ventureOverview.data).includes('U12345KA2020PTC000000') &&
+      !JSON.stringify(r3TrustModel.sections.ventureOverview.data).includes('29ABCDE1234F1Z5'),
+    'R3-3: CIN/GSTIN never placed in Section 1'
+  );
+
+  const r3RedactedEntityModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-3-redacted',
+      custom_answers: {
+        schema_version: '2.0',
+        entity_metadata: {
+          legal_entity_type: 'Private Limited',
+          incorporation_year: 2020,
+          cin_llpin: null,
+          gstin: null,
+          cin_llpin_redacted: true,
+          gstin_redacted: true,
+        },
+      },
+    })
+  );
+  const redactedS14 = r3RedactedEntityModel.sections.trustEvidenceAndRisks.data;
+  assertEqual(redactedS14.founderEvidenceClaims.length, 0, 'R3-2: empty claims -> 0 claims');
+  assertEqual(redactedS14.entityDetails?.cinLlpin?.state, 'restricted', 'R3-3: cin_llpin_redacted -> restricted');
+  assertEqual(redactedS14.entityDetails?.cinLlpin?.displayText, 'Disclosed post-consent', 'R3-3: cin_llpin_redacted label');
+  assertEqual(redactedS14.entityDetails?.gstin?.state, 'restricted', 'R3-3: gstin_redacted -> restricted');
+}
+
+console.log('verifyUniversalModel: ALL 18 SCENARIOS PASSED');

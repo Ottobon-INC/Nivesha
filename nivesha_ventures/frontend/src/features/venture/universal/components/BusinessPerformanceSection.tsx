@@ -1,5 +1,6 @@
 import React from 'react';
 import { CALCULATED_METRIC_CATALOG, formatCalculatedMetricDisplay } from '../../../../shared/ventureDisplayHelpers';
+import type { ResolvedMoneyDisplay } from '../../../../shared/ventureDisplayHelpers';
 import type { BusinessPerformanceData, UniversalSectionEnvelope } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
 
@@ -19,6 +20,30 @@ const PERF_METRIC_KEYS = new Set([
   'dscr',
 ]);
 
+const RESTRICTED_PERF_NOTE =
+  'Detailed financial statements and balance-sheet disclosures unlock after connection approval.';
+
+const LockedValuePill: React.FC = () => (
+  <span className="nv-status-pill locked">Disclosed post-consent</span>
+);
+
+const MoneyCellValue: React.FC<{ field: ResolvedMoneyDisplay; showNaReason?: boolean }> = ({
+  field,
+  showNaReason = false,
+}) => {
+  if (field.state === 'restricted') {
+    return <LockedValuePill />;
+  }
+  return (
+    <>
+      <span>{field.displayText}</span>
+      {showNaReason && field.naReason && (
+        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{field.naReason}</div>
+      )}
+    </>
+  );
+};
+
 export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProps> = ({ section }) => {
   if (section.status === 'not_applicable') return null;
 
@@ -37,6 +62,14 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
     (m) => PERF_METRIC_KEYS.has(m.key) && data.calculatedMetrics[m.key]
   );
 
+  const hasRenderableBody =
+    data.periods.length > 0 ||
+    Boolean(data.legacySnapshot) ||
+    positionRows.length > 0 ||
+    Boolean(pos.contingentLiabilitiesNote) ||
+    pos.contingentLiabilitiesRedacted ||
+    metricEntries.length > 0;
+
   return (
     <section id="sec-performance" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
@@ -48,48 +81,53 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
           provenance={provenance}
         />
 
-        {status === 'restricted' ? (
-          <SectionStatusCard
-            status="restricted"
-            note="Detailed financial statements and balance sheet disclosures unlock after connection approval."
-          />
-        ) : status === 'missing' ? (
+        {status === 'missing' ? (
           <SectionStatusCard status="missing" />
+        ) : status === 'restricted' && !hasRenderableBody ? (
+          <SectionStatusCard status="restricted" note={RESTRICTED_PERF_NOTE} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {data.periods.length > 0 && (
-              <div className="nv-univ-table-wrap">
-                <table className="nv-univ-table">
-                  <thead>
-                    <tr>
-                      <th>Period</th>
-                      <th>Classification</th>
-                      <th>Revenue</th>
-                      <th>EBITDA</th>
-                      <th>Net Profit</th>
-                      <th>Operating Cash Flow</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.periods.map((p, idx) => (
-                      <tr key={`${p.period}-${idx}`}>
-                        <td>
-                          <strong>{p.period || `Period ${idx + 1}`}</strong>
-                        </td>
-                        <td>{p.dataClassification}</td>
-                        <td>
-                          <span>{p.revenue.displayText}</span>
-                          {p.revenue.naReason && (
-                            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{p.revenue.naReason}</div>
-                          )}
-                        </td>
-                        <td>{p.ebitda.displayText}</td>
-                        <td>{p.netProfit.displayText}</td>
-                        <td>{p.operatingCashFlow.displayText}</td>
+              <div>
+                <div className="nv-univ-table-wrap">
+                  <table className="nv-univ-table">
+                    <thead>
+                      <tr>
+                        <th>Period</th>
+                        <th>Classification</th>
+                        <th>Revenue</th>
+                        <th>EBITDA</th>
+                        <th>Net Profit</th>
+                        <th>Operating Cash Flow</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {data.periods.map((p, idx) => (
+                        <tr key={`${p.period}-${idx}`}>
+                          <td>
+                            <strong>{p.period || `Period ${idx + 1}`}</strong>
+                          </td>
+                          <td>{p.dataClassification}</td>
+                          <td>
+                            <MoneyCellValue field={p.revenue} showNaReason />
+                          </td>
+                          <td>
+                            <MoneyCellValue field={p.ebitda} />
+                          </td>
+                          <td>
+                            <MoneyCellValue field={p.netProfit} />
+                          </td>
+                          <td>
+                            <MoneyCellValue field={p.operatingCashFlow} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {data.hasRestrictedDisclosures && (
+                  <p className="nv-univ-restricted-note">{RESTRICTED_PERF_NOTE}</p>
+                )}
               </div>
             )}
 
@@ -110,7 +148,10 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
               </div>
             )}
 
-            {(positionRows.length > 0 || pos.contingentLiabilitiesNote || pos.debtScheduleRedacted) && (
+            {(positionRows.length > 0 ||
+              pos.contingentLiabilitiesNote ||
+              pos.contingentLiabilitiesRedacted ||
+              pos.debtScheduleRedacted) && (
               <div className="nv-univ-card">
                 <div className="nv-univ-card-title">
                   <span>Current Financial Position{pos.asOfDate ? ` (as of ${pos.asOfDate})` : ''}</span>
@@ -120,21 +161,47 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                     <div key={row.label} className="nv-univ-kv-row">
                       <span className="nv-univ-kv-label">{row.label}</span>
                       <span className="nv-univ-kv-val">
-                        <span>{row.field.displayText}</span>
-                        <ProvenanceBadge spec={row.field.provenance} />
+                        {row.field.state === 'restricted' ? (
+                          <LockedValuePill />
+                        ) : (
+                          <>
+                            <span>{row.field.displayText}</span>
+                            <ProvenanceBadge spec={row.field.provenance} />
+                          </>
+                        )}
                       </span>
                     </div>
                   ))}
-                  {pos.contingentLiabilitiesNote && (
+                  {pos.contingentLiabilitiesNote ? (
                     <div className="nv-univ-kv-row">
                       <span className="nv-univ-kv-label">Contingent Liabilities</span>
-                      <span className="nv-univ-kv-val">{pos.contingentLiabilitiesNote}</span>
+                      <span className="nv-univ-kv-val">
+                        {pos.contingentLiabilitiesRedacted ? (
+                          <>
+                            <LockedValuePill />
+                            <span>{pos.contingentLiabilitiesNote}</span>
+                          </>
+                        ) : (
+                          pos.contingentLiabilitiesNote
+                        )}
+                      </span>
                     </div>
+                  ) : (
+                    pos.contingentLiabilitiesRedacted && (
+                      <div className="nv-univ-kv-row">
+                        <span className="nv-univ-kv-label">Contingent Liabilities</span>
+                        <span className="nv-univ-kv-val">
+                          <LockedValuePill />
+                        </span>
+                      </div>
+                    )
                   )}
                   {pos.debtScheduleRedacted && (
                     <div className="nv-univ-kv-row">
                       <span className="nv-univ-kv-label">Scheduled Debt Repayments</span>
-                      <span className="nv-univ-kv-val">Disclosed after connection approval</span>
+                      <span className="nv-univ-kv-val">
+                        <LockedValuePill />
+                      </span>
                     </div>
                   )}
                 </div>
@@ -145,13 +212,14 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
               <div className="nv-univ-grid-auto">
                 {metricEntries.map((item) => {
                   const disp = formatCalculatedMetricDisplay(data.calculatedMetrics[item.key]);
+                  const isLocked = disp.tone === 'locked';
                   return (
                     <div key={item.key} className="nv-univ-card mist">
                       <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-subtle)' }}>
                         {item.code} · {item.label}
                       </div>
                       <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>
-                        {disp.valueText}
+                        {isLocked ? <LockedValuePill /> : disp.valueText}
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
                         {disp.statusLabel}
@@ -160,6 +228,10 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                   );
                 })}
               </div>
+            )}
+
+            {data.periods.length === 0 && data.hasRestrictedDisclosures && (
+              <p className="nv-univ-restricted-note">{RESTRICTED_PERF_NOTE}</p>
             )}
           </div>
         )}

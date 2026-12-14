@@ -126,56 +126,117 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
               )}
             </div>
 
-            <details className="nv-film-accordion" style={{ marginTop: '12px' }}>
-              <summary>
-                <span>Founder-Submitted Evidence Claims ({data.founderClaims.length}) — Unverified Declarations</span>
-                <span style={{ color: 'var(--accent-blue)' }}>Expand ▾</span>
-              </summary>
-              <div className="nv-film-acc-body">
-                {data.founderClaims.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {data.founderClaims.map(({ claim, badge }) => (
-                      <div
-                        key={claim.id}
-                        style={{
-                          padding: '8px 10px',
-                          borderRadius: '8px',
-                          background: '#ffffff',
-                          border: '1px solid rgba(15, 23, 42, 0.08)',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'flex-start',
-                          gap: '8px',
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>{claim.label}</div>
-                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                            {claim.redacted
-                              ? 'Disclosed after connection approval.'
-                              : claim.note || claim.source || 'Founder documentary submission'}
+            {data.founderEvidenceClaims.length > 0 && (
+              <div className="nv-univ-card" style={{ marginTop: '12px' }}>
+                <div className="nv-univ-card-title">
+                  <span>Founder-submitted evidence ({data.founderEvidenceClaims.length})</span>
+                  <span className="nv-status-pill neutral">Founder-reported</span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {data.founderEvidenceClaims.map((claim) => {
+                    if (claim.redacted) {
+                      return (
+                        <div key={claim.id} className="nv-evidence-claim-row locked">
+                          <div>
+                            <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#9a3412' }}>
+                              {claim.label}
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: '#9a3412', marginTop: '2px' }}>
+                              {claim.note || 'Disclosed after connection approval.'}
+                            </div>
                           </div>
+                          <span className="nv-status-pill locked">Disclosed post-consent</span>
                         </div>
-                        <span
-                          className={`nv-status-pill ${badge.tone}`}
-                          style={{
-                            backgroundColor: badge.bg,
-                            color: badge.color,
-                            border: `1px solid ${badge.border}`,
-                          }}
-                        >
-                          {badge.pillText}
-                        </span>
+                      );
+                    }
+
+                    const metaParts = [
+                      claim.section,
+                      claim.reportingPeriod,
+                      claim.dataClassification,
+                      claim.submissionStatus,
+                    ].filter(Boolean);
+                    const sourceParts = [
+                      claim.source ? `Source: ${claim.source}` : null,
+                      claim.evidenceRef ? `Ref: ${claim.evidenceRef}` : null,
+                    ].filter(Boolean);
+
+                    return (
+                      <div key={claim.id} className="nv-evidence-claim-row">
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-main)' }}>
+                            {claim.label}
+                          </div>
+                          {metaParts.length > 0 && (
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {metaParts.join(' · ')}
+                            </div>
+                          )}
+                          {sourceParts.length > 0 && (
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-main)', marginTop: '2px' }}>
+                              {sourceParts.join(' · ')}
+                            </div>
+                          )}
+                          {claim.note && (
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {claim.note}
+                            </div>
+                          )}
+                        </div>
+                        <span className="nv-status-pill neutral">{claim.badgeLabel}</span>
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div style={{ fontSize: '12.5px', color: 'var(--text-subtle)' }}>
-                    No founder-submitted evidence claims recorded.
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
               </div>
-            </details>
+            )}
+
+            {data.entityDetails && (
+              <div className="nv-univ-card" style={{ marginTop: '12px' }}>
+                <div className="nv-univ-card-title">
+                  <span>Entity details</span>
+                  <span className="nv-status-pill neutral">Founder-reported</span>
+                </div>
+                <div className="nv-univ-kv-list">
+                  {data.entityDetails.legalEntityType && (
+                    <div className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">Legal Entity Type</span>
+                      <span className="nv-univ-kv-val">{data.entityDetails.legalEntityType}</span>
+                    </div>
+                  )}
+                  {data.entityDetails.incorporationYear && (
+                    <div className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">Incorporation Year</span>
+                      <span className="nv-univ-kv-val">{data.entityDetails.incorporationYear}</span>
+                    </div>
+                  )}
+                  {data.entityDetails.cinLlpin && (
+                    <div className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">CIN / LLPIN</span>
+                      <span className="nv-univ-kv-val">
+                        {data.entityDetails.cinLlpin.state === 'restricted' ? (
+                          <span className="nv-status-pill locked">Disclosed post-consent</span>
+                        ) : (
+                          data.entityDetails.cinLlpin.displayText
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  {data.entityDetails.gstin && (
+                    <div className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">GSTIN</span>
+                      <span className="nv-univ-kv-val">
+                        {data.entityDetails.gstin.state === 'restricted' ? (
+                          <span className="nv-status-pill locked">Disclosed post-consent</span>
+                        ) : (
+                          data.entityDetails.gstin.displayText
+                        )}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {calculatedMetrics && Object.keys(calculatedMetrics).length > 0 && (
               <details className="nv-film-accordion" style={{ marginTop: '12px' }}>

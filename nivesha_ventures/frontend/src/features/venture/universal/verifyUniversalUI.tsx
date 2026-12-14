@@ -464,4 +464,236 @@ for (const seed of ALL_SEED_VENTURES) {
   }
 }
 
+// 11. R3-1 UI: Section 3 partial redaction shows authorized ₹90 Lakh + locked cells, all-provided hides locks, all-redacted hides ₹ values
+{
+  const redactedMoney = { status: 'REDACTED_PRE_CONSENT', value: null } as any;
+  const r3Partial = makeFixtureVenture({
+    id: 'ven-ui-r3-1-partial',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      annual_financials: [
+        {
+          period: 'FY24',
+          period_type: 'FULL_FY',
+          period_end: '2024-03-31',
+          data_classification: 'HISTORICAL',
+          revenue_inr: { status: 'PROVIDED', value: 9000000 },
+          direct_costs_inr: { status: 'PROVIDED', value: 4500000 },
+          fixed_opex_inr: { status: 'PROVIDED', value: 1800000 },
+          variable_opex_inr: { status: 'PROVIDED', value: 900000 },
+          ebitda_inr: { status: 'PROVIDED', value: 1800000 },
+          interest_expense_inr: { status: 'PROVIDED', value: 200000 },
+          net_profit_inr: redactedMoney,
+          operating_cash_flow_inr: redactedMoney,
+          cogs_inr: redactedMoney,
+        },
+      ],
+      current_position: {
+        cash_and_equivalents_inr: { status: 'PROVIDED', value: 1200000 },
+        total_debt_inr: redactedMoney,
+      },
+    },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+  });
+
+  const partialHtml = renderToStaticMarkup(
+    <UniversalVenturePDP venture={r3Partial} currentUser={null} {...noopHandlers} />
+  );
+  const partialS3 = unescapeHtml(sliceSectionByNumber(partialHtml, 3));
+  assert(partialS3.includes('₹90 Lakh'), 'R3-1 UI: partial S3 shows ₹90 Lakh revenue');
+  assert(partialS3.includes('₹18 Lakh'), 'R3-1 UI: partial S3 shows ₹18 Lakh EBITDA');
+  assert(partialS3.includes('₹12 Lakh'), 'R3-1 UI: partial S3 shows available balance-sheet cash');
+  assert(partialS3.includes('Disclosed post-consent'), 'R3-1 UI: partial S3 shows locked Disclosed post-consent cells');
+  assert(
+    partialS3.includes('Detailed financial statements and balance-sheet disclosures unlock after connection approval.'),
+    'R3-1 UI: partial S3 shows unlock note under table'
+  );
+
+  const r3AllProvided = makeFixtureVenture({
+    id: 'ven-ui-r3-1-available',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      annual_financials: [
+        {
+          period: 'FY24',
+          period_type: 'FULL_FY',
+          period_end: '2024-03-31',
+          data_classification: 'HISTORICAL',
+          revenue_inr: { status: 'PROVIDED', value: 9000000 },
+          direct_costs_inr: { status: 'PROVIDED', value: 4500000 },
+          fixed_opex_inr: { status: 'PROVIDED', value: 1800000 },
+          variable_opex_inr: { status: 'PROVIDED', value: 900000 },
+          ebitda_inr: { status: 'PROVIDED', value: 1800000 },
+          interest_expense_inr: { status: 'PROVIDED', value: 200000 },
+          net_profit_inr: { status: 'PROVIDED', value: 1100000 },
+          operating_cash_flow_inr: { status: 'PROVIDED', value: 1400000 },
+          cogs_inr: { status: 'PROVIDED', value: 4500000 },
+        },
+      ],
+    },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+  });
+  const availableS3 = unescapeHtml(
+    sliceSectionByNumber(
+      renderToStaticMarkup(<UniversalVenturePDP venture={r3AllProvided} currentUser={null} {...noopHandlers} />),
+      3
+    )
+  );
+  assert(availableS3.includes('₹90 Lakh') && availableS3.includes('₹11 Lakh'), 'R3-1 UI: all-provided S3 renders all figures');
+  assert(!availableS3.includes('Disclosed post-consent'), 'R3-1 UI: all-provided S3 has no locked cells');
+
+  const r3AllRedacted = makeFixtureVenture({
+    id: 'ven-ui-r3-1-all-redacted',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      annual_financials: [
+        {
+          period: 'FY24',
+          period_type: 'FULL_FY',
+          period_end: '2024-03-31',
+          data_classification: 'HISTORICAL',
+          revenue_inr: redactedMoney,
+          direct_costs_inr: redactedMoney,
+          fixed_opex_inr: redactedMoney,
+          variable_opex_inr: redactedMoney,
+          ebitda_inr: redactedMoney,
+          interest_expense_inr: redactedMoney,
+          net_profit_inr: redactedMoney,
+          operating_cash_flow_inr: redactedMoney,
+          cogs_inr: redactedMoney,
+        },
+      ],
+    },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+  });
+  const redactedS3 = unescapeHtml(
+    sliceSectionByNumber(
+      renderToStaticMarkup(<UniversalVenturePDP venture={r3AllRedacted} currentUser={null} {...noopHandlers} />),
+      3
+    )
+  );
+  assert(!redactedS3.includes('₹'), 'R3-1 UI: all-redacted S3 contains zero ₹ values');
+  assert(redactedS3.includes('Disclosed post-consent'), 'R3-1 UI: all-redacted S3 renders locked table cells');
+}
+
+// 12. R3-2 & R3-3 UI: Section 14 founder_evidence.claims[] outside <details> + entity_metadata visibility & redaction
+{
+  const r3TrustHtml = renderToStaticMarkup(
+    <UniversalVenturePDP
+      venture={makeFixtureVenture({
+        id: 'ven-ui-r3-2-3',
+        verification_status: 'PARTIALLY_VERIFIED',
+        custom_answers: {
+          schema_version: '2.0',
+          founder_evidence: {
+            claims: [
+              {
+                claim_id: 'c1',
+                claim_key: 'gst_turnover',
+                label: 'Audited FY24 Revenue Certificate',
+                section: 'Business Performance',
+                reporting_period: 'FY24',
+                data_classification: 'HISTORICAL',
+                confidentiality_level: 'AUTHORIZED_INVESTOR',
+                submission_status: 'SUBMITTED',
+                source: 'CA Certificate #441',
+                evidence_ref: 'REF-CA-441',
+                nested: { reviewer_notes: 'UI_SECRET_REVIEWER_NOTE' },
+              },
+              {
+                claim_id: 'c2',
+                label: 'Confidential Evidence Claim (Disclosed Post-Consent)',
+                submission_status: 'REDACTED_PRE_CONSENT',
+                redacted: true,
+                source: 'UI_REDACTED_CLAIM_SOURCE',
+                evidence_ref: 'UI_REDACTED_CLAIM_REF',
+                note: 'Unlocks post consent.',
+              },
+              {
+                claim_id: 'c3',
+                label: 'Founder Self-Marked Verified Claim',
+                status: 'VERIFIED',
+                source: 'Internal Deck',
+              },
+            ],
+          },
+          entity_metadata: {
+            legal_entity_type: 'Private Limited',
+            incorporation_year: 2020,
+            cin_llpin: 'U12345KA2020PTC000000',
+            gstin: '29ABCDE1234F1Z5',
+          },
+        },
+        operating_track_record: { schema_version: '2.0' },
+        growth_plan: { schema_version: '2.0' },
+        continuity_plan: { schema_version: '2.0' },
+      })}
+      currentUser={null}
+      {...noopHandlers}
+    />
+  );
+
+  const s1Html = unescapeHtml(sliceSectionByNumber(r3TrustHtml, 1));
+  assert(!s1Html.includes('U12345KA2020PTC000000') && !s1Html.includes('29ABCDE1234F1Z5'), 'R3-3 UI: no CIN/GSTIN in Section 1');
+
+  const s14Html = sliceSectionByNumber(r3TrustHtml, 14);
+  const s14Plain = unescapeHtml(s14Html);
+  const s14OutsideDetails = unescapeHtml(s14Html.replace(/<details[\s\S]*?<\/details>/g, ''));
+
+  assert(s14OutsideDetails.includes('Founder-submitted evidence'), 'R3-2 UI: Founder-submitted evidence heading visible outside <details>');
+  assert(s14OutsideDetails.includes('Audited FY24 Revenue Certificate'), 'R3-2 UI: authorized claim label outside <details>');
+  assert(s14OutsideDetails.includes('CA Certificate #441'), 'R3-2 UI: authorized claim source outside <details>');
+  assert(s14OutsideDetails.includes('REF-CA-441'), 'R3-2 UI: authorized claim ref outside <details>');
+  assert(s14OutsideDetails.includes('Confidential Evidence Claim (Disclosed Post-Consent)'), 'R3-2 UI: redacted stub label rendered');
+  assert(s14OutsideDetails.includes('Unlocks post consent.'), 'R3-2 UI: redacted stub note rendered');
+  assert(!s14Plain.includes('UI_REDACTED_CLAIM_SOURCE') && !s14Plain.includes('UI_REDACTED_CLAIM_REF'), 'R3-2 UI: redacted stub never shows source/ref');
+  assert(!s14Plain.includes('UI_SECRET_REVIEWER_NOTE'), 'R3-2 UI: nested reviewer_notes never rendered');
+
+  const claimsBlockStart = s14Html.indexOf('Founder-submitted evidence');
+  const entityBlockStart = s14Html.indexOf('Entity details');
+  assert(claimsBlockStart !== -1 && entityBlockStart !== -1, 'R3-2/R3-3 UI: both blocks present in Section 14');
+  const claimsBlockHtml = s14Html.slice(claimsBlockStart, entityBlockStart);
+  assert(!claimsBlockHtml.includes('nv-status-pill verified'), 'R3-2 UI: founder claim status=VERIFIED never gets verified tone class');
+  assert(claimsBlockHtml.includes('Founder-reported'), 'R3-2 UI: founder claims carry Founder-reported badge');
+
+  assert(s14OutsideDetails.includes('U12345KA2020PTC000000'), 'R3-3 UI: CIN shown in Entity details');
+  assert(s14OutsideDetails.includes('29ABCDE1234F1Z5'), 'R3-3 UI: GSTIN shown in Entity details');
+
+  // Empty claims -> no list, and redacted CIN/GSTIN -> Disclosed post-consent with zero CIN pattern
+  const r3RedactedEntityHtml = renderToStaticMarkup(
+    <UniversalVenturePDP
+      venture={makeFixtureVenture({
+        id: 'ven-ui-r3-redacted-entity',
+        custom_answers: {
+          schema_version: '2.0',
+          founder_evidence: { claims: [] },
+          entity_metadata: {
+            legal_entity_type: 'Private Limited',
+            incorporation_year: 2020,
+            cin_llpin: null,
+            gstin: null,
+            cin_llpin_redacted: true,
+            gstin_redacted: true,
+          },
+        },
+        operating_track_record: { schema_version: '2.0' },
+        growth_plan: { schema_version: '2.0' },
+        continuity_plan: { schema_version: '2.0' },
+      })}
+      currentUser={null}
+      {...noopHandlers}
+    />
+  );
+  const redactedEntityPlain = unescapeHtml(sliceSectionByNumber(r3RedactedEntityHtml, 14));
+  assert(!redactedEntityPlain.includes('Founder-submitted evidence'), 'R3-2 UI: no claims -> no list rendered');
+  assert(redactedEntityPlain.includes('Entity details') && redactedEntityPlain.includes('Disclosed post-consent'), 'R3-3 UI: redacted CIN/GSTIN shows Disclosed post-consent');
+  assert(!/[UL]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}/.test(unescapeHtml(r3RedactedEntityHtml)), 'R3-3 UI: no CIN pattern anywhere in page HTML when redacted');
+}
+
 console.log('verifyUniversalUI: ALL UI CHECKS PASSED');
