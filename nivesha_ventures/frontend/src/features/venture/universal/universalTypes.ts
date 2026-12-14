@@ -94,6 +94,7 @@ export interface MyMoneySimulationOutput {
   ipRightsText?: string | null;
   mismatchFlag?: string | null;
   investorBenefits: InvestorBenefitItem[];
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface GalleryMediaItem {
@@ -160,9 +161,15 @@ export interface BusinessPerformanceData {
     shareholdersEquity: ResolvedMoneyDisplay;
     workingCapitalRequirement: ResolvedMoneyDisplay;
     contingentLiabilitiesNote?: string | null;
+    contingentLiabilitiesRedacted: boolean;
+    contingentLiabilitiesRestrictedLabel?: string | null;
     debtScheduleRedacted: boolean;
+    debtScheduleRestrictedLabel?: string | null;
   };
   calculatedMetrics: Record<string, CalculatedMetricItem>;
+  hasRestrictedDisclosures: boolean;
+  hasPostConsentDisclosures: boolean;
+  hasReviewerRestrictedDisclosures: boolean;
   legacySnapshot: LegacyPerformanceSnapshot | null;
 }
 
@@ -215,6 +222,7 @@ export interface CapitalCompositionData {
     redacted: boolean;
     rows: Array<Record<string, any>>;
   };
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface UseOfFundsData {
@@ -242,6 +250,7 @@ export interface UseOfFundsData {
   };
   deploymentTimelineMonths?: number | null;
   legacyProseSummary?: string | null;
+  legacyResidualNote?: string | null;
 }
 
 export interface FollowYourMoneyData {
@@ -332,6 +341,7 @@ export interface BusinessReadinessData {
   readinessItems: SectorReadinessItem[];
   pendingRegulatoryApprovals: RegulatoryApprovalItem[];
   usesGeneralDiligenceFallback: boolean;
+  legacySnapshot?: LegacySnapshotBlock | null;
 }
 
 export interface InvestorRightsAndExitData {
@@ -348,6 +358,35 @@ export interface InvestorRightsAndExitData {
   legacySnapshot?: LegacySnapshotBlock | null;
 }
 
+export interface FounderEvidenceClaimView {
+  id: string;
+  claimKey: string | null;
+  label: string;
+  section: string | null;
+  reportingPeriod: string | null;
+  dataClassification: string | null;
+  submissionStatus: string;
+  confidentialityLevel: string | null;
+  source: string | null;
+  evidenceRef: string | null;
+  note: string | null;
+  redacted: boolean;
+  badgeLabel: 'Founder-reported';
+}
+
+export interface EntityIdentifierField {
+  state: 'available' | 'restricted';
+  value: string | null;
+  displayText: string;
+}
+
+export interface EntityDetailsData {
+  legalEntityType: string | null;
+  incorporationYear: string | null;
+  cinLlpin: EntityIdentifierField | null;
+  gstin: EntityIdentifierField | null;
+}
+
 export interface TrustEvidenceAndRisksData {
   verificationBadge: TrustBadgeSpec;
   diligenceFindings: Array<{
@@ -359,6 +398,8 @@ export interface TrustEvidenceAndRisksData {
     claim: NormalizedFounderClaim;
     badge: TrustBadgeSpec & { subLabel?: string };
   }>;
+  founderEvidenceClaims: FounderEvidenceClaimView[];
+  entityDetails: EntityDetailsData | null;
   riskRegister: RiskRegisterItem[];
   legalDisputes: {
     pendingLitigationState: { state: 'available' | 'missing'; label: string };

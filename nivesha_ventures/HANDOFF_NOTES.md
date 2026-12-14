@@ -105,3 +105,4 @@
 
 ## Founder-side dependencies
 - **schema_version stamping (needed by the investor page):** The investor page decides whether a venture uses the v2 data contract by looking for `schema_version: "2.0"` on `operating_track_record`, `growth_plan`, `continuity_plan` or `custom_answers`. The founder save path currently stamps `"2.0"` only on the calculated metrics, which no longer counts. When the Story Builder saves v2 content, it must write `schema_version: "2.0"` into each of those containers it writes. Without this, a new v2 venture is treated as legacy: canonical sections still render, but legacy fallbacks may also run.
+- **Preview flags (Part 2B):** `FounderVenturePreview` should pass `isPreviewMode`, `isPreviewSimulation` and `previewAudience` to `VenturePDPView`. They are optional props, forwarded to `UniversalVenturePDP`. Until then the page renders in normal mode inside the preview, with the existing preview notices handled by the callbacks.

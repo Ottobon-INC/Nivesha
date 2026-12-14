@@ -22,18 +22,28 @@ import { evaluateEquityParticipation } from './adapters/equity';
 import { evaluateHybridParticipation } from './adapters/hybrid';
 import {
   evaluateLegacyV1Arrangement,
+  extractLegacyArrangementSnapshot,
+  extractLegacyCapitalSnapshot,
   extractLegacyMarketSnapshot,
   extractLegacyPerformanceSnapshot,
+  extractLegacyReadinessSnapshot,
   extractLegacyRevenueSnapshot,
   extractLegacyRightsSnapshot,
   extractLegacyTeamSnapshot,
   extractLegacyTrustSnapshot,
-  parseLegacyUseOfCapitalItems,
+  parseLegacyUseOfCapitalWithResidual,
 } from './adapters/legacyV1';
-import { evaluatePartialBuyoutParticipation } from './adapters/partialBuyout';
+import {
+  isLegacySectionBlocked,
+  RESTRICTED_REVIEWER_SUBKEYS,
+} from './legacyFieldMap';
+import {
+  evaluatePartialBuyoutParticipation,
+} from './adapters/partialBuyout';
 import { evaluateRevenueShareParticipation } from './adapters/revenueShare';
-import { makeDisabledMyMoney, resolveTicketBounds } from './adapters/sharedAdapterHelpers';
+import { isRedactedValue, makeDisabledMyMoney, resolveTicketBounds } from './adapters/sharedAdapterHelpers';
 import { evaluateUnitsParticipation, isUnitModeEligible } from './adapters/units';
+import { getRestrictionLabel } from './components/universalDisplayUtils';
 import { normalizeRevenueChannelStatus } from './universalSelection';
 import type {
   BuildUniversalVentureOptions,
@@ -43,7 +53,10 @@ import type {
   ConnectWithFounderData,
   FollowYourMoneyData,
   FounderAndTeamData,
+  FounderEvidenceClaimView,
   GalleryMediaItem,
+  EntityDetailsData,
+  EntityIdentifierField,
   InvestorCompatibilityData,
   InvestorRightsAndExitData,
   MarketAndGrowthData,
@@ -61,14 +74,11 @@ import type {
 
 const MAX_GALLERY_IMAGES = 6;
 
-const RESTRICTED_REVIEWER_SUBKEYS = new Set([
-  'internal_notes',
-  'reviewer_notes',
-  'working_papers',
-  'restricted_evidence',
-  'private_notes',
-  'internal_assessment',
-]);
+function asRecord(val: unknown): Record<string, any> {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, any>)
+    : {};
+}
 
 /**
  * Defense-in-depth mirror of backend `strip_restricted_reviewer_subfields`:
@@ -232,11 +242,16 @@ function resolveIndustryReadiness(venture: VentureDetail): BusinessReadinessData
     : [];
 
   const readinessItems = Array.isArray(items) ? items : [];
+  const legacyReadinessSnapshot =
+    readinessItems.length === 0 && approvals.length === 0
+      ? extractLegacyReadinessSnapshot(venture)
+      : null;
   return {
     sectorKey: matchedKey || venture.sector || 'General',
     readinessItems,
     pendingRegulatoryApprovals: approvals,
     usesGeneralDiligenceFallback: readinessItems.length === 0,
+    legacySnapshot: legacyReadinessSnapshot,
   };
 }
 
@@ -322,6 +337,29 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 3: Business Performance & Financials ──
+  const getRedactedFieldLevel = (raw: unknown): 'REVIEWER' | 'POST_CONSENT' | null => {
+    if (!isRedactedValue(raw)) return null;
+    const obj = asRecord(raw);
+    const level = obj.confidentiality ?? obj.confidentiality_level;
+    return String(level || '').trim().toUpperCase() === 'RESTRICTED_REVIEWER'
+      ? 'REVIEWER'
+      : 'POST_CONSENT';
+  };
+
+  const resolvePerfMoneyField = (raw: unknown, opts?: { isProjection?: boolean }) => {
+    if (isRedactedValue(raw)) {
+      const obj = asRecord(raw);
+      const restriction = getRestrictionLabel(obj.confidentiality ?? obj.confidentiality_level);
+      return {
+        state: 'restricted' as const,
+        displayText: restriction.pill,
+        numericValue: null,
+        provenance: restrictedProv,
+      };
+    }
+    return resolveMoneyFieldDisplay(raw as any, opts);
+  };
+
   const rawPeriods =
     venture.financial_records && 'periods' in venture.financial_records
       ? Array.isArray(venture.financial_records.periods)
@@ -336,19 +374,40 @@ export function buildUniversalVentureModel(
       period: String(p.period || ''),
       periodType: String(p.period_type || 'FULL_FY'),
       dataClassification: String(p.data_classification || 'HISTORICAL'),
-      revenue: resolveMoneyFieldDisplay(p.revenue_inr, { isProjection: isProj }),
-      ebitda: resolveMoneyFieldDisplay(p.ebitda_inr, { isProjection: isProj }),
-      netProfit: resolveMoneyFieldDisplay(p.net_profit_inr, { isProjection: isProj }),
-      operatingCashFlow: resolveMoneyFieldDisplay(p.operating_cash_flow_inr, { isProjection: isProj }),
+      revenue: resolvePerfMoneyField(p.revenue_inr, { isProjection: isProj }),
+      ebitda: resolvePerfMoneyField(p.ebitda_inr, { isProjection: isProj }),
+      netProfit: resolvePerfMoneyField(p.net_profit_inr, { isProjection: isProj }),
+      operatingCashFlow: resolvePerfMoneyField(p.operating_cash_flow_inr, { isProjection: isProj }),
     };
   });
 
-  const cp = venture.operating_track_record?.current_position || {};
+  const cp = asRecord(venture.operating_track_record?.current_position);
   const debtSchedRedacted = Boolean(
     cp.scheduled_debt_repayments?.redacted ||
       String(cp.scheduled_debt_repayments?.status || '') === 'REDACTED_PRE_CONSENT'
   );
-  const contingentAmt = resolveMoneyFieldDisplay(cp.contingent_liabilities?.amount_inr);
+  const debtScheduleRestrictedLabel = debtSchedRedacted
+    ? getRestrictionLabel(cp.scheduled_debt_repayments?.confidentiality).pill
+    : null;
+  const contingentObjRedacted = isRedactedValue(cp.contingent_liabilities);
+  const contingentAmt = resolvePerfMoneyField(cp.contingent_liabilities?.amount_inr);
+  const contingentRedacted = contingentObjRedacted || contingentAmt.state === 'restricted';
+  const contingentLiabilitiesRestrictedLabel = contingentObjRedacted
+    ? getRestrictionLabel(cp.contingent_liabilities?.confidentiality).pill
+    : contingentAmt.state === 'restricted'
+      ? contingentAmt.displayText
+      : null;
+  const contingentLiabilitiesNote = contingentObjRedacted
+    ? null
+    : cp.contingent_liabilities?.has_contingent_liabilities === false
+      ? 'None reported (Founder-reported)'
+      : cp.contingent_liabilities?.has_contingent_liabilities === true
+        ? contingentAmt.state === 'restricted'
+          ? cp.contingent_liabilities?.description
+            ? `${contingentAmt.displayText} — ${cp.contingent_liabilities.description}`
+            : null
+          : `${contingentAmt.displayText}${cp.contingent_liabilities?.description ? ` — ${cp.contingent_liabilities.description}` : ''}`
+        : null;
   const legacySnapshot = periods.length === 0 ? extractLegacyPerformanceSnapshot(venture) : null;
 
   const perfCalcMetrics = pickCalculatedMetrics(venture, [
@@ -372,21 +431,78 @@ export function buildUniversalVentureModel(
     'CALC-09',
   ]);
 
-  const hasAnyRedactedPerf =
-    debtSchedRedacted ||
-    periods.some(
-      (p: BusinessPerformanceData['periods'][number]) =>
-        p.revenue.state === 'restricted' ||
-        p.ebitda.state === 'restricted' ||
-        p.netProfit.state === 'restricted' ||
-        p.operatingCashFlow.state === 'restricted'
+  const cashAndEquivalents = resolvePerfMoneyField(cp.cash_and_equivalents_inr);
+  const currentAssets = resolvePerfMoneyField(cp.current_assets_inr);
+  const currentLiabilities = resolvePerfMoneyField(cp.current_liabilities_inr);
+  const totalDebt = resolvePerfMoneyField(cp.total_debt_inr);
+  const shareholdersEquity = resolvePerfMoneyField(cp.shareholders_equity_inr);
+  const workingCapitalRequirement = resolvePerfMoneyField(cp.working_capital_requirement_inr);
+  const posFields = [
+    cashAndEquivalents,
+    currentAssets,
+    currentLiabilities,
+    totalDebt,
+    shareholdersEquity,
+    workingCapitalRequirement,
+  ];
+  const rawPosItems: unknown[] = [
+    cp.cash_and_equivalents_inr,
+    cp.current_assets_inr,
+    cp.current_liabilities_inr,
+    cp.total_debt_inr,
+    cp.shareholders_equity_inr,
+    cp.working_capital_requirement_inr,
+    debtSchedRedacted ? cp.scheduled_debt_repayments : null,
+    contingentObjRedacted ? cp.contingent_liabilities : cp.contingent_liabilities?.amount_inr,
+  ];
+
+  const periodHasAvailable = periods.some(
+    (p: BusinessPerformanceData['periods'][number]) =>
+      p.revenue.state === 'available' ||
+      p.ebitda.state === 'available' ||
+      p.netProfit.state === 'available' ||
+      p.operatingCashFlow.state === 'available'
+  );
+  const periodRedactedLevels = rawPeriods.flatMap((rawP: unknown) =>
+    Object.values(asRecord(rawP))
+      .map(getRedactedFieldLevel)
+      .filter((lvl): lvl is 'REVIEWER' | 'POST_CONSENT' => lvl !== null)
+  );
+  const posRedactedLevels = rawPosItems
+    .map(getRedactedFieldLevel)
+    .filter((lvl): lvl is 'REVIEWER' | 'POST_CONSENT' => lvl !== null);
+  const calcRedactedLevels = Object.values(perfCalcMetrics)
+    .filter((m) => m.status === 'REDACTED_PRE_CONSENT')
+    .map((m) =>
+      String(m.confidentiality || '').trim().toUpperCase() === 'RESTRICTED_REVIEWER'
+        ? ('REVIEWER' as const)
+        : ('POST_CONSENT' as const)
     );
+  const allRedactedLevels = [...periodRedactedLevels, ...posRedactedLevels, ...calcRedactedLevels];
+
+  const posHasAvailable =
+    posFields.some((f) => f.state === 'available') ||
+    (!contingentRedacted &&
+      (cp.contingent_liabilities?.has_contingent_liabilities === false ||
+        (cp.contingent_liabilities?.has_contingent_liabilities === true &&
+          contingentAmt.state === 'available')));
+
+  const calcHasAvailable = Object.values(perfCalcMetrics).some((m) => m.status === 'COMPUTED');
+  const legacyHasAvailable = Boolean(legacySnapshot && legacySnapshot.items.length > 0);
+
+  const hasAnyAvailablePerf =
+    periodHasAvailable || posHasAvailable || calcHasAvailable || legacyHasAvailable;
+  const hasPostConsentDisclosures = allRedactedLevels.some((l) => l === 'POST_CONSENT');
+  const hasReviewerRestrictedDisclosures = allRedactedLevels.some((l) => l === 'REVIEWER');
+  const hasAnyRedactedPerf = hasPostConsentDisclosures || hasReviewerRestrictedDisclosures;
 
   const s3Status: SectionStatus = hasAnyRedactedPerf
-    ? 'restricted'
+    ? hasAnyAvailablePerf
+      ? 'partial'
+      : 'restricted'
     : periods.length > 0
       ? 'available'
-      : legacySnapshot
+      : legacySnapshot || posHasAvailable || calcHasAvailable
         ? 'partial'
         : 'missing';
 
@@ -394,21 +510,22 @@ export function buildUniversalVentureModel(
     periods,
     currentPosition: {
       asOfDate: cp.as_of_date ?? null,
-      cashAndEquivalents: resolveMoneyFieldDisplay(cp.cash_and_equivalents_inr),
-      currentAssets: resolveMoneyFieldDisplay(cp.current_assets_inr),
-      currentLiabilities: resolveMoneyFieldDisplay(cp.current_liabilities_inr),
-      totalDebt: resolveMoneyFieldDisplay(cp.total_debt_inr),
-      shareholdersEquity: resolveMoneyFieldDisplay(cp.shareholders_equity_inr),
-      workingCapitalRequirement: resolveMoneyFieldDisplay(cp.working_capital_requirement_inr),
-      contingentLiabilitiesNote:
-        cp.contingent_liabilities?.has_contingent_liabilities === false
-          ? 'None reported (Founder-reported)'
-          : cp.contingent_liabilities?.has_contingent_liabilities === true
-            ? `${contingentAmt.displayText}${cp.contingent_liabilities?.description ? ` — ${cp.contingent_liabilities.description}` : ''}`
-            : null,
+      cashAndEquivalents,
+      currentAssets,
+      currentLiabilities,
+      totalDebt,
+      shareholdersEquity,
+      workingCapitalRequirement,
+      contingentLiabilitiesNote,
+      contingentLiabilitiesRedacted: contingentRedacted,
+      contingentLiabilitiesRestrictedLabel,
       debtScheduleRedacted: debtSchedRedacted,
+      debtScheduleRestrictedLabel,
     },
     calculatedMetrics: perfCalcMetrics,
+    hasRestrictedDisclosures: hasAnyRedactedPerf,
+    hasPostConsentDisclosures,
+    hasReviewerRestrictedDisclosures,
     legacySnapshot,
   };
   const s3: UniversalSectionEnvelope<BusinessPerformanceData> = {
@@ -417,19 +534,27 @@ export function buildUniversalVentureModel(
     chapter: 'OVERVIEW',
     title: 'Business Performance & Financials',
     status: s3Status,
-    provenance: hasAnyRedactedPerf
-      ? restrictedProv
-      : periods.length > 0 || legacySnapshot
-        ? founderProv
-        : missingProv,
+    provenance:
+      hasAnyRedactedPerf && !hasAnyAvailablePerf
+        ? restrictedProv
+        : periods.length > 0 || legacySnapshot || hasAnyAvailablePerf
+          ? founderProv
+          : missingProv,
     data: perfData,
   };
 
   // ── Section 4: Market & Growth Outlook ──
-  const gp = venture.growth_plan || {};
-  const mm = gp.market_model || {};
-  const gd = gp.growth_drivers || {};
-  const scenariosRedacted = Boolean(gd.scenarios?.redacted || (gp as any).scenarios_redacted);
+  const gp = asRecord(venture.growth_plan);
+  const rawMm = gp.market_model;
+  const rawGd = gp.growth_drivers;
+  const mm = asRecord(rawMm);
+  const gd = asRecord(rawGd);
+  const scenariosRedacted = Boolean(
+    gd.scenarios?.redacted ||
+      gp.scenarios_redacted ||
+      isRedactedValue(rawMm) ||
+      isRedactedValue(rawGd)
+  );
   const rawComps = Array.isArray(mm.comparables) ? mm.comparables : [];
   const comparables = rawComps.map((c) => ({
     ...c,
@@ -512,8 +637,9 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 5: Capital Composition (Verbal Commitments EXCLUDED from Secured) ──
-  const capVal: CapitalAndValuationData = venture.arrangement_details?.capital_and_valuation || {};
-  const mix = capVal.funding_mix || {};
+  const rawCapVal = (venture.arrangement_details as any)?.capital_and_valuation;
+  const capVal = asRecord(rawCapVal) as CapitalAndValuationData;
+  const mix = asRecord(capVal.funding_mix);
   const cashRec = resolveMoneyFieldDisplay(mix.cash_received_inr);
   const signedComm = resolveMoneyFieldDisplay(mix.signed_commitments_inr);
   const verbalComm = resolveMoneyFieldDisplay(mix.verbal_commitments_inr);
@@ -621,7 +747,7 @@ export function buildUniversalVentureModel(
         ? calcProv
         : missingProv;
 
-  const capTableRedacted = Boolean(capVal.cap_table_redacted);
+  const capTableRedacted = Boolean(capVal.cap_table_redacted || isRedactedValue(rawCapVal));
   const s5Restricted =
     capTableRedacted ||
     disclosureState === 'restricted' ||
@@ -669,6 +795,7 @@ export function buildUniversalVentureModel(
       redacted: capTableRedacted,
       rows: capTableRedacted || !Array.isArray(capVal.cap_table) ? [] : capVal.cap_table,
     },
+    legacySnapshot: s5Restricted ? null : extractLegacyCapitalSnapshot(venture),
   };
   const s5: UniversalSectionEnvelope<CapitalCompositionData> = {
     id: 'capital_composition',
@@ -691,13 +818,20 @@ export function buildUniversalVentureModel(
         timingMonth: a.timing_month ?? null,
       }))
     : [];
-  const legacyAllocation = v2Allocation.length === 0 ? parseLegacyUseOfCapitalItems(venture) : [];
+  const legacyAllocationParsed =
+    v2Allocation.length === 0
+      ? parseLegacyUseOfCapitalWithResidual(venture)
+      : { items: [], residualNote: null };
+  const legacyAllocation = legacyAllocationParsed.items;
   const allocationItems = v2Allocation.length > 0 ? v2Allocation : legacyAllocation;
   const partialRedacted = Boolean(capVal.partial_funding_redacted);
   const milestonesRedacted = Boolean(capVal.deployment_milestones_redacted);
   const s6Restricted = partialRedacted || milestonesRedacted;
+  const s6Blocked = isLegacySectionBlocked(venture, [
+    'arrangement_details.capital_and_valuation.capital_allocation_items',
+  ]);
   const rawLegacyUseProse =
-    !isV2 && !Array.isArray(capVal.capital_allocation_items) && !s6Restricted
+    !s6Blocked && !s6Restricted
       ? [
           (venture.arrangement_details as any)?.use_of_capital,
           capVal.use_of_proceeds_summary,
@@ -711,6 +845,7 @@ export function buildUniversalVentureModel(
     estimatedFromLegacy:
       v2Allocation.length === 0 && (legacyAllocation.length > 0 || Boolean(rawLegacyUseProse)),
     legacyProseSummary: rawLegacyUseProse,
+    legacyResidualNote: legacyAllocationParsed.residualNote,
     contingencyAllocation: resolveMoneyFieldDisplay(capVal.contingency_allocation_inr),
     partialFundingStrategy: {
       redacted: partialRedacted,
@@ -754,35 +889,57 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 7: Interactive "My Money" Simulation ──
-  const myMoney = selectMyMoneySimulation(venture, options);
+  const baseMyMoney = selectMyMoneySimulation(venture, options);
+  const myMoneyLegacySnapshot =
+    baseMyMoney.provenance.kind !== 'RESTRICTED'
+      ? extractLegacyArrangementSnapshot(venture, baseMyMoney.summaryLines)
+      : null;
+  const myMoney: MyMoneySimulationOutput = {
+    ...baseMyMoney,
+    legacySnapshot: myMoneyLegacySnapshot,
+  };
   const s7Status: SectionStatus =
     myMoney.provenance.kind === 'RESTRICTED'
       ? 'restricted'
       : myMoney.calculationEnabled
         ? 'available'
-        : myMoney.summaryLines.length > 0 || Boolean(myMoney.tranches?.length) || Boolean(myMoney.mismatchFlag)
+        : myMoney.summaryLines.length > 0 ||
+            Boolean(myMoney.tranches?.length) ||
+            Boolean(myMoney.mismatchFlag) ||
+            Boolean(myMoneyLegacySnapshot)
           ? 'partial'
           : 'missing';
+  const s7Provenance =
+    myMoney.provenance.kind === 'MISSING' && myMoneyLegacySnapshot
+      ? founderProv
+      : myMoney.provenance;
   const s7: UniversalSectionEnvelope<MyMoneySimulationOutput> = {
     id: 'interactive_my_money',
     number: 7,
     chapter: 'MY_MONEY',
     title: 'Interactive Participation ("My Money")',
     status: s7Status,
-    provenance: myMoney.provenance,
+    provenance: s7Provenance,
     statusReason: myMoney.disabledReason ?? myMoney.mismatchFlag ?? undefined,
     data: myMoney,
   };
 
   // ── Section 8: Follow Your Money (Payout Mechanics & Priority) ──
-  const rets = venture.arrangement_details?.returns || {};
-  const pDefs = rets.payout_definitions || {};
-  const pTime = rets.payout_timeline || {};
-  const addObl = rets.additional_capital_obligations || {};
+  const rawRets = (venture.arrangement_details as any)?.returns;
+  const rets = asRecord(rawRets);
+  const pDefs = asRecord(rets.payout_definitions);
+  const pTime = asRecord(rets.payout_timeline);
+  const addObl = asRecord(rets.additional_capital_obligations);
   const addOblRedacted = Boolean(
-    addObl.redacted || String(addObl.amount_inr?.status || '') === 'REDACTED_PRE_CONSENT'
+    isRedactedValue(rawRets) ||
+      addObl.redacted ||
+      String(addObl.amount_inr?.status || '') === 'REDACTED_PRE_CONSENT'
   );
-  const arrRaw = (venture.arrangement_details || {}) as Record<string, any>;
+  const arrRaw = asRecord(venture.arrangement_details);
+  const s8ReturnsBlocked = isLegacySectionBlocked(venture, [
+    'arrangement_details.returns.payout_definitions.priority_order',
+    'arrangement_details.returns.waterfall_recovery_order',
+  ]);
   const followData: FollowYourMoneyData = {
     payoutDefinitions: {
       eligiblePoolDefinition: pDefs.eligible_pool_definition ?? null,
@@ -798,8 +955,8 @@ export function buildUniversalVentureModel(
       'priority_order' in pDefs
         ? (pDefs.priority_order ?? null)
         : 'waterfall_recovery_order' in rets
-          ? ((rets as any).waterfall_recovery_order ?? null)
-          : !isV2 && 'waterfall_recovery_order' in arrRaw
+          ? (rets.waterfall_recovery_order ?? null)
+          : !s8ReturnsBlocked && 'waterfall_recovery_order' in arrRaw
             ? (arrRaw.waterfall_recovery_order ?? null)
             : null,
     additionalCapitalObligations: {
@@ -811,8 +968,9 @@ export function buildUniversalVentureModel(
     },
     repaymentConflictNote:
       'repayment_conflict_note' in rets
-        ? ((rets as any).repayment_conflict_note ?? null)
-        : !isV2 && 'repayment_conflict_note' in arrRaw
+        ? (rets.repayment_conflict_note ?? null)
+        : !isLegacySectionBlocked(venture, ['arrangement_details.returns.repayment_conflict_note']) &&
+            'repayment_conflict_note' in arrRaw
           ? (arrRaw.repayment_conflict_note ?? null)
           : null,
   };
@@ -834,12 +992,18 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 9: Revenue Ecosystem ──
+  const s9Blocked = isLegacySectionBlocked(venture, [
+    'growth_plan.market_model.revenue_breakdown',
+    'arrangement_details.planned_revenue_channels',
+  ]);
   const revItems =
     'revenue_breakdown' in mm
       ? Array.isArray(mm.revenue_breakdown)
         ? mm.revenue_breakdown
         : []
-      : venture.operating_track_record?.product_lines || [];
+      : !s9Blocked
+        ? venture.operating_track_record?.product_lines || []
+        : [];
   const revBreakdown = revItems.map((pl) => ({
     name: pl.name,
     annualRevenueINR: typeof pl.annual_revenue_inr === 'number' ? pl.annual_revenue_inr : null,
@@ -879,7 +1043,7 @@ export function buildUniversalVentureModel(
     customerConcentration:
       'customer_concentration' in mm
         ? mm.customer_concentration
-        : !isV2
+        : !s9Blocked
           ? venture.operating_track_record?.top_customers_summary
           : undefined,
     plannedChannels,
@@ -906,7 +1070,7 @@ export function buildUniversalVentureModel(
     'CALC-12',
     'CALC-13',
   ]);
-  const downsideRedacted = Boolean((rets as any).downside_redacted);
+  const downsideRedacted = Boolean(rets.downside_redacted || isRedactedValue(rawRets));
   const returnsDownsideData: ReturnsAndDownsideData = {
     calculatedReturnMetrics: returnCalc,
     returnAssumptions: rets.return_assumptions ?? null,
@@ -914,14 +1078,15 @@ export function buildUniversalVentureModel(
     payoutFrequency:
       'payout_frequency' in rets
         ? (rets.payout_frequency ?? null)
-        : !isV2 && venture.arrangement_details && 'payout_frequency' in venture.arrangement_details
-          ? (venture.arrangement_details.payout_frequency ?? null)
+        : !isLegacySectionBlocked(venture, ['arrangement_details.returns.payout_frequency']) &&
+            'payout_frequency' in arrRaw
+          ? (arrRaw.payout_frequency ?? null)
           : null,
     downsideAssumptions: downsideRedacted
       ? null
-      : gd.scenarios?.downside && 'assumptions' in gd.scenarios.downside
+      : gd.scenarios?.downside && typeof gd.scenarios.downside === 'object' && 'assumptions' in gd.scenarios.downside
         ? (gd.scenarios.downside.assumptions ?? null)
-        : ((rets as any).downside_assumptions ?? null),
+        : (rets.downside_assumptions ?? null),
     downsideRedacted,
   };
   const hasReturnsContent =
@@ -939,7 +1104,7 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 11: Founder, Team & Governance ──
-  const fg = venture.continuity_plan?.founder_governance || {};
+  const fg = asRecord(venture.continuity_plan?.founder_governance);
   const execItems = Array.isArray(fg.execution_history?.items) ? fg.execution_history!.items! : [];
   const ownerRedacted = Boolean((fg as any).founder_ownership_redacted);
   const ownerVal =
@@ -952,7 +1117,7 @@ export function buildUniversalVentureModel(
     founderTitle: venture.founder_title ?? null,
     industryExperienceYears:
       typeof fg.industry_experience_years === 'number' ? fg.industry_experience_years : null,
-    executionHistory: execItems.map((it) => ({
+    executionHistory: execItems.map((it: any) => ({
       projectOrBusiness: it.project_or_business,
       role: it.role,
       period: it.year_or_period || it.period,
@@ -977,7 +1142,7 @@ export function buildUniversalVentureModel(
           ? fg.management_team.is_solo_operator
           : null,
       members: Array.isArray(fg.management_team?.members)
-        ? fg.management_team!.members!.map((m) => ({
+        ? fg.management_team!.members!.map((m: any) => ({
             name: m.name,
             role: m.role,
             responsibilities: m.responsibilities,
@@ -1022,8 +1187,13 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 13: Investor Rights & Exit Path ──
-  const gre = story.governance_risk_exit || {};
-  const exitCondRedacted = Boolean(gre.exit_conditions_redacted || (gre as any).exit_conditions_and_dependencies === 'REDACTED_PRE_CONSENT');
+  const rawGre = (story as any).governance_risk_exit;
+  const gre = asRecord(rawGre);
+  const exitCondRedacted = Boolean(
+    isRedactedValue(rawGre) ||
+      gre.exit_conditions_redacted ||
+      gre.exit_conditions_and_dependencies === 'REDACTED_PRE_CONSENT'
+  );
   const rightsData: InvestorRightsAndExitData = {
     reportingFrequency: gre.investor_reporting_frequency ?? null,
     updateCadence: (fg as any).update_cadence ?? null,
@@ -1124,10 +1294,129 @@ export function buildUniversalVentureModel(
     label,
     badge: getReviewerFindingBadge(ddf[key] || brief[key]),
   }));
-  const claims = extractFounderSubmittedClaims(venture).map((claim) => ({
+  const rawStrippedClaims = Array.isArray(venture.custom_answers?.founder_evidence?.claims)
+    ? stripRestrictedReviewerSubfieldsDeep(venture.custom_answers!.founder_evidence!.claims!).map((c) => {
+        const rawStatusUpper = String(c.submission_status || c.status || '').toUpperCase();
+        const isRedacted = Boolean(c.redacted) || rawStatusUpper === 'REDACTED_PRE_CONSENT';
+        return isRedacted ? { ...c, source: null, evidence_ref: null } : c;
+      })
+    : [];
+  const strippedVentureForClaims: VentureDetail =
+    rawStrippedClaims.length > 0
+      ? {
+          ...venture,
+          custom_answers: {
+            ...(venture.custom_answers || {}),
+            founder_evidence: {
+              ...(venture.custom_answers?.founder_evidence || {}),
+              claims: rawStrippedClaims,
+            },
+          },
+        }
+      : venture;
+  const claims = extractFounderSubmittedClaims(strippedVentureForClaims).map((claim) => ({
     claim,
     badge: getFounderClaimBadge(claim),
   }));
+  const founderEvidenceClaims: FounderEvidenceClaimView[] = rawStrippedClaims.map((c, idx) => {
+    const rawSub = String(c.submission_status || '').trim();
+    const rawStatusUpper = String(c.submission_status || c.status || '').toUpperCase();
+    const isRedacted = Boolean(c.redacted) || rawStatusUpper === 'REDACTED_PRE_CONSENT';
+    const submissionStatus = isRedacted
+      ? 'REDACTED_PRE_CONSENT'
+      : rawSub || (rawStatusUpper === 'PENDING_EVIDENCE' ? 'PENDING_EVIDENCE' : 'SUBMITTED');
+    const claimKey = typeof c.claim_key === 'string' && c.claim_key.trim() ? c.claim_key.trim() : null;
+    const label =
+      (typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null) ||
+      claimKey ||
+      (isRedacted ? 'Confidential Evidence Claim (Disclosed Post-Consent)' : `Founder Claim ${idx + 1}`);
+    return {
+      id: String(c.claim_id || claimKey || `claim-${idx}`),
+      claimKey,
+      label,
+      section: isRedacted ? null : typeof c.section === 'string' && c.section.trim() ? c.section.trim() : null,
+      reportingPeriod:
+        isRedacted
+          ? null
+          : typeof c.reporting_period === 'string' && c.reporting_period.trim()
+            ? c.reporting_period.trim()
+            : null,
+      dataClassification:
+        isRedacted
+          ? null
+          : typeof c.data_classification === 'string' && c.data_classification.trim()
+            ? c.data_classification.trim()
+            : null,
+      submissionStatus,
+      confidentialityLevel:
+        typeof c.confidentiality_level === 'string' && c.confidentiality_level.trim()
+          ? c.confidentiality_level.trim()
+          : null,
+      source: isRedacted ? null : typeof c.source === 'string' && c.source.trim() ? c.source.trim() : null,
+      evidenceRef:
+        isRedacted
+          ? null
+          : typeof c.evidence_ref === 'string' && c.evidence_ref.trim()
+            ? c.evidence_ref.trim()
+            : null,
+      note: typeof c.note === 'string' && c.note.trim() ? c.note.trim() : null,
+      redacted: isRedacted,
+      badgeLabel: 'Founder-reported',
+    };
+  });
+
+  const rawEntityMeta = stripRestrictedReviewerSubfieldsDeep(
+    asRecord(venture.custom_answers?.entity_metadata)
+  );
+  const resolveEntityIdentifier = (
+    rawVal: unknown,
+    isRedacted: boolean
+  ): EntityIdentifierField | null => {
+    if (isRedacted) {
+      return {
+        state: 'restricted',
+        value: null,
+        displayText: 'Disclosed post-consent',
+      };
+    }
+    if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
+      const trimmed = rawVal.trim();
+      return {
+        state: 'available',
+        value: trimmed,
+        displayText: trimmed,
+      };
+    }
+    return null;
+  };
+  const legalEntityType =
+    typeof rawEntityMeta.legal_entity_type === 'string' && rawEntityMeta.legal_entity_type.trim()
+      ? rawEntityMeta.legal_entity_type.trim()
+      : null;
+  const incorporationYear =
+    typeof rawEntityMeta.incorporation_year === 'number' && Number.isFinite(rawEntityMeta.incorporation_year)
+      ? String(rawEntityMeta.incorporation_year)
+      : typeof rawEntityMeta.incorporation_year === 'string' && rawEntityMeta.incorporation_year.trim()
+        ? rawEntityMeta.incorporation_year.trim()
+        : null;
+  const cinLlpin = resolveEntityIdentifier(
+    rawEntityMeta.cin_llpin,
+    rawEntityMeta.cin_llpin_redacted === true
+  );
+  const gstin = resolveEntityIdentifier(
+    rawEntityMeta.gstin,
+    rawEntityMeta.gstin_redacted === true
+  );
+  const entityDetails: EntityDetailsData | null =
+    legalEntityType || incorporationYear || cinLlpin || gstin
+      ? {
+          legalEntityType,
+          incorporationYear,
+          cinLlpin,
+          gstin,
+        }
+      : null;
+
   const riskRegister = Array.isArray(gre.risk_register) ? gre.risk_register : [];
   const litigationState = resolveBooleanStateDisplay(gre.legal_disputes?.pending_litigation, {
     trueLabel: 'Yes — litigation disclosed',
@@ -1135,10 +1424,16 @@ export function buildUniversalVentureModel(
     nullLabel: 'Litigation status not disclosed',
   });
   const legalDetailsRedacted = Boolean(gre.legal_disputes?.details_redacted);
+  const hasRedactedClaimOrEntity =
+    founderEvidenceClaims.some((c) => c.redacted) ||
+    entityDetails?.cinLlpin?.state === 'restricted' ||
+    entityDetails?.gstin?.state === 'restricted';
   const trustData: TrustEvidenceAndRisksData = {
     verificationBadge: getVentureVerificationBadge(venture.verification_status),
     diligenceFindings,
     founderClaims: claims,
+    founderEvidenceClaims,
+    entityDetails,
     riskRegister,
     legalDisputes: {
       pendingLitigationState: litigationState,
@@ -1156,7 +1451,7 @@ export function buildUniversalVentureModel(
     title: 'Trust, Evidence & Material Risks',
     status: legalDetailsRedacted
       ? 'restricted'
-      : riskRegister.length > 0 && claims.length > 0
+      : riskRegister.length > 0 && founderEvidenceClaims.length > 0 && !hasRedactedClaimOrEntity
         ? 'available'
         : 'partial',
     provenance: legalDetailsRedacted ? restrictedProv : founderProv,

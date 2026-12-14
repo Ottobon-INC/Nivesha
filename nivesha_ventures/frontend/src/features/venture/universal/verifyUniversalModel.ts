@@ -1,5 +1,8 @@
 import type { CalculatedMetricItem, MoneyINRField, VentureDetail } from '../../../shared/types';
+import { formatINR } from '../../../shared/formatters';
+import { ALL_SEED_VENTURES } from './__fixtures__/seedVentures';
 import {
+  formatCalculatedMetricDisplay,
   formatMoneyINRDisplay,
   formatOptionalINR,
   isCanonicalV2Venture,
@@ -7,8 +10,11 @@ import {
   resolveBooleanStateDisplay,
   resolveMoneyFieldDisplay,
 } from '../../../shared/ventureDisplayHelpers';
+import { getRestrictionLabel } from './components/universalDisplayUtils';
 import { extractInvestorBenefits, parseAnnualRateInput } from './adapters/sharedAdapterHelpers';
 import {
+  cleanLegacyAllocationLabel,
+  cleanLegacyUseResidualFragment,
   extractLegacyMarketSnapshot,
   extractLegacyPerformanceSnapshot,
   extractLegacyRevenueSnapshot,
@@ -16,7 +22,12 @@ import {
   extractLegacyTeamSnapshot,
   extractLegacyTrustSnapshot,
   parseLegacyUseOfCapitalItems,
+  parseLegacyUseOfCapitalWithResidual,
 } from './adapters/legacyV1';
+import {
+  formatLegacyMappedValue,
+  LEGACY_FIELD_MAP,
+} from './legacyFieldMap';
 import { isUnitModeEligible } from './adapters/units';
 import {
   getSelectableParticipationOptions,
@@ -1779,4 +1790,911 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(s14Model.sections.trustEvidenceAndRisks.data.diligenceFindings[0].badge.status, 'VERIFIED', 'T2A-07: non-restricted finding still preserved');
 }
 
-console.log('verifyUniversalModel: ALL 14 SCENARIOS PASSED');
+// 15. B-6: All 7 seed ventures build cleanly, preserve exact main calculation baselines, have no lost content, and emit zero NaN/Infinity/undefined/[object Object]
+{
+  const BASELINE_EXPECTATIONS: Record<
+    string,
+    { arrangementKind: string; mode: string; calculationEnabled: boolean; disabledReason: string | null | undefined }
+  > = {
+    'ven-film-01': {
+      arrangementKind: 'UNITS',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Unit availability not confirmed',
+    },
+    'ven-debt-03': {
+      arrangementKind: 'LEGACY_V1',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Legacy narrative terms only — structured schedule pending founder disclosure',
+    },
+    'ven-malabar-01': {
+      arrangementKind: 'DEBT',
+      mode: 'INR_AMOUNT',
+      calculationEnabled: true,
+      disabledReason: undefined,
+    },
+    'ven-health-05': {
+      arrangementKind: 'PARTIAL_BUYOUT',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Terms pending founder disclosure',
+    },
+    'ven-logistics-04': {
+      arrangementKind: 'EQUITY',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Terms pending founder disclosure',
+    },
+    'ven-shoe-02': {
+      arrangementKind: 'REVENUE_SHARE',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Terms pending founder disclosure',
+    },
+    'ven-re-06': {
+      arrangementKind: 'LEGACY_V1',
+      mode: 'DISABLED',
+      calculationEnabled: false,
+      disabledReason: 'Legacy narrative terms only — structured schedule pending founder disclosure',
+    },
+  };
+
+  // Explicit keys intentionally not echoed verbatim in section data (e.g. standalone label metadata merged or purely internal markers)
+  const EXEMPT_LEAF_KEYS = new Set<string>([]);
+
+  const collectLeaves = (
+    node: unknown,
+    prefix: string,
+    out: Array<{ path: string; value: string | number }>
+  ): void => {
+    if (node === null || node === undefined) return;
+    if (typeof node === 'string') {
+      if (node.trim().length > 0) out.push({ path: prefix, value: node });
+      return;
+    }
+    if (typeof node === 'number') {
+      if (Number.isFinite(node)) out.push({ path: prefix, value: node });
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => collectLeaves(item, `${prefix}[${idx}]`, out));
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        if (EXEMPT_LEAF_KEYS.has(k)) continue;
+        collectLeaves(v, `${prefix}.${k}`, out);
+      }
+    }
+  };
+
+  const assertAllFiniteNumbers = (node: unknown, path: string): void => {
+    if (node === null || node === undefined) return;
+    if (typeof node === 'number') {
+      assert(Number.isFinite(node), `T2B-07: non-finite number at ${path}: ${String(node)}`);
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => assertAllFiniteNumbers(item, `${path}[${idx}]`));
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        assertAllFiniteNumbers(v, `${path}.${k}`);
+      }
+    }
+  };
+
+  // T2B-05: allowlist entries themselves map each (container, key) uniquely
+  const mapPairKeys = new Set(LEGACY_FIELD_MAP.map((e) => `${e.container}.${e.key}`));
+  assertEqual(
+    mapPairKeys.size,
+    LEGACY_FIELD_MAP.length,
+    'T2B-05: LEGACY_FIELD_MAP must contain unique (container, key) pairs'
+  );
+
+  const allMissing: string[] = [];
+  for (const seed of ALL_SEED_VENTURES) {
+    const model = buildUniversalVentureModel(seed);
+    assertEqual(model.allSections.length, 15, `B-6 (${seed.id}): must return all 15 sections`);
+
+    // T2B-07 #5: walk model recursively before serializing to catch NaN/Infinity numbers
+    assertAllFiniteNumbers(model.sections, `sections(${seed.id})`);
+
+    const baseline = BASELINE_EXPECTATIONS[seed.id];
+    assert(Boolean(baseline), `B-6: baseline expectation defined for ${seed.id}`);
+    const myMoney = model.sections.interactiveMyMoney.data;
+    assertEqual(myMoney.arrangementKind, baseline.arrangementKind, `B-6 (${seed.id}): arrangementKind matches main`);
+    assertEqual(myMoney.mode, baseline.mode, `B-6 (${seed.id}): MyMoney mode matches main`);
+    assertEqual(myMoney.calculationEnabled, baseline.calculationEnabled, `B-6 (${seed.id}): calculationEnabled matches main`);
+    assertEqual(myMoney.disabledReason, baseline.disabledReason, `B-6 (${seed.id}): disabledReason matches main`);
+
+    const modelSerialized = JSON.stringify(model.sections);
+    for (const sec of model.allSections) {
+      const secSerialized = JSON.stringify(sec);
+      assert(!/\bNaN\b/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain NaN`);
+      assert(!/\bInfinity\b/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain Infinity`);
+      assert(!/"undefined"/.test(secSerialized), `B-6 (${seed.id} ${sec.id}): must not contain "undefined"`);
+      assert(!secSerialized.includes('[object Object]'), `B-6 (${seed.id} ${sec.id}): must not contain [object Object]`);
+    }
+
+    // T2B-05 & T2B-07 #1: Every populated allowlisted field appears in its mapped section and its legacySnapshot is in no other section
+    const sectionSnapshotStrings = new Map<number, string>();
+    const sectionDataStrings = new Map<number, string>();
+    for (const sec of model.allSections) {
+      sectionDataStrings.set(sec.number, JSON.stringify(sec.data));
+      const snap = (sec.data as Record<string, unknown>)?.legacySnapshot;
+      sectionSnapshotStrings.set(sec.number, snap ? JSON.stringify(snap) : '');
+    }
+
+    for (const entry of LEGACY_FIELD_MAP) {
+      if (entry.renderMode === 'LABEL_SUFFIX') continue;
+      const containerObj = (seed as unknown as Record<string, unknown>)[entry.container] as
+        | Record<string, unknown>
+        | undefined;
+      if (!containerObj || !(entry.key in containerObj)) continue;
+      const rawVal = containerObj[entry.key];
+
+      if (entry.key === 'credit_tiers') {
+        assert(
+          sectionDataStrings.get(7)?.includes('Associate Producer') ?? false,
+          `T2B-07 (${seed.id}): credit_tiers missing from S7`
+        );
+        continue;
+      }
+
+      const formatted = formatLegacyMappedValue(entry.format, rawVal);
+      if (formatted === null) continue;
+
+      const targetDataStr = sectionDataStrings.get(entry.section) || '';
+      const matchedInTarget =
+        targetDataStr.includes(formatted) ||
+        (seed.id === 'ven-malabar-01' &&
+          entry.key === 'offered_interest_rate' &&
+          targetDataStr.includes('16.5% p.a.')) ||
+        (seed.id === 'ven-film-01' &&
+          entry.key === 'unit_price' &&
+          targetDataStr.includes('₹25 Lakh')) ||
+        (seed.id === 'ven-film-01' &&
+          entry.key === 'total_units' &&
+          targetDataStr.includes('24 units'));
+      assert(
+        matchedInTarget,
+        `T2B-07 (${seed.id}): ${entry.container}.${entry.key} ("${formatted}") missing from mapped S${entry.section}`
+      );
+
+      // Single-section legacySnapshot check (excluding CHANNEL_CARD / HERO_OVERVIEW / USE_OF_CAPITAL / WATERFALL modes)
+      if ((entry.renderMode ?? 'SNAPSHOT') === 'SNAPSHOT') {
+        for (const [secNum, snapStr] of sectionSnapshotStrings.entries()) {
+          if (secNum === entry.section || !snapStr) continue;
+          const exactLabelMatch = snapStr.includes(`"${entry.label}"`);
+          assert(
+            !exactLabelMatch,
+            `T2B-05 (${seed.id}): ${entry.container}.${entry.key} leaked into S${secNum} legacySnapshot`
+          );
+        }
+      }
+    }
+
+    const leaves: Array<{ path: string; value: string | number }> = [];
+    for (const containerKey of [
+      'arrangement_details',
+      'operating_track_record',
+      'growth_plan',
+      'continuity_plan',
+      'venture_story',
+    ] as const) {
+      collectLeaves((seed as unknown as Record<string, unknown>)[containerKey], containerKey, leaves);
+    }
+
+    for (const leaf of leaves) {
+      if (typeof leaf.value === 'number') {
+        const rawMatch = modelSerialized.includes(String(leaf.value));
+        const inrMatch = modelSerialized.includes(formatINR(leaf.value));
+        if (!rawMatch && !inrMatch) {
+          allMissing.push(`${seed.id}:${leaf.path}=${leaf.value} (${formatINR(leaf.value)})`);
+        }
+      } else if (!modelSerialized.includes(leaf.value)) {
+        // debt.ts normalizes e.g. "16.5% per annum" -> "16.5% p.a." in summaryLines, so verify the normalized form
+        const parsedRate = leaf.path.endsWith('interest_rate') ? parseAnnualRateInput(leaf.value) : null;
+        const normalizedRate =
+          parsedRate && parsedRate.state === 'available' ? `${parsedRate.value}% p.a.` : null;
+        if (!normalizedRate || !modelSerialized.includes(normalizedRate)) {
+          allMissing.push(`${seed.id}:${leaf.path}="${leaf.value}"`);
+        }
+      }
+    }
+
+    // K-1: Legacy Use of Funds labels on all 7 seed fixtures must be cleaned cleanly
+    for (const alloc of model.sections.useOfFunds.data.allocationItems) {
+      assert(
+        !/^(?:and\s|&\s)/i.test(alloc.item) && !/^[a-z]/.test(alloc.item),
+        `K-1 (${seed.id}): allocation label "${alloc.item}" must not start with "and ", "& ", or lowercase`
+      );
+      assert(
+        !/[,;.:]$/.test(alloc.item),
+        `K-1 (${seed.id}): allocation label "${alloc.item}" must not end with punctuation`
+      );
+    }
+  }
+  assert(
+    allMissing.length === 0,
+    `B-6 lost leaves across seed ventures -> ${allMissing.join(' || ')}`
+  );
+
+  // K-1: Unit checks for cleanLegacyAllocationLabel helper
+  assertEqual(
+    cleanLegacyAllocationLabel('and precision cutting inserts'),
+    'Precision cutting inserts',
+    'K-1: strip leading "and" and capitalize'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel(' & racking.'),
+    'Racking',
+    'K-1: strip leading "&" and trailing "."'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel('plus VFX pipeline;'),
+    'VFX pipeline',
+    'K-1: strip leading "plus" and trailing ";", keep VFX'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel('as well as STP'),
+    'STP',
+    'K-1: strip leading "as well as", keep STP'
+  );
+  assertEqual(
+    cleanLegacyAllocationLabel('Sound design & post-production'),
+    'Sound design & post-production',
+    'K-1: preserve internal "&" and valid casing'
+  );
+}
+
+// 16. T2B-02..07: Allowlist confidentiality, explicit canonical null blocking, semantic formatting & residual Use of Funds
+{
+  const confidentialFixture = baseVenture({
+    id: 'ven-t2b-confidentiality',
+    custom_answers: {},
+    proposed_arrangement: 'SECURED_COLLATERAL_DEBT',
+    operating_track_record: {
+      primary_clients: 'SAFE_ALLOWED_CLIENT',
+      annual_turnover: { redacted: true, value: 'LEAK_REDACT_TURNOVER' } as any,
+      founder_private_note: 'SECRET_UNKNOWN_OTR_KEY',
+    } as any,
+    growth_plan: {
+      expansion_target: { status: 'REDACTED_PRE_CONSENT', value: 'LEAK_REDACT_EXPANSION' } as any,
+      internal_strategy: 'SECRET_UNKNOWN_GP_KEY',
+    } as any,
+    continuity_plan: {
+      personal_guarantee_details: 'SECRET_CP_PLAIN_STRING',
+    } as any,
+    arrangement_details: {
+      secret_side_letter: 'SECRET_UNKNOWN_ARR_KEY',
+    } as any,
+    venture_story: {
+      secret_memo: 'SECRET_UNKNOWN_STORY_KEY',
+    } as any,
+    due_diligence_findings: {
+      financials: {
+        status: 'VERIFIED',
+        finding: 'Audited turnover checked.',
+        reviewer_notes: 'SECRET_NESTED_REVIEWER_KEY',
+      },
+    } as any,
+    diligence_brief: {
+      working_papers: { doc: 'SECRET_WORKING_PAPERS_KEY' },
+    } as any,
+  });
+  assertEqual(isCanonicalV2Venture(confidentialFixture), false, 'T2B-07: confidential fixture must be non-v2');
+  const confModel = buildUniversalVentureModel(confidentialFixture);
+  const confSerialized = JSON.stringify(confModel.sections);
+  assert(confSerialized.includes('SAFE_ALLOWED_CLIENT'), 'T2B-07: allowlisted legacy field still renders');
+  assertEqual(confModel.sections.marketAndGrowth.data.legacySnapshot, null, 'T2B-07: redacted gp field has no fallback');
+  for (const secret of [
+    'LEAK_REDACT_TURNOVER',
+    'SECRET_UNKNOWN_OTR_KEY',
+    'LEAK_REDACT_EXPANSION',
+    'SECRET_UNKNOWN_GP_KEY',
+    'SECRET_CP_PLAIN_STRING',
+    'SECRET_UNKNOWN_ARR_KEY',
+    'SECRET_UNKNOWN_STORY_KEY',
+    'SECRET_NESTED_REVIEWER_KEY',
+    'SECRET_WORKING_PAPERS_KEY',
+  ]) {
+    assert(!confSerialized.includes(secret), `T2B-07: confidentiality leak detected for ${secret}`);
+  }
+
+  // Explicit canonical null blocks each legacy section on non-v2 ventures
+  const canonicalNullBlocked = baseVenture({
+    id: 'ven-t2b-canonical-null-block',
+    custom_answers: {},
+    financial_records: { periods: null } as any,
+    operating_track_record: {
+      annual_turnover: '₹5 Cr',
+      past_projects: '3 Prior Releases',
+    },
+    growth_plan: {
+      market_model: null as any,
+      expansion_target: '5 New Cities',
+    },
+    arrangement_details: {
+      structure_name: 'Unblocked Legacy Arrangement',
+    },
+    continuity_plan: {
+      founder_governance: { execution_history: null },
+    } as any,
+    venture_story: {
+      governance_risk_exit: null as any,
+      investor_participation: 'Quarterly board seat',
+    },
+  });
+  assertEqual(isCanonicalV2Venture(canonicalNullBlocked), false, 'T2B-03: canonical null fixture is non-v2');
+  const blockedModel = buildUniversalVentureModel(canonicalNullBlocked);
+  assertEqual(blockedModel.sections.businessPerformance.data.legacySnapshot, null, 'T2B-03: financial_records.periods=null blocks S3 legacy');
+  assertEqual(blockedModel.sections.marketAndGrowth.data.legacySnapshot, null, 'T2B-03: growth_plan.market_model=null blocks S4 legacy');
+  assertEqual(blockedModel.sections.founderAndTeam.data.legacySnapshot, null, 'T2B-03: execution_history=null blocks S11 legacy');
+  assertEqual(blockedModel.sections.investorRightsAndExit.data.legacySnapshot, null, 'T2B-03: governance_risk_exit=null blocks S13 legacy');
+  assert(
+    JSON.stringify(blockedModel.sections.interactiveMyMoney.data.legacySnapshot).includes('Unblocked Legacy Arrangement'),
+    'T2B-03: unblocked S7 legacy field still renders alongside blocked sections'
+  );
+
+  // T2B-04 formatting checks across seed models
+  const apexSeed = ALL_SEED_VENTURES.find((v) => v.id === 'ven-debt-03')!;
+  const apexModel = buildUniversalVentureModel(apexSeed);
+  const apexS7Str = JSON.stringify(apexModel.sections.interactiveMyMoney.data);
+  const apexS13Str = JSON.stringify(apexModel.sections.investorRightsAndExit.data);
+  assert(apexS13Str.includes('4.6x Principal Loan Amount (460% collateral cover)'), 'T2B-04: coverage ratio formatted as text');
+  assert(!apexS13Str.includes('₹4.6'), 'T2B-04: coverage ratio never INR-formatted');
+  assert(apexS7Str.includes('18 months'), 'T2B-04: tenure_months formatted as "18 months"');
+  assert(apexS7Str.includes(formatINR(2500000)), 'T2B-04: loan_amount 2500000 INR-formatted');
+
+  const shoeSeed = ALL_SEED_VENTURES.find((v) => v.id === 'ven-shoe-02')!;
+  const shoeModel = buildUniversalVentureModel(shoeSeed);
+  const shoeS3Str = JSON.stringify(shoeModel.sections.businessPerformance.data);
+  assert(shoeS3Str.includes('14.2% on B2B contract manufacturing'), 'T2B-04: ebitda_margin formatted as text');
+  assert(!shoeS3Str.includes('₹14.2'), 'T2B-04: ebitda_margin never INR-formatted');
+
+  const filmSeed = ALL_SEED_VENTURES.find((v) => v.id === 'ven-film-01')!;
+  const filmModel = buildUniversalVentureModel(filmSeed);
+  assert(JSON.stringify(filmModel.sections.interactiveMyMoney.data).includes('24'), 'T2B-04: total_units preserved as integer count');
+  assert(!JSON.stringify(filmModel.sections.interactiveMyMoney.data).includes('₹24'), 'T2B-04: total_units never INR-formatted');
+
+  // T2B-06 residual narrative checks
+  const debtAlloc = parseLegacyUseOfCapitalWithResidual(apexSeed);
+  assertEqual(debtAlloc.items.length, 2, 'T2B-06: parses 2 billet/insert items on Apex');
+  assertEqual(debtAlloc.residualNote, null, 'T2B-06: Apex leaves no meaningful residual');
+
+  const withResidual = baseVenture({
+    id: 'ven-t2b-residual',
+    custom_answers: {},
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    venture_story: {
+      use_of_capital: 'Production shoot (₹3.8 Cr), VFX pipeline (₹1.8 Cr), plus contingency reserve held in escrow.',
+    },
+  });
+  const residualRes = buildUniversalVentureModel(withResidual).sections.useOfFunds.data;
+  assertEqual(residualRes.allocationItems.length, 2, 'T2B-06: parses 2 allocation items');
+  assertEqual(residualRes.legacyResidualNote, 'Contingency reserve held in escrow', 'T2B-06: preserves residual note cleaned via label helper');
+
+  const shortResidual = parseLegacyUseOfCapitalWithResidual(
+    baseVenture({
+      custom_answers: {},
+      operating_track_record: {},
+      growth_plan: {},
+      continuity_plan: {},
+      venture_story: { use_of_capital: 'Audio mixing (₹10 L) and 100% into' },
+    })
+  );
+  assertEqual(shortResidual.residualNote, null, 'R2-3: ignores stopword/number-only residual');
+}
+
+// 17. R2-1..R2-4: financial_records/custom_answers precedence, empty/unavailable canonical parent blocking, short residual notes & INR_OR_TEXT formatting
+{
+  // R2-1: financial_records + custom_answers Section 3 fields
+  const r21Fixture = baseVenture({
+    id: 'ven-r2-1-fr-ca',
+    custom_answers: {
+      declared_monthly_revenue: 320000,
+      private_thing: 'SECRET_CA_UNKNOWN',
+    } as any,
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    financial_records: {
+      annual_turnover: 38500000,
+      historical_annual_revenue: 42000000,
+      profitability_status: 'Profitable',
+      current_assets: 9000000,
+      current_liabilities: 4000000,
+      total_debt: 4500000,
+      existing_loans: true,
+      internal_note: 'SECRET_FR_UNKNOWN',
+    } as any,
+  });
+  assertEqual(isCanonicalV2Venture(r21Fixture), false, 'R2-1: fixture must be non-v2');
+  const r21Model = buildUniversalVentureModel(r21Fixture);
+  const r21Items = r21Model.sections.businessPerformance.data.legacySnapshot?.items || [];
+  const expectedR21Pairs: Array<[string, string]> = [
+    ['Annual Turnover (Legacy)', formatINR(38500000)],
+    ['Historical Annual Revenue (Legacy)', formatINR(42000000)],
+    ['Declared Monthly Revenue (Legacy)', formatINR(320000)],
+    ['Profitability Status', 'Profitable'],
+    ['Current Assets (Legacy)', formatINR(9000000)],
+    ['Current Liabilities (Legacy)', formatINR(4000000)],
+    ['Total Debt / Existing Loans (Legacy)', formatINR(4500000)],
+    ['Existing Loans Reported', 'Yes'],
+  ];
+  for (const [expLabel, expVal] of expectedR21Pairs) {
+    assert(
+      r21Items.some((it) => it.label === expLabel && it.value === expVal),
+      `R2-1: missing or misformatted "${expLabel}: ${expVal}" in Section 3`
+    );
+  }
+  const r21Serialized = JSON.stringify(r21Model.sections);
+  const r21S3Serialized = JSON.stringify(r21Model.sections.businessPerformance.data);
+  for (const val of [38500000, 42000000, 320000, 9000000, 4000000, 4500000]) {
+    assert(r21S3Serialized.includes(formatINR(val)), `R2-1 no-lost-content: ${formatINR(val)} present in Section 3`);
+  }
+  assert(r21S3Serialized.includes('Profitable') && r21S3Serialized.includes('Yes'), 'R2-1 no-lost-content: status & Yes present in Section 3');
+  assert(!r21Serialized.includes('SECRET_FR_UNKNOWN'), 'R2-1: unknown financial_records key ignored');
+  assert(!r21Serialized.includes('SECRET_CA_UNKNOWN'), 'R2-1: unknown custom_answers key ignored');
+
+  // R2-1 Precedence: present financial_records.annual_turnover = null blocks operating_track_record fallback
+  const r21NullWins = baseVenture({
+    id: 'ven-r2-1-null-precedence',
+    custom_answers: {},
+    growth_plan: {},
+    continuity_plan: {},
+    financial_records: { annual_turnover: null, existing_loans_amount: 1200000 } as any,
+    operating_track_record: { annual_turnover: 'X', total_debt: 9900000 } as any,
+  });
+  const nullWinsItems =
+    buildUniversalVentureModel(r21NullWins).sections.businessPerformance.data.legacySnapshot?.items || [];
+  assert(
+    !nullWinsItems.some((it) => it.label === 'Annual Turnover (Legacy)'),
+    'R2-1: present fr.annual_turnover=null stops fallback to otr.annual_turnover'
+  );
+  assert(
+    nullWinsItems.some(
+      (it) => it.label === 'Total Debt / Existing Loans (Legacy)' && it.value === formatINR(1200000)
+    ),
+    'R2-1: fr.existing_loans_amount wins over otr.total_debt'
+  );
+
+  // R2-2: {}, "UNAVAILABLE", null, and redacted parent objects block legacy snapshots & fallbacks
+  for (const parentVal of [{}, 'UNAVAILABLE', null, { redacted: true }] as const) {
+    const label = parentVal === null ? 'null' : typeof parentVal === 'string' ? parentVal : JSON.stringify(parentVal);
+    const parentBlocked = baseVenture({
+      id: `ven-r2-2-${label}`,
+      custom_answers: {},
+      operating_track_record: {},
+      growth_plan: {
+        market_model: parentVal as any,
+        expansion_target: 'SHOULD_BE_BLOCKED_S4',
+      },
+      continuity_plan: {},
+      arrangement_details: {
+        capital_and_valuation: parentVal as any,
+        returns: parentVal as any,
+        waterfall_recovery_order: 'SHOULD_BE_BLOCKED_S8',
+      },
+      venture_story: {
+        capital_requirement: 'SHOULD_BE_BLOCKED_S5',
+        use_of_capital: 'Lab setup (₹50 L), Working capital (₹25 L)',
+      },
+    });
+    const m = buildUniversalVentureModel(parentBlocked);
+    assertEqual(m.sections.marketAndGrowth.data.legacySnapshot, null, `R2-2 (${label}): blocks S4 legacy`);
+    assertEqual(m.sections.capitalComposition.data.legacySnapshot, null, `R2-2 (${label}): blocks S5 legacy`);
+    assertEqual(m.sections.useOfFunds.data.allocationItems.length, 0, `R2-2 (${label}): blocks S6 legacy parse`);
+    assertEqual(m.sections.useOfFunds.data.legacyProseSummary ?? null, null, `R2-2 (${label}): blocks S6 legacy prose`);
+    assertEqual(m.sections.followYourMoney.data.waterfallRecoveryOrder, null, `R2-2 (${label}): blocks S8 waterfall fallback`);
+  }
+
+  // Empty top-level growth_plan: {} must NOT block Section 4 if other legacy keys exist
+  const emptyTopLevelGp = baseVenture({
+    id: 'ven-r2-2-empty-top-gp',
+    custom_answers: {},
+    growth_plan: {},
+    continuity_plan: {},
+    operating_track_record: { declared_box_office_multipliers: '4x historical' },
+    venture_story: { opportunity: 'Underserved regional market' },
+  });
+  const emptyGpModel = buildUniversalVentureModel(emptyTopLevelGp);
+  assert(
+    Boolean(emptyGpModel.sections.marketAndGrowth.data.legacySnapshot?.items.some((i) => i.value === '4x historical')),
+    'R2-2: empty top-level growth_plan: {} does not block S4 legacy'
+  );
+
+  // R2-3: short meaningful residual unit checks + end-to-end check
+  assertEqual(cleanLegacyUseResidualFragment('contingency reserve'), 'Contingency reserve', 'R2-3: contingency reserve kept');
+  assertEqual(cleanLegacyUseResidualFragment('escrow buffer'), 'Escrow buffer', 'R2-3: escrow buffer kept');
+  assertEqual(cleanLegacyUseResidualFragment('Balance retained.'), 'Balance retained', 'R2-3: Balance retained. kept');
+  assertEqual(cleanLegacyUseResidualFragment(' and , .'), null, 'R2-3: connectors/punct only dropped');
+  assertEqual(cleanLegacyUseResidualFragment('100% into'), null, 'R2-3: number + stopword dropped');
+  assertEqual(cleanLegacyUseResidualFragment('the'), null, 'R2-3: stopword "the" dropped');
+
+  const shortBufferEndToEnd = parseLegacyUseOfCapitalWithResidual(
+    baseVenture({
+      custom_answers: {},
+      operating_track_record: {},
+      growth_plan: {},
+      continuity_plan: {},
+      venture_story: { use_of_capital: 'Plant setup (₹40 L), escrow buffer.' },
+    })
+  );
+  assertEqual(shortBufferEndToEnd.residualNote, 'Escrow buffer', 'R2-3: short meaningful residual kept end-to-end');
+
+  // R2-4: INR_OR_TEXT numeric vs string formatting
+  const numericTurnover = buildUniversalVentureModel(
+    baseVenture({
+      custom_answers: {},
+      growth_plan: {},
+      continuity_plan: {},
+      operating_track_record: { annual_turnover: 38500000 } as any,
+    })
+  ).sections.businessPerformance.data.legacySnapshot?.items.find((i) => i.label === 'Annual Turnover (Legacy)')?.value;
+  assertEqual(numericTurnover, formatINR(38500000), 'R2-4: numeric annual_turnover INR-formatted');
+
+  const apexTurnover = buildUniversalVentureModel(
+    ALL_SEED_VENTURES.find((v) => v.id === 'ven-debt-03')!
+  ).sections.businessPerformance.data.legacySnapshot?.items.find((i) => i.label === 'Annual Turnover (Legacy)')?.value;
+  assertEqual(apexTurnover, '₹3.85 Crores (FY24 GST verified)', 'R2-4: string annual_turnover kept verbatim');
+}
+
+// 18. R3-1..R3-3: Partial S3 redaction visibility, S14 founder_evidence.claims & entity_metadata
+{
+  const redactedField = { status: 'REDACTED_PRE_CONSENT', value: null } as unknown as MoneyINRField;
+  const r3BaseTrack = {
+    schema_version: '2.0',
+    annual_financials: [
+      {
+        period: 'FY24',
+        period_type: 'FULL_FY' as const,
+        period_end: '2024-03-31',
+        data_classification: 'HISTORICAL' as const,
+        revenue_inr: { status: 'PROVIDED' as const, value: 9000000 },
+        direct_costs_inr: { status: 'PROVIDED' as const, value: 4500000 },
+        fixed_opex_inr: { status: 'PROVIDED' as const, value: 1800000 },
+        variable_opex_inr: { status: 'PROVIDED' as const, value: 900000 },
+        ebitda_inr: { status: 'PROVIDED' as const, value: 1800000 },
+        interest_expense_inr: { status: 'PROVIDED' as const, value: 200000 },
+        net_profit_inr: redactedField,
+        operating_cash_flow_inr: redactedField,
+        cogs_inr: redactedField,
+      },
+    ],
+    current_position: {
+      as_of_date: '2024-03-31',
+      cash_and_equivalents_inr: { status: 'PROVIDED' as const, value: 1200000 },
+      total_debt_inr: redactedField,
+      scheduled_debt_repayments: { status: 'NOT_AVAILABLE' as const, redacted: true },
+    },
+  };
+
+  const r3PartialVenture = baseVenture({
+    id: 'ven-r3-1-partial',
+    operating_track_record: r3BaseTrack,
+    calculated_metrics: {
+      schema_version: '2.0',
+      metrics: {
+        revenue_growth_pct: {
+          status: 'COMPUTED',
+          value: '24.5',
+          unit: 'PERCENT',
+          formula_version: '2.0',
+          measurement_period: 'FY24',
+          assumptions: [],
+          source_inputs: ['revenue_inr'],
+          confidentiality: 'AUTHORIZED_INVESTOR',
+        },
+        net_profit_margin_pct: {
+          status: 'REDACTED_PRE_CONSENT',
+          value: null,
+          unit: 'PERCENT',
+          formula_version: '2.0',
+          measurement_period: 'FY24',
+          assumptions: [],
+          source_inputs: ['net_profit_inr'],
+          confidentiality: 'POST_CONSENT',
+        },
+      },
+    },
+  });
+
+  const r3PartialModel = buildUniversalVentureModel(r3PartialVenture);
+  assertEqual(r3PartialModel.sections.businessPerformance.status, 'partial', 'R3-1: partial redaction sets S3 status to partial');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.hasRestrictedDisclosures, true, 'R3-1: flags restricted disclosures');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.periods[0].revenue.displayText, '₹90 Lakh', 'R3-1: authorized revenue preserved');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.periods[0].netProfit.state, 'restricted', 'R3-1: net profit stays restricted');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.currentPosition.cashAndEquivalents.displayText, '₹12 Lakh', 'R3-1: available cash preserved');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.currentPosition.totalDebt.state, 'restricted', 'R3-1: redacted total debt stays restricted');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.calculatedMetrics.revenue_growth_pct.status, 'COMPUTED', 'R3-1: computed metric preserved');
+  assertEqual(r3PartialModel.sections.businessPerformance.data.calculatedMetrics.net_profit_margin_pct.status, 'REDACTED_PRE_CONSENT', 'R3-1: dependent metric stays redacted');
+
+  const r3AllProvidedModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-1-available',
+      operating_track_record: {
+        schema_version: '2.0',
+        annual_financials: [
+          {
+            ...r3BaseTrack.annual_financials[0],
+            net_profit_inr: { status: 'PROVIDED', value: 1100000 },
+            operating_cash_flow_inr: { status: 'PROVIDED', value: 1400000 },
+            cogs_inr: { status: 'PROVIDED', value: 4500000 },
+          },
+        ],
+        current_position: {
+          as_of_date: '2024-03-31',
+          cash_and_equivalents_inr: { status: 'PROVIDED', value: 1200000 },
+          total_debt_inr: { status: 'PROVIDED', value: 2000000 },
+        },
+      },
+    })
+  );
+  assertEqual(r3AllProvidedModel.sections.businessPerformance.status, 'available', 'R3-1: all PROVIDED sets S3 status to available');
+  assertEqual(r3AllProvidedModel.sections.businessPerformance.data.hasRestrictedDisclosures, false, 'R3-1: no restricted disclosures');
+
+  const r3AllRedactedModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-1-restricted',
+      operating_track_record: {
+        schema_version: '2.0',
+        annual_financials: [
+          {
+            ...r3BaseTrack.annual_financials[0],
+            revenue_inr: redactedField,
+            ebitda_inr: redactedField,
+            net_profit_inr: redactedField,
+            operating_cash_flow_inr: redactedField,
+            cogs_inr: redactedField,
+          },
+        ],
+        current_position: {
+          as_of_date: '2024-03-31',
+          cash_and_equivalents_inr: redactedField,
+          total_debt_inr: redactedField,
+          scheduled_debt_repayments: { status: 'NOT_AVAILABLE', redacted: true },
+        },
+      },
+    })
+  );
+  assertEqual(r3AllRedactedModel.sections.businessPerformance.status, 'restricted', 'R3-1: all redacted sets S3 status to restricted');
+  assert(!JSON.stringify(r3AllRedactedModel.sections.businessPerformance.data).includes('₹'), 'R3-1: no ₹ values in S3 data when all redacted');
+
+  // R3-2 & R3-3: founder_evidence.claims[] and entity_metadata in Section 14
+  const r3TrustModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-2-3-trust',
+      custom_answers: {
+        schema_version: '2.0',
+        founder_evidence: {
+          claims: [
+            {
+              claim_id: 'clm-1',
+              claim_key: 'fy24_gst_turnover',
+              label: 'FY24 GST Turnover',
+              section: 'Business Performance',
+              reporting_period: 'FY24',
+              data_classification: 'HISTORICAL',
+              confidentiality_level: 'AUTHORIZED_INVESTOR',
+              submission_status: 'SUBMITTED',
+              source: 'GSTR-3B Annual Summary',
+              evidence_ref: 'DOC-GST-2024',
+              reviewer_notes: 'SECRET_CLAIM_REVIEWER_NOTE_01',
+              nested: { reviewer_notes: 'SECRET_CLAIM_NESTED_02' },
+            },
+            {
+              claim_id: 'clm-2',
+              label: 'Confidential Evidence Claim (Disclosed Post-Consent)',
+              confidentiality_level: 'POST_CONSENT',
+              submission_status: 'REDACTED_PRE_CONSENT',
+              redacted: true,
+              source: 'SHOULD_NOT_APPEAR_SOURCE',
+              evidence_ref: 'SHOULD_NOT_APPEAR_REF',
+              note: 'Unlocks after mutual consent approval.',
+            },
+            {
+              claim_id: 'clm-3',
+              claim_key: 'self_claimed_verified',
+              label: 'Founder Self-Verified Metric',
+              status: 'VERIFIED',
+              source: 'Internal Ledger',
+            },
+          ],
+        },
+        entity_metadata: {
+          legal_entity_type: 'Private Limited',
+          incorporation_year: 2020,
+          cin_llpin: 'U12345KA2020PTC000000',
+          gstin: '29ABCDE1234F1Z5',
+        },
+      },
+    })
+  );
+
+  const s14 = r3TrustModel.sections.trustEvidenceAndRisks.data;
+  assertEqual(s14.founderEvidenceClaims.length, 3, 'R3-2: extracts all 3 founder_evidence claims');
+  assertEqual(s14.founderEvidenceClaims[0].source, 'GSTR-3B Annual Summary', 'R3-2: preserves authorized claim source');
+  assertEqual(s14.founderEvidenceClaims[0].evidenceRef, 'DOC-GST-2024', 'R3-2: preserves authorized claim evidence_ref');
+  assertEqual(s14.founderEvidenceClaims[1].redacted, true, 'R3-2: preserves redacted flag');
+  assertEqual(s14.founderEvidenceClaims[1].source, null, 'R3-2: suppresses source on redacted stub');
+  assertEqual(s14.founderEvidenceClaims[1].evidenceRef, null, 'R3-2: suppresses evidence_ref on redacted stub');
+  assertEqual(s14.founderEvidenceClaims[2].badgeLabel, 'Founder-reported', 'R3-2: status=VERIFIED still tagged Founder-reported');
+  assertEqual(s14.founderEvidenceClaims[2].submissionStatus, 'SUBMITTED', 'R3-2: status=VERIFIED does not leak into submissionStatus');
+
+  const s14Json = JSON.stringify(s14);
+  assert(!s14Json.includes('SECRET_CLAIM_REVIEWER_NOTE_01'), 'R3-2: strips top-level reviewer_notes from claims');
+  assert(!s14Json.includes('SECRET_CLAIM_NESTED_02'), 'R3-2: strips nested reviewer_notes from claims');
+  assert(!s14Json.includes('SHOULD_NOT_APPEAR_SOURCE'), 'R3-2: strips source from redacted claim');
+  assert(!s14Json.includes('SHOULD_NOT_APPEAR_REF'), 'R3-2: strips ref from redacted claim');
+
+  assertEqual(s14.entityDetails?.legalEntityType, 'Private Limited', 'R3-3: legal_entity_type extracted');
+  assertEqual(s14.entityDetails?.incorporationYear, '2020', 'R3-3: incorporation_year extracted');
+  assertEqual(s14.entityDetails?.cinLlpin?.displayText, 'U12345KA2020PTC000000', 'R3-3: cin_llpin extracted');
+  assertEqual(s14.entityDetails?.gstin?.displayText, '29ABCDE1234F1Z5', 'R3-3: gstin extracted');
+  assert(
+    !JSON.stringify(r3TrustModel.sections.ventureOverview.data).includes('U12345KA2020PTC000000') &&
+      !JSON.stringify(r3TrustModel.sections.ventureOverview.data).includes('29ABCDE1234F1Z5'),
+    'R3-3: CIN/GSTIN never placed in Section 1'
+  );
+
+  const r3RedactedEntityModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r3-3-redacted',
+      custom_answers: {
+        schema_version: '2.0',
+        entity_metadata: {
+          legal_entity_type: 'Private Limited',
+          incorporation_year: 2020,
+          cin_llpin: null,
+          gstin: null,
+          cin_llpin_redacted: true,
+          gstin_redacted: true,
+        },
+      },
+    })
+  );
+  const redactedS14 = r3RedactedEntityModel.sections.trustEvidenceAndRisks.data;
+  assertEqual(redactedS14.founderEvidenceClaims.length, 0, 'R3-2: empty claims -> 0 claims');
+  assertEqual(redactedS14.entityDetails?.cinLlpin?.state, 'restricted', 'R3-3: cin_llpin_redacted -> restricted');
+  assertEqual(redactedS14.entityDetails?.cinLlpin?.displayText, 'Disclosed post-consent', 'R3-3: cin_llpin_redacted label');
+  assertEqual(redactedS14.entityDetails?.gstin?.state, 'restricted', 'R3-3: gstin_redacted -> restricted');
+}
+
+// 19. R4-1: getRestrictionLabel + RESTRICTED_REVIEWER vs POST_CONSENT labels in S3 & S14
+{
+  // Unit test getRestrictionLabel
+  const revLabel = getRestrictionLabel('RESTRICTED_REVIEWER');
+  assertEqual(revLabel.pill, 'Restricted by Reviewer', 'R4-1: RESTRICTED_REVIEWER pill');
+  assertEqual(
+    revLabel.note,
+    'Restricted to the platform reviewer. Not unlocked by consent.',
+    'R4-1: RESTRICTED_REVIEWER note'
+  );
+  for (const lvl of ['POST_CONSENT', undefined, 'garbage'] as const) {
+    const res = getRestrictionLabel(lvl);
+    assertEqual(res.pill, 'Disclosed post-consent', `R4-1: ${String(lvl)} pill`);
+    assertEqual(res.note, 'Unlocks after connection approval.', `R4-1: ${String(lvl)} note`);
+  }
+
+  // Metric REDACTED_PRE_CONSENT with RESTRICTED_REVIEWER vs POST_CONSENT
+  const revMetricDisp = formatCalculatedMetricDisplay({
+    status: 'REDACTED_PRE_CONSENT',
+    value: null,
+    unit: 'PERCENT',
+    formula_version: '2.0',
+    measurement_period: 'FY24',
+    assumptions: [],
+    source_inputs: ['net_profit_inr'],
+    confidentiality: 'RESTRICTED_REVIEWER',
+  });
+  assertEqual(revMetricDisp.valueText, 'Restricted by Reviewer', 'R4-1: reviewer metric valueText');
+  assertEqual(revMetricDisp.statusLabel, 'Reviewer Restricted', 'R4-1: reviewer metric statusLabel');
+
+  const postMetricDisp = formatCalculatedMetricDisplay({
+    status: 'REDACTED_PRE_CONSENT',
+    value: null,
+    unit: 'PERCENT',
+    formula_version: '2.0',
+    measurement_period: 'FY24',
+    assumptions: [],
+    source_inputs: ['ebitda_inr'],
+    confidentiality: 'POST_CONSENT',
+  });
+  assertEqual(postMetricDisp.valueText, 'Disclosed Post-Consent', 'R4-1: post-consent metric valueText');
+  assertEqual(postMetricDisp.statusLabel, 'Post-Consent Gated', 'R4-1: post-consent metric statusLabel');
+
+  // Model: period net_profit_inr redacted at RESTRICTED_REVIEWER (all locked items reviewer-restricted)
+  const reviewerOnlyModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r4-1-reviewer-only',
+      operating_track_record: {
+        schema_version: '2.0',
+        annual_financials: [
+          {
+            period: 'FY24',
+            period_type: 'FULL_FY',
+            period_end: '2024-03-31',
+            data_classification: 'HISTORICAL',
+            revenue_inr: { status: 'PROVIDED', value: 9000000 },
+            direct_costs_inr: { status: 'PROVIDED', value: 4500000 },
+            fixed_opex_inr: { status: 'PROVIDED', value: 1800000 },
+            variable_opex_inr: { status: 'PROVIDED', value: 900000 },
+            ebitda_inr: { status: 'PROVIDED', value: 1800000 },
+            interest_expense_inr: { status: 'PROVIDED', value: 200000 },
+            net_profit_inr: {
+              status: 'REDACTED_PRE_CONSENT',
+              value: null,
+              confidentiality: 'RESTRICTED_REVIEWER',
+            } as unknown as MoneyINRField,
+            operating_cash_flow_inr: { status: 'PROVIDED', value: 1400000 },
+          },
+        ],
+      },
+      calculated_metrics: {
+        schema_version: '2.0',
+        metrics: {
+          net_profit_margin_pct: {
+            status: 'REDACTED_PRE_CONSENT',
+            value: null,
+            unit: 'PERCENT',
+            formula_version: '2.0',
+            measurement_period: 'FY24',
+            assumptions: [],
+            source_inputs: ['net_profit_inr'],
+            confidentiality: 'RESTRICTED_REVIEWER',
+          },
+        },
+      },
+      custom_answers: {
+        schema_version: '2.0',
+        founder_evidence: {
+          claims: [
+            {
+              claim_id: 'rev-stub',
+              label: 'Restricted Reviewer Evidence Claim',
+              confidentiality_level: 'RESTRICTED_REVIEWER',
+              submission_status: 'REDACTED_PRE_CONSENT',
+              redacted: true,
+              source: null,
+              evidence_ref: null,
+            },
+            {
+              claim_id: 'post-stub',
+              label: 'Confidential Evidence Claim (Disclosed Post-Consent)',
+              confidentiality_level: 'POST_CONSENT',
+              submission_status: 'REDACTED_PRE_CONSENT',
+              redacted: true,
+              source: null,
+              evidence_ref: null,
+            },
+          ],
+        },
+      },
+    })
+  );
+
+  const s3Rev = reviewerOnlyModel.sections.businessPerformance;
+  assertEqual(s3Rev.status, 'partial', 'R4-1: S3 partial when revenue provided & net profit reviewer-restricted');
+  assertEqual(s3Rev.data.periods[0].netProfit.displayText, 'Restricted by Reviewer', 'R4-1: S3 netProfit displayText');
+  assertEqual(s3Rev.data.hasReviewerRestrictedDisclosures, true, 'R4-1: flags reviewer restricted');
+  assertEqual(s3Rev.data.hasPostConsentDisclosures, false, 'R4-1: no post-consent disclosures');
+  assertEqual(
+    reviewerOnlyModel.sections.trustEvidenceAndRisks.data.founderEvidenceClaims[0].confidentialityLevel,
+    'RESTRICTED_REVIEWER',
+    'R4-1: claim confidentialityLevel preserved'
+  );
+  assertEqual(
+    reviewerOnlyModel.sections.trustEvidenceAndRisks.data.founderEvidenceClaims[1].confidentialityLevel,
+    'POST_CONSENT',
+    'R4-1: POST_CONSENT claim confidentialityLevel preserved'
+  );
+}
+
+console.log('verifyUniversalModel: ALL 19 SCENARIOS PASSED');

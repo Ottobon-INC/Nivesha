@@ -1,3 +1,4 @@
+import { getRestrictionLabel } from '../features/venture/universal/components/universalDisplayUtils';
 import { formatINR } from './formatters';
 import type {
   CalculatedMetricItem,
@@ -85,11 +86,14 @@ export function formatCalculatedMetricDisplay(
   const note = Array.isArray(metric.assumptions) ? metric.assumptions.join(' · ') : '';
 
   if (metric.status === 'REDACTED_PRE_CONSENT') {
+    const restriction = getRestrictionLabel(metric.confidentiality);
+    const isReviewerRestricted =
+      String(metric.confidentiality || '').trim().toUpperCase() === 'RESTRICTED_REVIEWER';
     return {
-      valueText: 'Disclosed Post-Consent',
-      statusLabel: 'Post-Consent Gated',
+      valueText: isReviewerRestricted ? restriction.pill : 'Disclosed Post-Consent',
+      statusLabel: isReviewerRestricted ? 'Reviewer Restricted' : 'Post-Consent Gated',
       tone: 'locked',
-      note: note || 'Restricted until mutual consent and reviewer approval.',
+      note: note || restriction.note,
     };
   }
 
@@ -199,7 +203,7 @@ export function extractFounderSubmittedClaims(
       id: String(c.claim_id || c.claim_key || `claim-${idx}`),
       label: String(c.label || c.claim_key || `Founder Claim ${idx + 1}`),
       note: String(c.note || ''),
-      source: String(c.source || ''),
+      source: isRedacted ? '' : String(c.source || ''),
       reportingPeriod: String(c.reporting_period || ''),
       confidentialityLevel: String(c.confidentiality_level || 'AUTHORIZED_INVESTOR'),
       submissionStatus,
