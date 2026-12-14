@@ -12,6 +12,7 @@ import {
 import { extractInvestorBenefits, parseAnnualRateInput } from './adapters/sharedAdapterHelpers';
 import {
   cleanLegacyAllocationLabel,
+  cleanLegacyUseResidualFragment,
   extractLegacyMarketSnapshot,
   extractLegacyPerformanceSnapshot,
   extractLegacyRevenueSnapshot,
@@ -2175,7 +2176,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   });
   const residualRes = buildUniversalVentureModel(withResidual).sections.useOfFunds.data;
   assertEqual(residualRes.allocationItems.length, 2, 'T2B-06: parses 2 allocation items');
-  assertEqual(residualRes.legacyResidualNote, 'contingency reserve held in escrow', 'T2B-06: preserves >= 3 word residual');
+  assertEqual(residualRes.legacyResidualNote, 'Contingency reserve held in escrow', 'T2B-06: preserves residual note cleaned via label helper');
 
   const shortResidual = parseLegacyUseOfCapitalWithResidual(
     baseVenture({
@@ -2183,10 +2184,164 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
       operating_track_record: {},
       growth_plan: {},
       continuity_plan: {},
-      venture_story: { use_of_capital: 'Audio mixing (₹10 L) and misc.' },
+      venture_story: { use_of_capital: 'Audio mixing (₹10 L) and 100% into' },
     })
   );
-  assertEqual(shortResidual.residualNote, null, 'T2B-06: ignores short < 3 word residual');
+  assertEqual(shortResidual.residualNote, null, 'R2-3: ignores stopword/number-only residual');
 }
 
-console.log('verifyUniversalModel: ALL 16 SCENARIOS PASSED');
+// 17. R2-1..R2-4: financial_records/custom_answers precedence, empty/unavailable canonical parent blocking, short residual notes & INR_OR_TEXT formatting
+{
+  // R2-1: financial_records + custom_answers Section 3 fields
+  const r21Fixture = baseVenture({
+    id: 'ven-r2-1-fr-ca',
+    custom_answers: {
+      declared_monthly_revenue: 320000,
+      private_thing: 'SECRET_CA_UNKNOWN',
+    } as any,
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    financial_records: {
+      annual_turnover: 38500000,
+      historical_annual_revenue: 42000000,
+      profitability_status: 'Profitable',
+      current_assets: 9000000,
+      current_liabilities: 4000000,
+      total_debt: 4500000,
+      existing_loans: true,
+      internal_note: 'SECRET_FR_UNKNOWN',
+    } as any,
+  });
+  assertEqual(isCanonicalV2Venture(r21Fixture), false, 'R2-1: fixture must be non-v2');
+  const r21Model = buildUniversalVentureModel(r21Fixture);
+  const r21Items = r21Model.sections.businessPerformance.data.legacySnapshot?.items || [];
+  const expectedR21Pairs: Array<[string, string]> = [
+    ['Annual Turnover (Legacy)', formatINR(38500000)],
+    ['Historical Annual Revenue (Legacy)', formatINR(42000000)],
+    ['Declared Monthly Revenue (Legacy)', formatINR(320000)],
+    ['Profitability Status', 'Profitable'],
+    ['Current Assets (Legacy)', formatINR(9000000)],
+    ['Current Liabilities (Legacy)', formatINR(4000000)],
+    ['Total Debt / Existing Loans (Legacy)', formatINR(4500000)],
+    ['Existing Loans Reported', 'Yes'],
+  ];
+  for (const [expLabel, expVal] of expectedR21Pairs) {
+    assert(
+      r21Items.some((it) => it.label === expLabel && it.value === expVal),
+      `R2-1: missing or misformatted "${expLabel}: ${expVal}" in Section 3`
+    );
+  }
+  const r21Serialized = JSON.stringify(r21Model.sections);
+  const r21S3Serialized = JSON.stringify(r21Model.sections.businessPerformance.data);
+  for (const val of [38500000, 42000000, 320000, 9000000, 4000000, 4500000]) {
+    assert(r21S3Serialized.includes(formatINR(val)), `R2-1 no-lost-content: ${formatINR(val)} present in Section 3`);
+  }
+  assert(r21S3Serialized.includes('Profitable') && r21S3Serialized.includes('Yes'), 'R2-1 no-lost-content: status & Yes present in Section 3');
+  assert(!r21Serialized.includes('SECRET_FR_UNKNOWN'), 'R2-1: unknown financial_records key ignored');
+  assert(!r21Serialized.includes('SECRET_CA_UNKNOWN'), 'R2-1: unknown custom_answers key ignored');
+
+  // R2-1 Precedence: present financial_records.annual_turnover = null blocks operating_track_record fallback
+  const r21NullWins = baseVenture({
+    id: 'ven-r2-1-null-precedence',
+    custom_answers: {},
+    growth_plan: {},
+    continuity_plan: {},
+    financial_records: { annual_turnover: null, existing_loans_amount: 1200000 } as any,
+    operating_track_record: { annual_turnover: 'X', total_debt: 9900000 } as any,
+  });
+  const nullWinsItems =
+    buildUniversalVentureModel(r21NullWins).sections.businessPerformance.data.legacySnapshot?.items || [];
+  assert(
+    !nullWinsItems.some((it) => it.label === 'Annual Turnover (Legacy)'),
+    'R2-1: present fr.annual_turnover=null stops fallback to otr.annual_turnover'
+  );
+  assert(
+    nullWinsItems.some(
+      (it) => it.label === 'Total Debt / Existing Loans (Legacy)' && it.value === formatINR(1200000)
+    ),
+    'R2-1: fr.existing_loans_amount wins over otr.total_debt'
+  );
+
+  // R2-2: {}, "UNAVAILABLE", null, and redacted parent objects block legacy snapshots & fallbacks
+  for (const parentVal of [{}, 'UNAVAILABLE', null, { redacted: true }] as const) {
+    const label = parentVal === null ? 'null' : typeof parentVal === 'string' ? parentVal : JSON.stringify(parentVal);
+    const parentBlocked = baseVenture({
+      id: `ven-r2-2-${label}`,
+      custom_answers: {},
+      operating_track_record: {},
+      growth_plan: {
+        market_model: parentVal as any,
+        expansion_target: 'SHOULD_BE_BLOCKED_S4',
+      },
+      continuity_plan: {},
+      arrangement_details: {
+        capital_and_valuation: parentVal as any,
+        returns: parentVal as any,
+        waterfall_recovery_order: 'SHOULD_BE_BLOCKED_S8',
+      },
+      venture_story: {
+        capital_requirement: 'SHOULD_BE_BLOCKED_S5',
+        use_of_capital: 'Lab setup (₹50 L), Working capital (₹25 L)',
+      },
+    });
+    const m = buildUniversalVentureModel(parentBlocked);
+    assertEqual(m.sections.marketAndGrowth.data.legacySnapshot, null, `R2-2 (${label}): blocks S4 legacy`);
+    assertEqual(m.sections.capitalComposition.data.legacySnapshot, null, `R2-2 (${label}): blocks S5 legacy`);
+    assertEqual(m.sections.useOfFunds.data.allocationItems.length, 0, `R2-2 (${label}): blocks S6 legacy parse`);
+    assertEqual(m.sections.useOfFunds.data.legacyProseSummary ?? null, null, `R2-2 (${label}): blocks S6 legacy prose`);
+    assertEqual(m.sections.followYourMoney.data.waterfallRecoveryOrder, null, `R2-2 (${label}): blocks S8 waterfall fallback`);
+  }
+
+  // Empty top-level growth_plan: {} must NOT block Section 4 if other legacy keys exist
+  const emptyTopLevelGp = baseVenture({
+    id: 'ven-r2-2-empty-top-gp',
+    custom_answers: {},
+    growth_plan: {},
+    continuity_plan: {},
+    operating_track_record: { declared_box_office_multipliers: '4x historical' },
+    venture_story: { opportunity: 'Underserved regional market' },
+  });
+  const emptyGpModel = buildUniversalVentureModel(emptyTopLevelGp);
+  assert(
+    Boolean(emptyGpModel.sections.marketAndGrowth.data.legacySnapshot?.items.some((i) => i.value === '4x historical')),
+    'R2-2: empty top-level growth_plan: {} does not block S4 legacy'
+  );
+
+  // R2-3: short meaningful residual unit checks + end-to-end check
+  assertEqual(cleanLegacyUseResidualFragment('contingency reserve'), 'Contingency reserve', 'R2-3: contingency reserve kept');
+  assertEqual(cleanLegacyUseResidualFragment('escrow buffer'), 'Escrow buffer', 'R2-3: escrow buffer kept');
+  assertEqual(cleanLegacyUseResidualFragment('Balance retained.'), 'Balance retained', 'R2-3: Balance retained. kept');
+  assertEqual(cleanLegacyUseResidualFragment(' and , .'), null, 'R2-3: connectors/punct only dropped');
+  assertEqual(cleanLegacyUseResidualFragment('100% into'), null, 'R2-3: number + stopword dropped');
+  assertEqual(cleanLegacyUseResidualFragment('the'), null, 'R2-3: stopword "the" dropped');
+
+  const shortBufferEndToEnd = parseLegacyUseOfCapitalWithResidual(
+    baseVenture({
+      custom_answers: {},
+      operating_track_record: {},
+      growth_plan: {},
+      continuity_plan: {},
+      venture_story: { use_of_capital: 'Plant setup (₹40 L), escrow buffer.' },
+    })
+  );
+  assertEqual(shortBufferEndToEnd.residualNote, 'Escrow buffer', 'R2-3: short meaningful residual kept end-to-end');
+
+  // R2-4: INR_OR_TEXT numeric vs string formatting
+  const numericTurnover = buildUniversalVentureModel(
+    baseVenture({
+      custom_answers: {},
+      growth_plan: {},
+      continuity_plan: {},
+      operating_track_record: { annual_turnover: 38500000 } as any,
+    })
+  ).sections.businessPerformance.data.legacySnapshot?.items.find((i) => i.label === 'Annual Turnover (Legacy)')?.value;
+  assertEqual(numericTurnover, formatINR(38500000), 'R2-4: numeric annual_turnover INR-formatted');
+
+  const apexTurnover = buildUniversalVentureModel(
+    ALL_SEED_VENTURES.find((v) => v.id === 'ven-debt-03')!
+  ).sections.businessPerformance.data.legacySnapshot?.items.find((i) => i.label === 'Annual Turnover (Legacy)')?.value;
+  assertEqual(apexTurnover, '₹3.85 Crores (FY24 GST verified)', 'R2-4: string annual_turnover kept verbatim');
+}
+
+console.log('verifyUniversalModel: ALL 17 SCENARIOS PASSED');

@@ -405,9 +405,35 @@ for (const seed of ALL_SEED_VENTURES) {
   const spendPlain = unescapeHtml(sliceSection(html, 'sec-spend', 'sec-ticket'));
   assert(
     spendPlain.includes('Founder note (legacy):') &&
-      spendPlain.includes('contingency reserve held in escrow'),
+      spendPlain.includes('Contingency reserve held in escrow'),
     'T2B-06 UI: renders residual Founder note (legacy) inside #sec-spend'
   );
+}
+
+// 10. R2-1 UI: financial_records / custom_answers fields render in #sec-performance
+{
+  const r21UiVenture = makeFixtureVenture({
+    id: 'ven-ui-r21',
+    custom_answers: { declared_monthly_revenue: 320000 } as any,
+    operating_track_record: {},
+    growth_plan: {},
+    continuity_plan: {},
+    financial_records: {
+      annual_turnover: 38500000,
+      profitability_status: 'Profitable',
+      existing_loans: true,
+      internal_note: 'UI_R21_SECRET_LEAK',
+    } as any,
+  });
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP venture={r21UiVenture} currentUser={null} {...noopHandlers} />
+  );
+  const perfPlain = unescapeHtml(sliceSectionByNumber(html, 3));
+  assert(perfPlain.includes('₹3.85 Cr'), 'R2-1 UI: financial_records.annual_turnover rendered in #sec-performance');
+  assert(perfPlain.includes('₹3.20 Lakh'), 'R2-1 UI: custom_answers.declared_monthly_revenue rendered in #sec-performance');
+  assert(perfPlain.includes('Profitable'), 'R2-1 UI: profitability_status rendered in #sec-performance');
+  assert(perfPlain.includes('Yes'), 'R2-1 UI: existing_loans boolean rendered as Yes in #sec-performance');
+  assert(!unescapeHtml(html).includes('UI_R21_SECRET_LEAK'), 'R2-1 UI: unknown financial_records key suppressed');
 }
 
 // 7. B-6 (B-1 routing): Rendering VenturePDPView with a non-film seed venture (Apex Debt) renders universal chapter navigation

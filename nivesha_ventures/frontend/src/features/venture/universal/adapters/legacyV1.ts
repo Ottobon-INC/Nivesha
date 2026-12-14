@@ -5,6 +5,7 @@ import {
   isLegacyEntryBlocked,
   isLegacySectionBlocked,
   LEGACY_FIELD_MAP,
+  resolveFirstPresentEntrySource,
   type LegacySectionNumber,
 } from '../legacyFieldMap';
 import type {
@@ -48,14 +49,11 @@ function collectMappedSnapshotItems(
     if ((entry.renderMode ?? 'SNAPSHOT') !== 'SNAPSHOT') continue;
     if (isLegacyEntryBlocked(venture, entry)) continue;
 
-    const containerObj = venture[entry.container];
-    if (!containerObj || typeof containerObj !== 'object' || Array.isArray(containerObj)) {
-      continue;
-    }
-    const record = containerObj as Record<string, unknown>;
-    if (!(entry.key in record)) continue;
+    const resolved = resolveFirstPresentEntrySource(venture, entry);
+    if (!resolved) continue;
+    const { record, key: resolvedKey } = resolved;
 
-    const formatted = formatLegacyMappedValue(entry.format, record[entry.key]);
+    const formatted = formatLegacyMappedValue(entry.format, record[resolvedKey]);
     if (formatted === null) continue;
 
     let displayValue = formatted;
@@ -76,11 +74,11 @@ function collectMappedSnapshotItems(
 
     if (
       opts?.dedupeValuesLower?.has(displayValue.toLowerCase()) ||
-      ((entry.key === 'offered_interest_rate' || entry.key === 'interest_rate') &&
+      ((resolvedKey === 'offered_interest_rate' || resolvedKey === 'interest_rate') &&
         opts?.dedupeLabelsLower?.has('stated annual rate')) ||
-      (entry.key === 'tenure_months' && opts?.dedupeLabelsLower?.has('tenure')) ||
-      (entry.key === 'total_units' && opts?.dedupeLabelsLower?.has('total issued units')) ||
-      (entry.key === 'unit_price' && opts?.dedupeLabelsLower?.has('unit price'))
+      (resolvedKey === 'tenure_months' && opts?.dedupeLabelsLower?.has('tenure')) ||
+      (resolvedKey === 'total_units' && opts?.dedupeLabelsLower?.has('total issued units')) ||
+      (resolvedKey === 'unit_price' && opts?.dedupeLabelsLower?.has('unit price'))
     ) {
       continue;
     }
@@ -244,6 +242,59 @@ export function cleanLegacyAllocationLabel(raw: string): string {
   return withoutTrailingPunct.charAt(0).toUpperCase() + withoutTrailingPunct.slice(1);
 }
 
+const RESIDUAL_STOPWORDS: ReadonlySet<string> = new Set([
+  'the',
+  'of',
+  'for',
+  'into',
+  'to',
+  'in',
+  'on',
+  'at',
+  'by',
+  'from',
+  'a',
+  'an',
+  'all',
+  'its',
+  'our',
+  'and',
+  'plus',
+  'with',
+]);
+
+/**
+ * Evaluates a residual narrative fragment left after removing parsed `(₹X)` allocation items:
+ * keeps it only when removing connectors, punctuation, currency amounts, and standalone
+ * numbers/percentages still leaves at least one non-stopword word of 3+ letters, then cleans
+ * it with `cleanLegacyAllocationLabel`.
+ */
+export function cleanLegacyUseResidualFragment(rawResidual: string): string | null {
+  const withoutConnectorsPunctNumbers = rawResidual
+    .replace(/₹\s*[\d,.]+(?:\s*(?:l|lakhs?|cr|crores?|k|m))?/gi, ' ')
+    .replace(/\b\d+(?:\.\d+)?%?/g, ' ')
+    .replace(/\b(?:as\s+well\s+as|and|plus|with)\b/gi, ' ')
+    .replace(/[,;.:&+()%]+/g, ' ');
+
+  const words = withoutConnectorsPunctNumbers.match(/[A-Za-z]{3,}/g) || [];
+  const hasMeaningfulWord = words.some((w) => !RESIDUAL_STOPWORDS.has(w.toLowerCase()));
+  if (!hasMeaningfulWord) return null;
+
+  let normalized = rawResidual.replace(/\s+/g, ' ').trim();
+  let previous = '';
+  while (normalized !== previous) {
+    previous = normalized;
+    normalized = normalized
+      .replace(/^[,;.:&+]+\s*/, '')
+      .replace(/^(?:as\s+well\s+as|and|plus|with)(?=\s|$)\s*/i, '')
+      .replace(/\s*[,;.:&+]+$/, '')
+      .trim();
+  }
+
+  const cleaned = cleanLegacyAllocationLabel(normalized);
+  return cleaned || null;
+}
+
 function extractResidualUseOfCapitalNote(
   rawUse: string,
   matchedSpans: Array<{ start: number; end: number }>
@@ -256,20 +307,7 @@ function extractResidualUseOfCapitalNote(
     cursor = span.end;
   }
   residual += rawUse.slice(cursor);
-
-  let cleaned = residual.replace(/\s+/g, ' ').trim();
-  let previous = '';
-  while (cleaned !== previous) {
-    previous = cleaned;
-    cleaned = cleaned
-      .replace(/^[,;.:&+]+\s*/, '')
-      .replace(/^(?:as\s+well\s+as|and|plus)(?=\s|$)\s*/i, '')
-      .replace(/\s*[,;.:&+]+$/, '')
-      .trim();
-  }
-  if (!cleaned) return null;
-  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
-  return wordCount >= 3 ? cleaned : null;
+  return cleanLegacyUseResidualFragment(residual);
 }
 
 /**

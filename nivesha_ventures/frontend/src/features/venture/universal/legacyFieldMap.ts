@@ -4,12 +4,21 @@ import { isCanonicalV2Venture } from '../../../shared/ventureDisplayHelpers';
 import { isRedactedValue } from './adapters/sharedAdapterHelpers';
 
 export type LegacyContainer =
+  | 'financial_records'
+  | 'custom_answers'
   | 'operating_track_record'
   | 'growth_plan'
   | 'arrangement_details'
   | 'venture_story';
 
-export type LegacyFieldFormat = 'INR' | 'TEXT' | 'MONTHS' | 'COUNT' | 'PERCENT_TEXT';
+export type LegacyFieldFormat =
+  | 'INR'
+  | 'INR_OR_TEXT'
+  | 'TEXT'
+  | 'MONTHS'
+  | 'COUNT'
+  | 'PERCENT_TEXT'
+  | 'YES_NO';
 
 export type LegacySectionNumber = 1 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 11 | 12 | 13 | 14;
 
@@ -22,9 +31,16 @@ export type LegacyRenderMode =
   | 'HERO_OVERVIEW'
   | 'LABEL_SUFFIX';
 
+export interface LegacySourceRef {
+  container: LegacyContainer;
+  key: string;
+}
+
 export interface LegacyFieldMappingEntry {
   container: LegacyContainer;
   key: string;
+  /** Ordered precedence chain (first present key wins, even if its value is null). */
+  sources?: readonly LegacySourceRef[];
   section: LegacySectionNumber;
   label: string;
   format: LegacyFieldFormat;
@@ -106,16 +122,112 @@ const S14_CANONICAL_BLOCKS = [
  * Unknown keys in legacy containers (and all keys in `continuity_plan`) are ignored.
  */
 export const LEGACY_FIELD_MAP: readonly LegacyFieldMappingEntry[] = [
-  // ── operating_track_record -> Section 3 (Performance) ──
-  { container: 'operating_track_record', key: 'annual_turnover', section: 3, label: 'Annual Turnover (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
-  { container: 'operating_track_record', key: 'existing_bank_debt', section: 3, label: 'Existing Bank Debt (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
-  { container: 'operating_track_record', key: 'annual_revenue_fy24', section: 3, label: 'Annual Revenue FY24 (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
-  { container: 'operating_track_record', key: 'historical_annual_revenue', section: 3, label: 'Historical Annual Revenue (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
-  { container: 'operating_track_record', key: 'historical_monthly_revenue', section: 3, label: 'Historical Monthly Revenue (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
+  // ── financial_records / custom_answers / operating_track_record -> Section 3 (Performance) ──
+  {
+    container: 'financial_records',
+    key: 'annual_turnover',
+    sources: [
+      { container: 'financial_records', key: 'annual_turnover' },
+      { container: 'operating_track_record', key: 'annual_turnover' },
+    ],
+    section: 3,
+    label: 'Annual Turnover (Legacy)',
+    format: 'INR_OR_TEXT',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  {
+    container: 'financial_records',
+    key: 'historical_annual_revenue',
+    sources: [
+      { container: 'financial_records', key: 'historical_annual_revenue' },
+      { container: 'operating_track_record', key: 'historical_annual_revenue' },
+    ],
+    section: 3,
+    label: 'Historical Annual Revenue (Legacy)',
+    format: 'INR_OR_TEXT',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  {
+    container: 'operating_track_record',
+    key: 'declared_monthly_revenue',
+    sources: [
+      { container: 'operating_track_record', key: 'declared_monthly_revenue' },
+      { container: 'custom_answers', key: 'declared_monthly_revenue' },
+    ],
+    section: 3,
+    label: 'Declared Monthly Revenue (Legacy)',
+    format: 'INR_OR_TEXT',
+    suffixKey: 'declared_monthly_revenue_label',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  {
+    container: 'financial_records',
+    key: 'profitability_status',
+    sources: [
+      { container: 'financial_records', key: 'profitability_status' },
+      { container: 'operating_track_record', key: 'profitability_status' },
+    ],
+    section: 3,
+    label: 'Profitability Status',
+    format: 'TEXT',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  {
+    container: 'financial_records',
+    key: 'current_assets',
+    sources: [
+      { container: 'financial_records', key: 'current_assets' },
+      { container: 'operating_track_record', key: 'current_assets' },
+    ],
+    section: 3,
+    label: 'Current Assets (Legacy)',
+    format: 'INR_OR_TEXT',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  {
+    container: 'financial_records',
+    key: 'current_liabilities',
+    sources: [
+      { container: 'financial_records', key: 'current_liabilities' },
+      { container: 'operating_track_record', key: 'current_liabilities' },
+    ],
+    section: 3,
+    label: 'Current Liabilities (Legacy)',
+    format: 'INR_OR_TEXT',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  {
+    container: 'financial_records',
+    key: 'total_debt',
+    sources: [
+      { container: 'financial_records', key: 'total_debt' },
+      { container: 'financial_records', key: 'existing_loans_amount' },
+      { container: 'operating_track_record', key: 'total_debt' },
+      { container: 'operating_track_record', key: 'existing_loans_amount' },
+    ],
+    section: 3,
+    label: 'Total Debt / Existing Loans (Legacy)',
+    format: 'INR_OR_TEXT',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  {
+    container: 'financial_records',
+    key: 'existing_loans',
+    sources: [
+      { container: 'financial_records', key: 'existing_loans' },
+      { container: 'operating_track_record', key: 'existing_loans' },
+    ],
+    section: 3,
+    label: 'Existing Loans Reported',
+    format: 'YES_NO',
+    blockedByCanonical: S3_CANONICAL_BLOCKS,
+  },
+  { container: 'operating_track_record', key: 'existing_bank_debt', section: 3, label: 'Existing Bank Debt (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
+  { container: 'operating_track_record', key: 'annual_revenue_fy24', section: 3, label: 'Annual Revenue FY24 (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
+  { container: 'operating_track_record', key: 'historical_monthly_revenue', section: 3, label: 'Historical Monthly Revenue (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
   { container: 'operating_track_record', key: 'ebitda_margin', section: 3, label: 'EBITDA Margin (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
-  { container: 'operating_track_record', key: 'monthly_gmv', section: 3, label: 'Monthly GMV (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
-  { container: 'operating_track_record', key: 'phase_1_sales', section: 3, label: 'Phase 1 Sales (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
-  { container: 'operating_track_record', key: 'declared_monthly_revenue', section: 3, label: 'Declared Monthly Revenue (Legacy)', format: 'INR', suffixKey: 'declared_monthly_revenue_label', blockedByCanonical: S3_CANONICAL_BLOCKS },
+  { container: 'operating_track_record', key: 'monthly_gmv', section: 3, label: 'Monthly GMV (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
+  { container: 'operating_track_record', key: 'phase_1_sales', section: 3, label: 'Phase 1 Sales (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
   { container: 'operating_track_record', key: 'primary_clients', section: 3, label: 'Primary Clients (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
   { container: 'operating_track_record', key: 'active_orders', section: 3, label: 'Active Orders (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
   { container: 'operating_track_record', key: 'repeat_order_rate', section: 3, label: 'Repeat Order Rate (Legacy)', format: 'TEXT', blockedByCanonical: S3_CANONICAL_BLOCKS },
@@ -137,16 +249,16 @@ export const LEGACY_FIELD_MAP: readonly LegacyFieldMappingEntry[] = [
   { container: 'operating_track_record', key: 'land_ownership', section: 12, label: 'Land Ownership & Title (Legacy)', format: 'TEXT', blockedByCanonical: S12_CANONICAL_BLOCKS },
 
   // ── growth_plan -> Section 4, 9, 13 ──
-  { container: 'growth_plan', key: 'confirmed_purchase_orders', section: 4, label: 'Confirmed Purchase Orders (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
+  { container: 'growth_plan', key: 'confirmed_purchase_orders', section: 4, label: 'Confirmed Purchase Orders (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'cath_lab_addition', section: 4, label: 'Cath Lab Addition (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'target_occupancy', section: 4, label: 'Target Occupancy (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'geographic_expansion', section: 4, label: 'Geographic Expansion (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'projected_daily_orders', section: 4, label: 'Projected Daily Orders (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'expansion_target', section: 4, label: 'Expansion Target (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'phase_2_sales_potential', section: 4, label: 'Phase 2 Sales Potential (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
-  { container: 'growth_plan', key: 'projected_net_margin', section: 4, label: 'Projected Net Margin (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
+  { container: 'growth_plan', key: 'projected_net_margin', section: 4, label: 'Projected Net Margin (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'd2c_expansion_target', section: 4, label: 'D2C Expansion Target (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
-  { container: 'growth_plan', key: 'projected_revenue_fy26', section: 4, label: 'Projected Revenue FY26 (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
+  { container: 'growth_plan', key: 'projected_revenue_fy26', section: 4, label: 'Projected Revenue FY26 (Legacy)', format: 'INR_OR_TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'theatrical_release_window', section: 4, label: 'Target Release Window (Legacy)', format: 'TEXT', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'projected_monthly_revenue', section: 4, label: 'Projected Monthly Revenue (Legacy)', format: 'INR', suffixKey: 'projections_label', blockedByCanonical: S4_CANONICAL_BLOCKS },
   { container: 'growth_plan', key: 'projections_label', section: 4, label: 'Projections Label', format: 'TEXT', renderMode: 'LABEL_SUFFIX', blockedByCanonical: S4_CANONICAL_BLOCKS },
@@ -212,11 +324,24 @@ export const LEGACY_FIELD_MAP: readonly LegacyFieldMappingEntry[] = [
   { container: 'venture_story', key: 'evidence_and_next_steps', section: 14, label: 'Evidence & Next Steps (Legacy)', format: 'TEXT', blockedByCanonical: S14_CANONICAL_BLOCKS },
 ];
 
+function isBlockingCanonicalParentValue(val: unknown): boolean {
+  if (val === null) return true;
+  if (isRedactedValue(val)) return true;
+  if (Array.isArray(val)) return val.length === 0;
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return true;
+  }
+  if (typeof val === 'object') {
+    return Object.keys(val as Record<string, unknown>).length === 0;
+  }
+  return false;
+}
+
 /**
- * Checks whether a dotted canonical path key exists (`key in parent`) on the venture.
- * Any explicitly present key (even null, [], {}, "UNAVAILABLE", "REDACTED_PRE_CONSENT") counts
- * as present so canonical fields are never overwritten by legacy fallbacks. Redacted-flag paths
- * (`*_redacted`) only block when set to true.
+ * Checks whether a dotted canonical path is present on the venture.
+ * - At the final segment, `'key' in parent` blocks (except `*_redacted`, which blocks only when true).
+ * - At intermediate segments below the top-level container (`i >= 1`), any explicitly present
+ *   null, redacted value, empty `{}`/`[]`, or scalar status string/number/boolean also blocks.
  */
 export function hasCanonicalPathPresent(venture: VentureDetail, dottedPath: string): boolean {
   const parts = dottedPath.split('.');
@@ -237,7 +362,7 @@ export function hasCanonicalPathPresent(venture: VentureDetail, dottedPath: stri
       }
       return true;
     }
-    if (val === null || isRedactedValue(val)) {
+    if (i >= 1 && isBlockingCanonicalParentValue(val)) {
       return true;
     }
     cur = val;
@@ -263,8 +388,31 @@ export function isLegacySectionBlocked(
 }
 
 /**
+ * Resolves the first present `(container, key)` in an entry's precedence chain.
+ * If the first present key holds `null` or an invalid/redacted value, precedence stops
+ * (never falling through to lower-priority containers).
+ */
+export function resolveFirstPresentEntrySource(
+  venture: VentureDetail,
+  entry: LegacyFieldMappingEntry
+): { record: Record<string, unknown>; key: string } | null {
+  const candidates = entry.sources ?? [{ container: entry.container, key: entry.key }];
+  for (const src of candidates) {
+    const containerObj = venture[src.container];
+    if (!containerObj || typeof containerObj !== 'object' || Array.isArray(containerObj)) {
+      continue;
+    }
+    const record = containerObj as Record<string, unknown>;
+    if (src.key in record) {
+      return { record, key: src.key };
+    }
+  }
+  return null;
+}
+
+/**
  * Strictly formats a scalar legacy value according to its explicit `format` in `LEGACY_FIELD_MAP`.
- * Dicts, lists, redacted envelopes, booleans and non-finite numbers return null.
+ * Dicts, lists, redacted envelopes, and non-finite numbers return null.
  */
 export function formatLegacyMappedValue(
   format: LegacyFieldFormat,
@@ -275,9 +423,14 @@ export function formatLegacyMappedValue(
     if (isRedactedValue(raw)) return null;
     return null;
   }
+
+  if (format === 'YES_NO') {
+    return typeof raw === 'boolean' ? (raw ? 'Yes' : 'No') : null;
+  }
+
   if (typeof raw === 'boolean') return null;
 
-  if (format === 'INR') {
+  if (format === 'INR' || format === 'INR_OR_TEXT') {
     if (typeof raw === 'number') {
       return Number.isFinite(raw) ? formatINR(raw) : null;
     }
