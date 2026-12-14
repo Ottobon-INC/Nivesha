@@ -2441,7 +2441,7 @@ def test_t2b01_founder_preview_non_mutating_and_confidentiality(isolated_track1_
     assert full.status_code == 200
     full_body = full.json()
     assert full_body["connection_status"] is None
-    assert full_body["custom_answers"]["entity_metadata"]["cin_llpin"] == "U92100TG2020PTC888888"
+    assert full_body["custom_answers"]["entity_metadata"]["cin_llpin"] == "U92100TG2020PTC777777"
     assert "SECRET_INTERNAL_T2B01" not in str(full_body)
     assert "SECRET_WORK_PAPER_T2B01" not in str(full_body)
 
