@@ -2345,3 +2345,115 @@ def test_offered_return_rate_percentage_validation(isolated_track1_client):
             )
     finally:
         reset_analyze_rate_limits()
+
+
+def test_t2b01_founder_preview_non_mutating_and_confidentiality(isolated_track1_client):
+    """Verify 3-mode /preview simulation never mutates consent/connections/match stages and hides RESTRICTED_REVIEWER data."""
+    f1_hdr = _auth_header("usr-t1-founder-1", "FOUNDER")
+    create_resp = isolated_track1_client.post(
+        "/api/ventures",
+        json={
+            "company_name": "T2B Preview Studio",
+            "tag_line": "Film slate preview test",
+            "business_context": "Post-consent project details.",
+            "sector": "Media & Film",
+            "location": "Hyderabad",
+            "stage": "PRE_PRODUCTION",
+            "capital_target": 4000000,
+            "ticket_min": 1000000,
+            "ticket_max": 2500000,
+            "proposed_arrangement": "FRACTIONAL_EQUITY_UNITS",
+            "operating_track_record": {
+                "annual_financials": [
+                    {
+                        "period": "FY24-25",
+                        "revenue_inr": {"status": "PROVIDED", "value": 9000000, "confidentiality": "AUTHORIZED_INVESTOR"},
+                        "net_profit_inr": {"status": "PROVIDED", "value": 1100000, "confidentiality": "POST_CONSENT"},
+                    }
+                ]
+            },
+            "custom_answers": {
+                "entity_metadata": {"cin_llpin": "U92100TG2020PTC777777"},
+                "founder_evidence": {
+                    "claims": [
+                        {
+                            "claim_id": "cl-post",
+                            "label": "POST_CONSENT_CLAIM_T2B",
+                            "confidentiality_level": "POST_CONSENT",
+                            "submission_status": "SUBMITTED",
+                        },
+                        {
+                            "claim_id": "cl-rev",
+                            "label": "RESTRICTED_REVIEWER_CLAIM_T2B",
+                            "confidentiality_level": "RESTRICTED_REVIEWER",
+                            "submission_status": "SUBMITTED",
+                        },
+                    ]
+                },
+            },
+        },
+        headers=f1_hdr,
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    vid = create_resp.json()["id"]
+
+    db = TestingSessionLocal()
+    try:
+        v = db.query(Venture).filter(Venture.id == vid).first()
+        assert v is not None
+        v.due_diligence_findings = {
+            "operational_reality": {
+                "status": "VERIFIED",
+                "finding": "Checked.",
+                "internal_notes": "SECRET_INTERNAL_T2B01",
+                "working_papers": "SECRET_WORK_PAPER_T2B01",
+            }
+        }
+        db.commit()
+        pre_conn_count = db.query(Connection).filter(Connection.venture_id == vid).count()
+        pre_match_stages = {
+            mc.id: mc.review_stage for mc in db.query(MatchCase).filter(MatchCase.venture_id == vid).all()
+        }
+        pre_ver_status = v.verification_status
+    finally:
+        db.close()
+
+    pre = isolated_track1_client.get(f"/api/ventures/{vid}/preview?mode=INVESTOR_PRE_CONSENT", headers=f1_hdr)
+    assert pre.status_code == 200
+    pre_body = pre.json()
+    assert pre_body["connection_status"] is None
+    assert pre_body["operating_track_record"]["annual_financials"][0]["net_profit_inr"]["status"] == "REDACTED_PRE_CONSENT"
+    assert pre_body["custom_answers"]["entity_metadata"]["cin_llpin"] is None
+    assert "SECRET_INTERNAL_T2B01" not in str(pre_body)
+
+    post = isolated_track1_client.get(f"/api/ventures/{vid}/preview?mode=INVESTOR_POST_CONSENT", headers=f1_hdr)
+    assert post.status_code == 200
+    post_body = post.json()
+    assert post_body["connection_status"] == "CONNECTED"
+    assert post_body["connection_id"] == "preview-simulation"
+    assert post_body["operating_track_record"]["annual_financials"][0]["net_profit_inr"]["value"] == 1100000
+    assert post_body["custom_answers"]["founder_evidence"]["claims"][1]["status"] == "REDACTED_PRE_CONSENT"
+    assert "RESTRICTED_REVIEWER_CLAIM_T2B" not in str(post_body)
+    assert "SECRET_INTERNAL_T2B01" not in str(post_body)
+    assert "SECRET_WORK_PAPER_T2B01" not in str(post_body)
+
+    full = isolated_track1_client.get(f"/api/ventures/{vid}/preview?mode=FOUNDER_FULL", headers=f1_hdr)
+    assert full.status_code == 200
+    full_body = full.json()
+    assert full_body["connection_status"] is None
+    assert full_body["custom_answers"]["entity_metadata"]["cin_llpin"] == "U92100TG2020PTC888888"
+    assert "SECRET_INTERNAL_T2B01" not in str(full_body)
+    assert "SECRET_WORK_PAPER_T2B01" not in str(full_body)
+
+    # Confirm preview simulation caused zero DB mutations
+    db = TestingSessionLocal()
+    try:
+        assert db.query(Connection).filter(Connection.venture_id == vid).count() == pre_conn_count == 0
+        post_match_stages = {
+            mc.id: mc.review_stage for mc in db.query(MatchCase).filter(MatchCase.venture_id == vid).all()
+        }
+        assert post_match_stages == pre_match_stages
+        v_after = db.query(Venture).filter(Venture.id == vid).first()
+        assert v_after is not None and v_after.verification_status == pre_ver_status
+    finally:
+        db.close()

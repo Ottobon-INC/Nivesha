@@ -486,6 +486,9 @@ export const FounderVenturePreview: React.FC<FounderVenturePreviewProps> = ({
           venture={projectedVenture}
           ventureId={projectedVenture.id}
           currentUser={currentUser}
+          isPreviewMode={true}
+          isPreviewSimulation={previewMode === 'INVESTOR_POST_CONSENT'}
+          previewAudience={previewMode}
           onBack={onBackToDashboard}
           onRequestConnection={() =>
             setPreviewNotice(
