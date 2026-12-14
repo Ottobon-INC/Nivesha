@@ -6,6 +6,7 @@ import {
 import type { CalculatedMetricItem } from '../../../../shared/types';
 import type { TrustEvidenceAndRisksData, UniversalSectionEnvelope } from '../universalTypes';
 import { ProvenanceBadge, SectionStatusCard } from './SectionPrimitives';
+import { getRestrictionLabel } from './universalDisplayUtils';
 
 interface TrustEvidenceRisksSectionProps {
   section: UniversalSectionEnvelope<TrustEvidenceAndRisksData>;
@@ -135,6 +136,7 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {data.founderEvidenceClaims.map((claim) => {
                     if (claim.redacted) {
+                      const restriction = getRestrictionLabel(claim.confidentialityLevel);
                       return (
                         <div key={claim.id} className="nv-evidence-claim-row locked">
                           <div>
@@ -142,10 +144,10 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
                               {claim.label}
                             </div>
                             <div style={{ fontSize: '11.5px', color: '#9a3412', marginTop: '2px' }}>
-                              {claim.note || 'Disclosed after connection approval.'}
+                              {claim.note || restriction.note}
                             </div>
                           </div>
-                          <span className="nv-status-pill locked">Disclosed post-consent</span>
+                          <span className="nv-status-pill locked">{restriction.pill}</span>
                         </div>
                       );
                     }

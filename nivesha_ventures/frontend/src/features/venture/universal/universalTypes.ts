@@ -162,10 +162,14 @@ export interface BusinessPerformanceData {
     workingCapitalRequirement: ResolvedMoneyDisplay;
     contingentLiabilitiesNote?: string | null;
     contingentLiabilitiesRedacted: boolean;
+    contingentLiabilitiesRestrictedLabel?: string | null;
     debtScheduleRedacted: boolean;
+    debtScheduleRestrictedLabel?: string | null;
   };
   calculatedMetrics: Record<string, CalculatedMetricItem>;
   hasRestrictedDisclosures: boolean;
+  hasPostConsentDisclosures: boolean;
+  hasReviewerRestrictedDisclosures: boolean;
   legacySnapshot: LegacyPerformanceSnapshot | null;
 }
 
@@ -362,6 +366,7 @@ export interface FounderEvidenceClaimView {
   reportingPeriod: string | null;
   dataClassification: string | null;
   submissionStatus: string;
+  confidentialityLevel: string | null;
   source: string | null;
   evidenceRef: string | null;
   note: string | null;

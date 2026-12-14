@@ -2,6 +2,7 @@ import type { CalculatedMetricItem, MoneyINRField, VentureDetail } from '../../.
 import { formatINR } from '../../../shared/formatters';
 import { ALL_SEED_VENTURES } from './__fixtures__/seedVentures';
 import {
+  formatCalculatedMetricDisplay,
   formatMoneyINRDisplay,
   formatOptionalINR,
   isCanonicalV2Venture,
@@ -9,6 +10,7 @@ import {
   resolveBooleanStateDisplay,
   resolveMoneyFieldDisplay,
 } from '../../../shared/ventureDisplayHelpers';
+import { getRestrictionLabel } from './components/universalDisplayUtils';
 import { extractInvestorBenefits, parseAnnualRateInput } from './adapters/sharedAdapterHelpers';
 import {
   cleanLegacyAllocationLabel,
@@ -2565,4 +2567,134 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   assertEqual(redactedS14.entityDetails?.gstin?.state, 'restricted', 'R3-3: gstin_redacted -> restricted');
 }
 
-console.log('verifyUniversalModel: ALL 18 SCENARIOS PASSED');
+// 19. R4-1: getRestrictionLabel + RESTRICTED_REVIEWER vs POST_CONSENT labels in S3 & S14
+{
+  // Unit test getRestrictionLabel
+  const revLabel = getRestrictionLabel('RESTRICTED_REVIEWER');
+  assertEqual(revLabel.pill, 'Restricted by Reviewer', 'R4-1: RESTRICTED_REVIEWER pill');
+  assertEqual(
+    revLabel.note,
+    'Restricted to the platform reviewer. Not unlocked by consent.',
+    'R4-1: RESTRICTED_REVIEWER note'
+  );
+  for (const lvl of ['POST_CONSENT', undefined, 'garbage'] as const) {
+    const res = getRestrictionLabel(lvl);
+    assertEqual(res.pill, 'Disclosed post-consent', `R4-1: ${String(lvl)} pill`);
+    assertEqual(res.note, 'Unlocks after connection approval.', `R4-1: ${String(lvl)} note`);
+  }
+
+  // Metric REDACTED_PRE_CONSENT with RESTRICTED_REVIEWER vs POST_CONSENT
+  const revMetricDisp = formatCalculatedMetricDisplay({
+    status: 'REDACTED_PRE_CONSENT',
+    value: null,
+    unit: 'PERCENT',
+    formula_version: '2.0',
+    measurement_period: 'FY24',
+    assumptions: [],
+    source_inputs: ['net_profit_inr'],
+    confidentiality: 'RESTRICTED_REVIEWER',
+  });
+  assertEqual(revMetricDisp.valueText, 'Restricted by Reviewer', 'R4-1: reviewer metric valueText');
+  assertEqual(revMetricDisp.statusLabel, 'Reviewer Restricted', 'R4-1: reviewer metric statusLabel');
+
+  const postMetricDisp = formatCalculatedMetricDisplay({
+    status: 'REDACTED_PRE_CONSENT',
+    value: null,
+    unit: 'PERCENT',
+    formula_version: '2.0',
+    measurement_period: 'FY24',
+    assumptions: [],
+    source_inputs: ['ebitda_inr'],
+    confidentiality: 'POST_CONSENT',
+  });
+  assertEqual(postMetricDisp.valueText, 'Disclosed Post-Consent', 'R4-1: post-consent metric valueText');
+  assertEqual(postMetricDisp.statusLabel, 'Post-Consent Gated', 'R4-1: post-consent metric statusLabel');
+
+  // Model: period net_profit_inr redacted at RESTRICTED_REVIEWER (all locked items reviewer-restricted)
+  const reviewerOnlyModel = buildUniversalVentureModel(
+    baseVenture({
+      id: 'ven-r4-1-reviewer-only',
+      operating_track_record: {
+        schema_version: '2.0',
+        annual_financials: [
+          {
+            period: 'FY24',
+            period_type: 'FULL_FY',
+            period_end: '2024-03-31',
+            data_classification: 'HISTORICAL',
+            revenue_inr: { status: 'PROVIDED', value: 9000000 },
+            direct_costs_inr: { status: 'PROVIDED', value: 4500000 },
+            fixed_opex_inr: { status: 'PROVIDED', value: 1800000 },
+            variable_opex_inr: { status: 'PROVIDED', value: 900000 },
+            ebitda_inr: { status: 'PROVIDED', value: 1800000 },
+            interest_expense_inr: { status: 'PROVIDED', value: 200000 },
+            net_profit_inr: {
+              status: 'REDACTED_PRE_CONSENT',
+              value: null,
+              confidentiality: 'RESTRICTED_REVIEWER',
+            } as unknown as MoneyINRField,
+            operating_cash_flow_inr: { status: 'PROVIDED', value: 1400000 },
+          },
+        ],
+      },
+      calculated_metrics: {
+        schema_version: '2.0',
+        metrics: {
+          net_profit_margin_pct: {
+            status: 'REDACTED_PRE_CONSENT',
+            value: null,
+            unit: 'PERCENT',
+            formula_version: '2.0',
+            measurement_period: 'FY24',
+            assumptions: [],
+            source_inputs: ['net_profit_inr'],
+            confidentiality: 'RESTRICTED_REVIEWER',
+          },
+        },
+      },
+      custom_answers: {
+        schema_version: '2.0',
+        founder_evidence: {
+          claims: [
+            {
+              claim_id: 'rev-stub',
+              label: 'Restricted Reviewer Evidence Claim',
+              confidentiality_level: 'RESTRICTED_REVIEWER',
+              submission_status: 'REDACTED_PRE_CONSENT',
+              redacted: true,
+              source: null,
+              evidence_ref: null,
+            },
+            {
+              claim_id: 'post-stub',
+              label: 'Confidential Evidence Claim (Disclosed Post-Consent)',
+              confidentiality_level: 'POST_CONSENT',
+              submission_status: 'REDACTED_PRE_CONSENT',
+              redacted: true,
+              source: null,
+              evidence_ref: null,
+            },
+          ],
+        },
+      },
+    })
+  );
+
+  const s3Rev = reviewerOnlyModel.sections.businessPerformance;
+  assertEqual(s3Rev.status, 'partial', 'R4-1: S3 partial when revenue provided & net profit reviewer-restricted');
+  assertEqual(s3Rev.data.periods[0].netProfit.displayText, 'Restricted by Reviewer', 'R4-1: S3 netProfit displayText');
+  assertEqual(s3Rev.data.hasReviewerRestrictedDisclosures, true, 'R4-1: flags reviewer restricted');
+  assertEqual(s3Rev.data.hasPostConsentDisclosures, false, 'R4-1: no post-consent disclosures');
+  assertEqual(
+    reviewerOnlyModel.sections.trustEvidenceAndRisks.data.founderEvidenceClaims[0].confidentialityLevel,
+    'RESTRICTED_REVIEWER',
+    'R4-1: claim confidentialityLevel preserved'
+  );
+  assertEqual(
+    reviewerOnlyModel.sections.trustEvidenceAndRisks.data.founderEvidenceClaims[1].confidentialityLevel,
+    'POST_CONSENT',
+    'R4-1: POST_CONSENT claim confidentialityLevel preserved'
+  );
+}
+
+console.log('verifyUniversalModel: ALL 19 SCENARIOS PASSED');

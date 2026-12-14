@@ -696,4 +696,145 @@ for (const seed of ALL_SEED_VENTURES) {
   assert(!/[UL]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}/.test(unescapeHtml(r3RedactedEntityHtml)), 'R3-3 UI: no CIN pattern anywhere in page HTML when redacted');
 }
 
+// 13. R4-1 UI: RESTRICTED_REVIEWER vs POST_CONSENT pills & table notes across S3 and S14
+{
+  const r4ReviewerVenture = makeFixtureVenture({
+    id: 'ven-ui-r4-1-reviewer',
+    custom_answers: {
+      schema_version: '2.0',
+      founder_evidence: {
+        claims: [
+          {
+            claim_id: 'clm-rev',
+            label: 'Restricted Reviewer Evidence Claim',
+            confidentiality_level: 'RESTRICTED_REVIEWER',
+            submission_status: 'REDACTED_PRE_CONSENT',
+            redacted: true,
+            source: null,
+            evidence_ref: null,
+          },
+          {
+            claim_id: 'clm-post',
+            label: 'Confidential Evidence Claim (Disclosed Post-Consent)',
+            confidentiality_level: 'POST_CONSENT',
+            submission_status: 'REDACTED_PRE_CONSENT',
+            redacted: true,
+            source: null,
+            evidence_ref: null,
+          },
+        ],
+      },
+    },
+    operating_track_record: {
+      schema_version: '2.0',
+      annual_financials: [
+        {
+          period: 'FY24',
+          period_type: 'FULL_FY',
+          period_end: '2024-03-31',
+          data_classification: 'HISTORICAL',
+          revenue_inr: { status: 'PROVIDED', value: 9000000 },
+          direct_costs_inr: { status: 'PROVIDED', value: 4500000 },
+          fixed_opex_inr: { status: 'PROVIDED', value: 1800000 },
+          variable_opex_inr: { status: 'PROVIDED', value: 900000 },
+          ebitda_inr: { status: 'PROVIDED', value: 1800000 },
+          interest_expense_inr: { status: 'PROVIDED', value: 200000 },
+          net_profit_inr: {
+            status: 'REDACTED_PRE_CONSENT',
+            value: null,
+            confidentiality: 'RESTRICTED_REVIEWER',
+          } as any,
+          operating_cash_flow_inr: { status: 'PROVIDED', value: 1400000 },
+        },
+      ],
+    },
+    calculated_metrics: {
+      schema_version: '2.0',
+      metrics: {
+        net_profit_margin_pct: {
+          status: 'REDACTED_PRE_CONSENT',
+          value: null,
+          unit: 'PERCENT',
+          formula_version: '2.0',
+          measurement_period: 'FY24',
+          assumptions: [],
+          source_inputs: ['net_profit_inr'],
+          confidentiality: 'RESTRICTED_REVIEWER',
+        },
+      },
+    },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+  });
+
+  const r4Html = renderToStaticMarkup(
+    <UniversalVenturePDP venture={r4ReviewerVenture} currentUser={null} {...noopHandlers} />
+  );
+  const r4S3 = unescapeHtml(sliceSectionByNumber(r4Html, 3));
+  assert(r4S3.includes('₹90 Lakh'), 'R4-1 UI: S3 shows authorized ₹90 Lakh revenue');
+  assert(r4S3.includes('Restricted by Reviewer'), 'R4-1 UI: S3 shows Restricted by Reviewer for reviewer-restricted cell & metric');
+  assert(!r4S3.includes('Disclosed post-consent'), 'R4-1 UI: S3 never shows Disclosed post-consent when all locked items are reviewer-restricted');
+  assert(
+    r4S3.includes('Some figures are restricted by the platform reviewer.'),
+    'R4-1 UI: S3 shows reviewer-restricted table note when no locked item is POST_CONSENT'
+  );
+  assert(
+    !r4S3.includes('Detailed financial statements and balance-sheet disclosures unlock after connection approval.'),
+    'R4-1 UI: S3 omits consent unlock note when no locked item is POST_CONSENT'
+  );
+
+  // Period redacted at POST_CONSENT -> Disclosed post-consent (unchanged) + unlock note
+  const r4PostVenture = makeFixtureVenture({
+    id: 'ven-ui-r4-1-post',
+    custom_answers: { schema_version: '2.0' },
+    operating_track_record: {
+      schema_version: '2.0',
+      annual_financials: [
+        {
+          period: 'FY24',
+          period_type: 'FULL_FY',
+          period_end: '2024-03-31',
+          data_classification: 'HISTORICAL',
+          revenue_inr: { status: 'PROVIDED', value: 9000000 },
+          direct_costs_inr: { status: 'PROVIDED', value: 4500000 },
+          fixed_opex_inr: { status: 'PROVIDED', value: 1800000 },
+          variable_opex_inr: { status: 'PROVIDED', value: 900000 },
+          ebitda_inr: { status: 'PROVIDED', value: 1800000 },
+          interest_expense_inr: { status: 'PROVIDED', value: 200000 },
+          net_profit_inr: {
+            status: 'REDACTED_PRE_CONSENT',
+            value: null,
+            confidentiality: 'POST_CONSENT',
+          } as any,
+          operating_cash_flow_inr: { status: 'PROVIDED', value: 1400000 },
+        },
+      ],
+    },
+    growth_plan: { schema_version: '2.0' },
+    continuity_plan: { schema_version: '2.0' },
+  });
+  const r4PostS3 = unescapeHtml(
+    sliceSectionByNumber(
+      renderToStaticMarkup(<UniversalVenturePDP venture={r4PostVenture} currentUser={null} {...noopHandlers} />),
+      3
+    )
+  );
+  assert(r4PostS3.includes('Disclosed post-consent'), 'R4-1 UI: POST_CONSENT period cell shows Disclosed post-consent');
+  assert(
+    r4PostS3.includes('Detailed financial statements and balance-sheet disclosures unlock after connection approval.'),
+    'R4-1 UI: POST_CONSENT period shows unlock note'
+  );
+
+  // S14 claim stubs: RESTRICTED_REVIEWER -> Restricted by Reviewer; POST_CONSENT -> Disclosed post-consent
+  const r4S14 = unescapeHtml(sliceSectionByNumber(r4Html, 14));
+  const revClaimIdx = r4S14.indexOf('Restricted Reviewer Evidence Claim');
+  const postClaimIdx = r4S14.indexOf('Confidential Evidence Claim (Disclosed Post-Consent)');
+  assert(revClaimIdx !== -1 && postClaimIdx !== -1, 'R4-1 UI: both claim stubs present in S14');
+  const revClaimChunk = r4S14.slice(revClaimIdx, postClaimIdx);
+  const postClaimChunk = r4S14.slice(postClaimIdx, postClaimIdx + 300);
+  assert(revClaimChunk.includes('Restricted by Reviewer'), 'R4-1 UI: reviewer claim stub shows Restricted by Reviewer');
+  assert(!revClaimChunk.includes('Disclosed post-consent'), 'R4-1 UI: reviewer claim stub never shows Disclosed post-consent');
+  assert(postClaimChunk.includes('Disclosed post-consent'), 'R4-1 UI: POST_CONSENT claim stub shows Disclosed post-consent');
+}
+
 console.log('verifyUniversalUI: ALL UI CHECKS PASSED');

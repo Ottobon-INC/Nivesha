@@ -3,6 +3,7 @@ import { CALCULATED_METRIC_CATALOG, formatCalculatedMetricDisplay } from '../../
 import type { ResolvedMoneyDisplay } from '../../../../shared/ventureDisplayHelpers';
 import type { BusinessPerformanceData, UniversalSectionEnvelope } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { getRestrictionLabel } from './universalDisplayUtils';
 
 interface BusinessPerformanceSectionProps {
   section: UniversalSectionEnvelope<BusinessPerformanceData>;
@@ -23,8 +24,11 @@ const PERF_METRIC_KEYS = new Set([
 const RESTRICTED_PERF_NOTE =
   'Detailed financial statements and balance-sheet disclosures unlock after connection approval.';
 
-const LockedValuePill: React.FC = () => (
-  <span className="nv-status-pill locked">Disclosed post-consent</span>
+const REVIEWER_RESTRICTED_PERF_NOTE =
+  'Some figures are restricted by the platform reviewer.';
+
+const LockedValuePill: React.FC<{ label: string }> = ({ label }) => (
+  <span className="nv-status-pill locked">{label}</span>
 );
 
 const MoneyCellValue: React.FC<{ field: ResolvedMoneyDisplay; showNaReason?: boolean }> = ({
@@ -32,7 +36,7 @@ const MoneyCellValue: React.FC<{ field: ResolvedMoneyDisplay; showNaReason?: boo
   showNaReason = false,
 }) => {
   if (field.state === 'restricted') {
-    return <LockedValuePill />;
+    return <LockedValuePill label={field.displayText} />;
   }
   return (
     <>
@@ -62,6 +66,10 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
     (m) => PERF_METRIC_KEYS.has(m.key) && data.calculatedMetrics[m.key]
   );
 
+  const restrictedNote = data.hasPostConsentDisclosures
+    ? RESTRICTED_PERF_NOTE
+    : REVIEWER_RESTRICTED_PERF_NOTE;
+
   const hasRenderableBody =
     data.periods.length > 0 ||
     Boolean(data.legacySnapshot) ||
@@ -84,7 +92,7 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
         {status === 'missing' ? (
           <SectionStatusCard status="missing" />
         ) : status === 'restricted' && !hasRenderableBody ? (
-          <SectionStatusCard status="restricted" note={RESTRICTED_PERF_NOTE} />
+          <SectionStatusCard status="restricted" note={restrictedNote} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {data.periods.length > 0 && (
@@ -126,7 +134,7 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                   </table>
                 </div>
                 {data.hasRestrictedDisclosures && (
-                  <p className="nv-univ-restricted-note">{RESTRICTED_PERF_NOTE}</p>
+                  <p className="nv-univ-restricted-note">{restrictedNote}</p>
                 )}
               </div>
             )}
@@ -162,7 +170,7 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                       <span className="nv-univ-kv-label">{row.label}</span>
                       <span className="nv-univ-kv-val">
                         {row.field.state === 'restricted' ? (
-                          <LockedValuePill />
+                          <LockedValuePill label={row.field.displayText} />
                         ) : (
                           <>
                             <span>{row.field.displayText}</span>
@@ -178,7 +186,9 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                       <span className="nv-univ-kv-val">
                         {pos.contingentLiabilitiesRedacted ? (
                           <>
-                            <LockedValuePill />
+                            <LockedValuePill
+                              label={pos.contingentLiabilitiesRestrictedLabel || 'Disclosed post-consent'}
+                            />
                             <span>{pos.contingentLiabilitiesNote}</span>
                           </>
                         ) : (
@@ -191,7 +201,9 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                       <div className="nv-univ-kv-row">
                         <span className="nv-univ-kv-label">Contingent Liabilities</span>
                         <span className="nv-univ-kv-val">
-                          <LockedValuePill />
+                          <LockedValuePill
+                            label={pos.contingentLiabilitiesRestrictedLabel || 'Disclosed post-consent'}
+                          />
                         </span>
                       </div>
                     )
@@ -200,7 +212,9 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                     <div className="nv-univ-kv-row">
                       <span className="nv-univ-kv-label">Scheduled Debt Repayments</span>
                       <span className="nv-univ-kv-val">
-                        <LockedValuePill />
+                        <LockedValuePill
+                          label={pos.debtScheduleRestrictedLabel || 'Disclosed post-consent'}
+                        />
                       </span>
                     </div>
                   )}
@@ -211,7 +225,8 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
             {metricEntries.length > 0 && (
               <div className="nv-univ-grid-auto">
                 {metricEntries.map((item) => {
-                  const disp = formatCalculatedMetricDisplay(data.calculatedMetrics[item.key]);
+                  const metric = data.calculatedMetrics[item.key];
+                  const disp = formatCalculatedMetricDisplay(metric);
                   const isLocked = disp.tone === 'locked';
                   return (
                     <div key={item.key} className="nv-univ-card mist">
@@ -219,7 +234,11 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                         {item.code} · {item.label}
                       </div>
                       <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>
-                        {isLocked ? <LockedValuePill /> : disp.valueText}
+                        {isLocked ? (
+                          <LockedValuePill label={getRestrictionLabel(metric?.confidentiality).pill} />
+                        ) : (
+                          disp.valueText
+                        )}
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
                         {disp.statusLabel}
@@ -231,7 +250,7 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
             )}
 
             {data.periods.length === 0 && data.hasRestrictedDisclosures && (
-              <p className="nv-univ-restricted-note">{RESTRICTED_PERF_NOTE}</p>
+              <p className="nv-univ-restricted-note">{restrictedNote}</p>
             )}
           </div>
         )}

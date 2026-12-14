@@ -43,6 +43,7 @@ import {
 import { evaluateRevenueShareParticipation } from './adapters/revenueShare';
 import { isRedactedValue, makeDisabledMyMoney, resolveTicketBounds } from './adapters/sharedAdapterHelpers';
 import { evaluateUnitsParticipation, isUnitModeEligible } from './adapters/units';
+import { getRestrictionLabel } from './components/universalDisplayUtils';
 import { normalizeRevenueChannelStatus } from './universalSelection';
 import type {
   BuildUniversalVentureOptions,
@@ -336,11 +337,22 @@ export function buildUniversalVentureModel(
   };
 
   // ── Section 3: Business Performance & Financials ──
+  const getRedactedFieldLevel = (raw: unknown): 'REVIEWER' | 'POST_CONSENT' | null => {
+    if (!isRedactedValue(raw)) return null;
+    const obj = asRecord(raw);
+    const level = obj.confidentiality ?? obj.confidentiality_level;
+    return String(level || '').trim().toUpperCase() === 'RESTRICTED_REVIEWER'
+      ? 'REVIEWER'
+      : 'POST_CONSENT';
+  };
+
   const resolvePerfMoneyField = (raw: unknown, opts?: { isProjection?: boolean }) => {
     if (isRedactedValue(raw)) {
+      const obj = asRecord(raw);
+      const restriction = getRestrictionLabel(obj.confidentiality ?? obj.confidentiality_level);
       return {
         state: 'restricted' as const,
-        displayText: 'Disclosed post-consent',
+        displayText: restriction.pill,
         numericValue: null,
         provenance: restrictedProv,
       };
@@ -374,9 +386,17 @@ export function buildUniversalVentureModel(
     cp.scheduled_debt_repayments?.redacted ||
       String(cp.scheduled_debt_repayments?.status || '') === 'REDACTED_PRE_CONSENT'
   );
+  const debtScheduleRestrictedLabel = debtSchedRedacted
+    ? getRestrictionLabel(cp.scheduled_debt_repayments?.confidentiality).pill
+    : null;
   const contingentObjRedacted = isRedactedValue(cp.contingent_liabilities);
   const contingentAmt = resolvePerfMoneyField(cp.contingent_liabilities?.amount_inr);
   const contingentRedacted = contingentObjRedacted || contingentAmt.state === 'restricted';
+  const contingentLiabilitiesRestrictedLabel = contingentObjRedacted
+    ? getRestrictionLabel(cp.contingent_liabilities?.confidentiality).pill
+    : contingentAmt.state === 'restricted'
+      ? contingentAmt.displayText
+      : null;
   const contingentLiabilitiesNote = contingentObjRedacted
     ? null
     : cp.contingent_liabilities?.has_contingent_liabilities === false
@@ -384,7 +404,7 @@ export function buildUniversalVentureModel(
       : cp.contingent_liabilities?.has_contingent_liabilities === true
         ? contingentAmt.state === 'restricted'
           ? cp.contingent_liabilities?.description
-            ? `Disclosed post-consent — ${cp.contingent_liabilities.description}`
+            ? `${contingentAmt.displayText} — ${cp.contingent_liabilities.description}`
             : null
           : `${contingentAmt.displayText}${cp.contingent_liabilities?.description ? ` — ${cp.contingent_liabilities.description}` : ''}`
         : null;
@@ -425,6 +445,16 @@ export function buildUniversalVentureModel(
     shareholdersEquity,
     workingCapitalRequirement,
   ];
+  const rawPosItems: unknown[] = [
+    cp.cash_and_equivalents_inr,
+    cp.current_assets_inr,
+    cp.current_liabilities_inr,
+    cp.total_debt_inr,
+    cp.shareholders_equity_inr,
+    cp.working_capital_requirement_inr,
+    debtSchedRedacted ? cp.scheduled_debt_repayments : null,
+    contingentObjRedacted ? cp.contingent_liabilities : cp.contingent_liabilities?.amount_inr,
+  ];
 
   const periodHasAvailable = periods.some(
     (p: BusinessPerformanceData['periods'][number]) =>
@@ -433,14 +463,22 @@ export function buildUniversalVentureModel(
       p.netProfit.state === 'available' ||
       p.operatingCashFlow.state === 'available'
   );
-  const periodHasRedacted =
-    periods.some(
-      (p: BusinessPerformanceData['periods'][number]) =>
-        p.revenue.state === 'restricted' ||
-        p.ebitda.state === 'restricted' ||
-        p.netProfit.state === 'restricted' ||
-        p.operatingCashFlow.state === 'restricted'
-    ) || rawPeriods.some((rawP: unknown) => Object.values(asRecord(rawP)).some(isRedactedValue));
+  const periodRedactedLevels = rawPeriods.flatMap((rawP: unknown) =>
+    Object.values(asRecord(rawP))
+      .map(getRedactedFieldLevel)
+      .filter((lvl): lvl is 'REVIEWER' | 'POST_CONSENT' => lvl !== null)
+  );
+  const posRedactedLevels = rawPosItems
+    .map(getRedactedFieldLevel)
+    .filter((lvl): lvl is 'REVIEWER' | 'POST_CONSENT' => lvl !== null);
+  const calcRedactedLevels = Object.values(perfCalcMetrics)
+    .filter((m) => m.status === 'REDACTED_PRE_CONSENT')
+    .map((m) =>
+      String(m.confidentiality || '').trim().toUpperCase() === 'RESTRICTED_REVIEWER'
+        ? ('REVIEWER' as const)
+        : ('POST_CONSENT' as const)
+    );
+  const allRedactedLevels = [...periodRedactedLevels, ...posRedactedLevels, ...calcRedactedLevels];
 
   const posHasAvailable =
     posFields.some((f) => f.state === 'available') ||
@@ -448,18 +486,15 @@ export function buildUniversalVentureModel(
       (cp.contingent_liabilities?.has_contingent_liabilities === false ||
         (cp.contingent_liabilities?.has_contingent_liabilities === true &&
           contingentAmt.state === 'available')));
-  const posHasRedacted =
-    debtSchedRedacted || contingentRedacted || posFields.some((f) => f.state === 'restricted');
 
   const calcHasAvailable = Object.values(perfCalcMetrics).some((m) => m.status === 'COMPUTED');
-  const calcHasRedacted = Object.values(perfCalcMetrics).some(
-    (m) => m.status === 'REDACTED_PRE_CONSENT'
-  );
   const legacyHasAvailable = Boolean(legacySnapshot && legacySnapshot.items.length > 0);
 
   const hasAnyAvailablePerf =
     periodHasAvailable || posHasAvailable || calcHasAvailable || legacyHasAvailable;
-  const hasAnyRedactedPerf = periodHasRedacted || posHasRedacted || calcHasRedacted;
+  const hasPostConsentDisclosures = allRedactedLevels.some((l) => l === 'POST_CONSENT');
+  const hasReviewerRestrictedDisclosures = allRedactedLevels.some((l) => l === 'REVIEWER');
+  const hasAnyRedactedPerf = hasPostConsentDisclosures || hasReviewerRestrictedDisclosures;
 
   const s3Status: SectionStatus = hasAnyRedactedPerf
     ? hasAnyAvailablePerf
@@ -483,10 +518,14 @@ export function buildUniversalVentureModel(
       workingCapitalRequirement,
       contingentLiabilitiesNote,
       contingentLiabilitiesRedacted: contingentRedacted,
+      contingentLiabilitiesRestrictedLabel,
       debtScheduleRedacted: debtSchedRedacted,
+      debtScheduleRestrictedLabel,
     },
     calculatedMetrics: perfCalcMetrics,
     hasRestrictedDisclosures: hasAnyRedactedPerf,
+    hasPostConsentDisclosures,
+    hasReviewerRestrictedDisclosures,
     legacySnapshot,
   };
   const s3: UniversalSectionEnvelope<BusinessPerformanceData> = {
@@ -1309,6 +1348,10 @@ export function buildUniversalVentureModel(
             ? c.data_classification.trim()
             : null,
       submissionStatus,
+      confidentialityLevel:
+        typeof c.confidentiality_level === 'string' && c.confidentiality_level.trim()
+          ? c.confidentiality_level.trim()
+          : null,
       source: isRedacted ? null : typeof c.source === 'string' && c.source.trim() ? c.source.trim() : null,
       evidenceRef:
         isRedacted
