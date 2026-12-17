@@ -443,6 +443,7 @@ export function App() {
         currentUser={currentUser}
         selectedVentureId={activeTab === 'VENTURE_PDP' ? selectedVentureId : null}
         onSelectVenture={(id) => handleSelectVenture(id)}
+        compactOnLanding={!currentUser && activeTab === 'LANDING'}
       />
     </div>
   );
