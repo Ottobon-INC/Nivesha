@@ -6,7 +6,7 @@ import { ClosingEnquirySection } from './ClosingEnquirySection';
 import { ChapterRail, type ChapterId } from './components/ChapterRail';
 import { EditorialHeading } from './components/MotionText';
 import { StarBorder } from './components/StarBorder';
-import type { ContactDraft } from './contactRequest';
+import { EMPTY_CONTACT_DRAFT, type ContactDraft } from './contactRequest';
 import {
   clamp,
   findProgressForGlobalFrame,
@@ -154,11 +154,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   );
   const [isFramesChanging, setIsFramesChanging] = useState<boolean>(false);
   const [selectedIndustry, setSelectedIndustry] = useState<IndustryKey>('film');
-  const [formDraft, setFormDraft] = useState<ContactDraft>({
-    name: '',
-    contact: '',
-    message: '',
-  });
+  const [formDraft, setFormDraft] = useState<ContactDraft>(EMPTY_CONTACT_DRAFT);
   const [mobileBandReleased, setMobileBandReleased] = useState<boolean>(false);
   const [isPointerNav, setIsPointerNav] = useState<boolean>(false);
   const [enteredPanels, setEnteredPanels] = useState<{
@@ -287,6 +283,16 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     };
 
     rafId = window.requestAnimationFrame(step);
+  }, []);
+
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = LANDING_HERO_COPY.pageTitle;
+    document.documentElement.classList.add('nv-landing-no-scrollbar');
+    return () => {
+      document.title = previousTitle;
+      document.documentElement.classList.remove('nv-landing-no-scrollbar');
+    };
   }, []);
 
   useEffect(() => {
@@ -1143,9 +1149,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           : LANDING_INDUSTRIES.neutralHeading;
     const subText =
       selectedRole === 'FOUNDER'
-        ? LANDING_INDUSTRIES.founderSub
+        ? ''
         : selectedRole === 'INVESTOR'
-          ? LANDING_INDUSTRIES.investorSub
+          ? ''
           : LANDING_INDUSTRIES.neutralSub;
 
     return (
@@ -1166,17 +1172,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               flipOnChange={animateMotion}
               onWordsCount={setIndustriesWordCount}
             />
-            <p
-              className={`nv-industries-sub ${revealBodyClass(enteredPanels.ind, animateMotion)}`.trim()}
-              style={revealBodyStyle(enteredPanels.ind, industriesWordCount, animateMotion)}
-            >
-              {subText}
-            </p>
+            {subText && (
+              <p
+                className={`nv-industries-sub ${revealBodyClass(enteredPanels.ind, animateMotion)}`.trim()}
+                style={revealBodyStyle(enteredPanels.ind, industriesWordCount, animateMotion)}
+              >
+                {subText}
+              </p>
+            )}
           </div>
         </div>
 
         {showStaticArchTabs && (
-          <div className="nv-industry-tabstrip" role="tablist" aria-label="Industries">
+          <div className="nv-industry-tabstrip" role="tablist" aria-label={LANDING_INDUSTRIES.tablistLabel}>
             {LANDING_INDUSTRIES.items.map((item, idx) => {
               const isSelected = selectedIndustry === item.key;
               return (
@@ -1212,23 +1220,35 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           {selectedRole === 'FOUNDER' ? (
             <div className="nv-industry-qa-col">
               <h3 className="nv-industry-question">{activeIndustryObj.founderQuestion}</h3>
-              <p className="nv-industry-detail">{activeIndustryObj.founderDetail}</p>
+              <p className="nv-industry-detail">
+                <span className="nv-industry-lookat-label">{LANDING_INDUSTRIES.lookAtLabel}</span>{' '}
+                {activeIndustryObj.lookAt}
+              </p>
             </div>
           ) : selectedRole === 'INVESTOR' ? (
             <div className="nv-industry-qa-col">
               <h3 className="nv-industry-question">{activeIndustryObj.investorQuestion}</h3>
-              <p className="nv-industry-detail">{activeIndustryObj.investorDetail}</p>
+              <p className="nv-industry-detail">
+                <span className="nv-industry-lookat-label">{LANDING_INDUSTRIES.lookAtLabel}</span>{' '}
+                {activeIndustryObj.lookAt}
+              </p>
             </div>
           ) : (
-            <div className="nv-industry-neutral-questions">
-              <div className="nv-industry-neutral-q-col">
-                <span className="nv-industry-q-label">For founders</span>
-                <p className="nv-industry-question-sm">{activeIndustryObj.founderQuestion}</p>
+            <div className="nv-industry-neutral-wrap">
+              <div className="nv-industry-neutral-questions">
+                <div className="nv-industry-neutral-q-col">
+                  <span className="nv-industry-q-label">{LANDING_INDUSTRIES.forFoundersLabel}</span>
+                  <p className="nv-industry-question-sm">{activeIndustryObj.founderQuestion}</p>
+                </div>
+                <div className="nv-industry-neutral-q-col">
+                  <span className="nv-industry-q-label">{LANDING_INDUSTRIES.forInvestorsLabel}</span>
+                  <p className="nv-industry-question-sm">{activeIndustryObj.investorQuestion}</p>
+                </div>
               </div>
-              <div className="nv-industry-neutral-q-col">
-                <span className="nv-industry-q-label">For investors</span>
-                <p className="nv-industry-question-sm">{activeIndustryObj.investorQuestion}</p>
-              </div>
+              <p className="nv-industry-detail nv-industry-neutral-lookat">
+                <span className="nv-industry-lookat-label">{LANDING_INDUSTRIES.lookAtLabel}</span>{' '}
+                {activeIndustryObj.lookAt}
+              </p>
             </div>
           )}
         </div>
@@ -1250,7 +1270,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           {LANDING_HERO_COPY.headlineItalic}
         </em>
       </h1>
-      <p className="nv-hero-sub">{LANDING_HERO_COPY.subtitle}</p>
+      <p className="nv-hero-subhead">{LANDING_HERO_COPY.subheadline}</p>
+      <p className="nv-hero-sub">{LANDING_HERO_COPY.methodLine}</p>
     </div>
   );
 
@@ -1260,8 +1281,12 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     includeNotSure: boolean
   ) => (
     <div className="nv-opening-choice-block">
-      <span className="nv-section-eyebrow">Choose your view</span>
-      <div className="nv-opening-choice-row" role="group" aria-label="Choose your view">
+      <span className="nv-section-eyebrow">{LANDING_OPENING_COPY.chooseViewLabel}</span>
+      <div
+        className="nv-opening-choice-row"
+        role="group"
+        aria-label={LANDING_OPENING_COPY.chooseViewLabel}
+      >
         <StarBorder
           color="#C6A56B"
           trailColor="#C6A56B"
@@ -1280,12 +1305,12 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           borderColor="rgba(198,165,107,0.35)"
           isSelected={selectedRole === 'FOUNDER'}
           shinyLabel={!hasChosenAnyRole}
-          label="Founder"
+          label={LANDING_OPENING_COPY.founderOption}
           tabIndex={canFocus ? undefined : -1}
           aria-pressed={selectedRole === 'FOUNDER'}
           onClick={() => handleSelectRole('FOUNDER', origin)}
         >
-          Founder
+          {LANDING_OPENING_COPY.founderOption}
         </StarBorder>
         <StarBorder
           color="#C6A56B"
@@ -1305,12 +1330,12 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           borderColor="rgba(198,165,107,0.35)"
           isSelected={selectedRole === 'INVESTOR'}
           shinyLabel={!hasChosenAnyRole}
-          label="Investor"
+          label={LANDING_OPENING_COPY.investorOption}
           tabIndex={canFocus ? undefined : -1}
           aria-pressed={selectedRole === 'INVESTOR'}
           onClick={() => handleSelectRole('INVESTOR', origin)}
         >
-          Investor
+          {LANDING_OPENING_COPY.investorOption}
         </StarBorder>
         {includeNotSure && (
           <button
@@ -1320,7 +1345,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             className={`nv-not-sure-btn ${selectedRole === null ? 'is-active' : ''}`}
             onClick={() => handleSelectRole(null, 'opening')}
           >
-            Not sure yet
+            {LANDING_OPENING_COPY.notSureOption}
           </button>
         )}
       </div>
@@ -1335,9 +1360,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     return (
       <div className="nv-opening-card nv-smoked-glass">
         {openingRoleCopy && (
-          <span className="nv-section-eyebrow">
-            {selectedRole === 'FOUNDER' ? 'For Founders' : 'For Investors'}
-          </span>
+          <span className="nv-section-eyebrow">{openingRoleCopy.eyebrow}</span>
         )}
         <EditorialHeading
           as="h2"
@@ -1402,7 +1425,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     howItWorksRoleCopy ? (
       <div className="nv-howitworks-card nv-smoked-glass">
         <span className="nv-section-eyebrow">
-          {selectedRole === 'FOUNDER' ? 'For Founders' : 'For Investors'} · How it works
+          {howItWorksRoleCopy.label ?? howItWorksRoleCopy.eyebrow}
         </span>
         <EditorialHeading
           as="h2"
@@ -1441,7 +1464,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               className="nv-opening-secondary nv-btn-secondary-rise nv-btn-secondary-on-dark"
               onClick={() => handleScrollToSection('industries')}
             >
-              <span className="nv-btn-rise-label">Explore industries</span>
+              <span className="nv-btn-rise-label">{LANDING_HOW_IT_WORKS.exploreLink}</span>
               <span className="nv-btn-rise-arrow" aria-hidden="true">
                 &darr;
               </span>
@@ -1453,7 +1476,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
   const neutralHowItWorksCardContent = (canFocus: boolean, animateMotion: boolean) => (
     <div className="nv-neutral-how-card nv-smoked-glass">
-      <span className="nv-section-eyebrow">Overview · Neutral view</span>
+      <span className="nv-section-eyebrow">{LANDING_HOW_IT_WORKS.neutral.eyebrow}</span>
       <EditorialHeading
         as="h2"
         id="how-it-works-heading"
@@ -1480,7 +1503,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             className="nv-opening-howitworks-link"
             onClick={() => handleScrollToSection('industries')}
           >
-            Explore industries &darr;
+            {LANDING_HOW_IT_WORKS.exploreLink} &darr;
           </button>
         </div>
       </div>
@@ -1557,7 +1580,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             <h2 id="confidentiality-heading-mobile" className="nv-anchor-heading is-light">
               {confidentialityRoleCopy.heading}
             </h2>
-            <p className="nv-disclosure-body is-light">{confidentialityRoleCopy.body}</p>
+            <ol className="nv-disclosure-stages is-light">
+              {LANDING_DISCLOSURE_COPY.stages.map((stage) => (
+                <li key={stage.number} className="nv-disclosure-stage-item">
+                  <span className="nv-disclosure-stage-num" aria-hidden="true">
+                    {stage.number}
+                  </span>
+                  <div>
+                    <h3 className="nv-disclosure-stage-title">{stage.title}</h3>
+                    <p className="nv-disclosure-stage-body">{stage.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
             <p className="nv-disclosure-trust is-light">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
             <p className="nv-disclosure-service is-light">
               {LANDING_DISCLOSURE_COPY.serviceStatement}
@@ -1569,12 +1604,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <section
         id="mutual-interest"
         className="nv-static-band nv-mobile-mutual nv-mobile-scroll-target"
-        aria-label="Handshake moment"
-      >
-        <div className="nv-static-panel-wrap">
-          <p className="nv-handshake-caption">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
-        </div>
-      </section>
+        aria-label="Mutual introduction"
+      />
     </div>
   );
 
@@ -1674,7 +1705,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               <h2 id="confidentiality-heading-static" className="nv-anchor-heading is-light">
                 {confidentialityRoleCopy.heading}
               </h2>
-              <p className="nv-anchor-copy is-light">{confidentialityRoleCopy.body}</p>
+              <ol className="nv-disclosure-stages is-light">
+                {LANDING_DISCLOSURE_COPY.stages.map((stage) => (
+                  <li key={stage.number} className="nv-disclosure-stage-item">
+                    <span className="nv-disclosure-stage-num" aria-hidden="true">
+                      {stage.number}
+                    </span>
+                    <div>
+                      <h3 className="nv-disclosure-stage-title">{stage.title}</h3>
+                      <p className="nv-disclosure-stage-body">{stage.body}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
               <p className="nv-disclosure-trust is-light">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
               <p className="nv-disclosure-service is-light">
                 {LANDING_DISCLOSURE_COPY.serviceStatement}
@@ -1687,7 +1730,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <section
         id="mutual-interest"
         className="nv-static-scene nv-scene6a-static"
-        aria-label="Handshake moment"
+        aria-label="Mutual introduction"
       >
         <img
           src={`${baseUrl}/scene-closing/poster-handshake.webp`}
@@ -1696,11 +1739,6 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           loading="lazy"
           decoding="async"
         />
-        <div className="nv-static-band">
-          <div className="nv-static-panel-wrap">
-            <p className="nv-handshake-caption">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
-          </div>
-        </div>
       </section>
     </div>
   );
@@ -1788,8 +1826,18 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             style={{ opacity: isScrollCueHidden ? 0 : heroCopyOpacity }}
             aria-hidden={heroHidden || isScrollCueHidden}
           >
-            <span className="nv-scroll-cue-line" aria-hidden="true" />
-            <span className="nv-scroll-cue-caption">Scroll down</span>
+            <span className="nv-scroll-cue-caption">{LANDING_HERO_COPY.scrollCue}</span>
+            <span className="nv-scroll-cue-chevron" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <path
+                  d="M2.5 4.25L6 7.75L9.5 4.25"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
           </div>
 
           <div
@@ -1887,7 +1935,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               style={revealBodyStyle(enteredPanels.conf, confidentialityWordCount, true)}
             >
               <div className="nv-confidentiality-lower-inner">
-                <p className="nv-confidentiality-body">{confidentialityRoleCopy.body}</p>
+                <ol className="nv-disclosure-stages is-compact">
+                  {LANDING_DISCLOSURE_COPY.stages.map((stage) => (
+                    <li key={stage.number} className="nv-disclosure-stage-item">
+                      <span className="nv-disclosure-stage-num" aria-hidden="true">
+                        {stage.number}
+                      </span>
+                      <div>
+                        <h3 className="nv-disclosure-stage-title">{stage.title}</h3>
+                        <p className="nv-disclosure-stage-body">{stage.body}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
                 <div className="nv-confidentiality-meta">
                   <p className="nv-confidentiality-trust">
                     {LANDING_DISCLOSURE_COPY.trustStatement}
@@ -1962,10 +2022,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
       <footer className="nv-landing-footer">
         <div className="nv-landing-footer-inner">
-          <div>
-            <div className="nv-footer-brand">{LANDING_FOOTER_COPY.brand}</div>
-            <p className="nv-footer-tagline">{LANDING_FOOTER_COPY.tagline}</p>
-          </div>
+          <div className="nv-footer-brand">{LANDING_FOOTER_COPY.brand}</div>
           <nav className="nv-footer-links" aria-label="Footer navigation">
             {LANDING_FOOTER_COPY.links.map((link) => (
               <button
