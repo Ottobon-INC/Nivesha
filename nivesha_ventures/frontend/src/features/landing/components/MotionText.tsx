@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import './MotionText.css';
 
 export interface EditorialHeadingProps {
-  as?: 'h2' | 'h3';
+  as?: 'h2' | 'h3' | 'span';
   id?: string;
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
   tabIndex?: number;
@@ -238,5 +238,85 @@ export const EditorialHeading: React.FC<EditorialHeadingProps> = ({
         )}
       </span>
     </Tag>
+  );
+};
+
+export interface RoleFlipBlockProps {
+  flipKey: string;
+  isVisible: boolean;
+  reducedMotion?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}
+
+/** Reuses the EditorialHeading 3D flip animation for multi-element role-specific blocks */
+export const RoleFlipBlock: React.FC<RoleFlipBlockProps> = ({
+  flipKey,
+  isVisible,
+  reducedMotion = false,
+  className = '',
+  children,
+}) => {
+  const [phase, setPhase] = useState<'idle' | 'flip-out' | 'flip-in'>('idle');
+  const [shownContent, setShownContent] = useState<{ key: string; node: React.ReactNode }>({
+    key: flipKey,
+    node: children,
+  });
+  const currentKeyRef = useRef<string>(flipKey);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion || !isVisible) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      currentKeyRef.current = flipKey;
+      const raf = window.requestAnimationFrame(() => {
+        setShownContent({ key: flipKey, node: children });
+        setPhase('idle');
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+
+    if (currentKeyRef.current === flipKey) return;
+    currentKeyRef.current = flipKey;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    const nextNode = children;
+    const raf = window.requestAnimationFrame(() => {
+      setPhase('flip-out');
+      timerRef.current = window.setTimeout(() => {
+        setShownContent({ key: flipKey, node: nextNode });
+        setPhase('flip-in');
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          setPhase('idle');
+        }, 210);
+      }, 200);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [flipKey, isVisible, reducedMotion, children]);
+
+  return (
+    <div className={`nv-motion-flip-host ${className}`.trim()}>
+      <div
+        className={`nv-motion-flip-inner ${phase === 'flip-out' ? 'is-flip-out' : ''} ${phase === 'flip-in' ? 'is-flip-in' : ''}`.trim()}
+      >
+        {shownContent.key === flipKey ? children : shownContent.node}
+      </div>
+    </div>
   );
 };

@@ -4,7 +4,7 @@ import './landingFonts';
 import { CinematicFrameSequence } from './CinematicFrameSequence';
 import { ClosingEnquirySection } from './ClosingEnquirySection';
 import { ChapterRail, type ChapterId } from './components/ChapterRail';
-import { EditorialHeading } from './components/MotionText';
+import { EditorialHeading, RoleFlipBlock } from './components/MotionText';
 import { StarBorder } from './components/StarBorder';
 import { EMPTY_CONTACT_DRAFT, type ContactDraft } from './contactRequest';
 import {
@@ -157,6 +157,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const [formDraft, setFormDraft] = useState<ContactDraft>(EMPTY_CONTACT_DRAFT);
   const [mobileBandReleased, setMobileBandReleased] = useState<boolean>(false);
   const [isPointerNav, setIsPointerNav] = useState<boolean>(false);
+  const [idleHintVisible, setIdleHintVisible] = useState<boolean>(false);
   const [enteredPanels, setEnteredPanels] = useState<{
     open: boolean;
     how: boolean;
@@ -177,6 +178,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     focalY: number;
   }>({ segmentIndex: 0, localFrame: 1, progress: 0, scrubMode: 'static', focalY: 0.72 });
 
+  const landingRootRef = useRef<HTMLDivElement | null>(null);
+  const progressFillRef = useRef<HTMLDivElement | null>(null);
+  const idleHintShownCountRef = useRef<number>(0);
+  const idleHintTimerRef = useRef<number | null>(null);
   const storyTrackRef = useRef<HTMLDivElement | null>(null);
   const heroOverlayRef = useRef<HTMLDivElement | null>(null);
   const openingPanelRef = useRef<HTMLDivElement | null>(null);
@@ -188,6 +193,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const industriesPanelRef = useRef<HTMLDivElement | null>(null);
   const industriesHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const confidentialityPanelRef = useRef<HTMLDivElement | null>(null);
+  const confidentialityHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const closingBookOverlayRef = useRef<HTMLDivElement | null>(null);
   const closingHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const pendingClosingFocusRef = useRef<boolean>(false);
@@ -208,7 +214,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     glideToWaypoints?: TimelineWaypoint[];
     elementId?: string;
     behavior?: ScrollBehavior;
-    focusHeading?: 'opening' | 'how' | 'neutralHow' | 'industries' | 'closing';
+    focusHeading?: 'opening' | 'how' | 'neutralHow' | 'industries' | 'confidentiality' | 'closing';
     focusTarget?: 'bar-founder' | 'bar-investor' | 'form-founder' | 'form-investor';
   } | null>(null);
 
@@ -689,7 +695,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     (
       opts: { globalFrame?: number; progress?: number; waypoints?: TimelineWaypoint[] },
       useGlideIfLong: boolean = false,
-      focusHeading?: 'opening' | 'how' | 'neutralHow' | 'industries' | 'closing'
+      focusHeading?: 'opening' | 'how' | 'neutralHow' | 'industries' | 'confidentiality' | 'closing'
     ) => {
       const track = storyTrackRef.current;
       if (!track || !isDesktopScrub) return;
@@ -714,6 +720,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           neutralHowItWorksHeadingRef.current?.focus({ preventScroll: true });
         } else if (focusHeading === 'industries') {
           industriesHeadingRef.current?.focus({ preventScroll: true });
+        } else if (focusHeading === 'confidentiality') {
+          confidentialityHeadingRef.current?.focus({ preventScroll: true });
         } else if (focusHeading === 'closing') closingHeadingRef.current?.focus({ preventScroll: true });
       };
 
@@ -756,6 +764,159 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   useEffect(() => {
     return () => publishLandingRole(null);
   }, []);
+
+  // Narrow-screen (< 1180px) fixed 2px gold scroll progress line updated via rAF
+  useEffect(() => {
+    let rafId = 0;
+    const updateProgress = () => {
+      rafId = 0;
+      const fillEl = progressFillRef.current;
+      if (!fillEl || window.innerWidth >= 1180) return;
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const ratio = maxScroll > 0 ? clamp(window.scrollY / maxScroll, 0, 1) : 0;
+      fillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    };
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(updateProgress);
+    };
+    updateProgress();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
+  }, []);
+
+  const isIdleHintBlockedRef = useRef<() => boolean>(() => true);
+  useEffect(() => {
+    isIdleHintBlockedRef.current = () => {
+      if (!isDesktopScrub && !isMobileBand) return true;
+      const y = window.scrollY;
+      const vh = window.innerHeight;
+      const docH = document.documentElement.scrollHeight;
+      if (y <= 40 || y + vh >= docH - 40) return true;
+
+      const root = landingRootRef.current;
+      const active = document.activeElement;
+      if (
+        root &&
+        active instanceof HTMLElement &&
+        root.contains(active) &&
+        active.matches('input, textarea, select, button, [contenteditable="true"]')
+      ) {
+        return true;
+      }
+
+      if (isDesktopScrub) {
+        if (openingVisible || closingBookVisible) return true;
+        return false;
+      }
+
+      // Mobile band: block when Scene 02 (role choice) or 06C form is active in view
+      const bandEl = storyTrackRef.current?.querySelector('.nv-mobile-cinema-band') as HTMLElement | null;
+      const readableTop = bandEl ? Math.max(0, bandEl.getBoundingClientRect().bottom) : vh * 0.42;
+      const midY = (readableTop + vh) * 0.5;
+      const openingEl = flowOpeningRef.current;
+      if (openingEl) {
+        const r = openingEl.getBoundingClientRect();
+        if (r.height > 0 && r.top <= midY && r.bottom >= midY) return true;
+      }
+      const formEl = document.getElementById('request-conversation');
+      if (formEl) {
+        const r = formEl.getBoundingClientRect();
+        if (r.height > 0 && r.top < vh * 0.85 && r.bottom > readableTop + 40) return true;
+      }
+      return false;
+    };
+  }, [isDesktopScrub, isMobileBand, openingVisible, closingBookVisible]);
+
+  // Hide idle hint immediately if state changes into a blocked scene/focus/boundary
+  useEffect(() => {
+    if (!idleHintVisible) return;
+    if (isIdleHintBlockedRef.current()) {
+      const raf = window.requestAnimationFrame(() => setIdleHintVisible(false));
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [idleHintVisible, isDesktopScrub, isMobileBand, openingVisible, closingBookVisible]);
+
+  // Idle scroll hint: 5s idle, max 3 times per visit, never in static mode / Scene 02 / 06C / top / end / focused control
+  useEffect(() => {
+    if (!isDesktopScrub && !isMobileBand) {
+      if (idleHintTimerRef.current !== null) {
+        window.clearTimeout(idleHintTimerRef.current);
+        idleHintTimerRef.current = null;
+      }
+      return;
+    }
+
+    const scheduleIdleCheck = () => {
+      if (idleHintTimerRef.current !== null) {
+        window.clearTimeout(idleHintTimerRef.current);
+        idleHintTimerRef.current = null;
+      }
+      if (idleHintShownCountRef.current >= 3) return;
+      idleHintTimerRef.current = window.setTimeout(() => {
+        idleHintTimerRef.current = null;
+        if (idleHintShownCountRef.current >= 3) return;
+        if (isIdleHintBlockedRef.current()) return;
+        idleHintShownCountRef.current += 1;
+        setIdleHintVisible(true);
+      }, 5000);
+    };
+
+    const onScrollOrInput = () => {
+      setIdleHintVisible(false);
+      scheduleIdleCheck();
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      const root = landingRootRef.current;
+      const target = e.target;
+      if (
+        root &&
+        target instanceof HTMLElement &&
+        root.contains(target) &&
+        target.matches('input, textarea, select, button, [contenteditable="true"]')
+      ) {
+        setIdleHintVisible(false);
+        if (idleHintTimerRef.current !== null) {
+          window.clearTimeout(idleHintTimerRef.current);
+          idleHintTimerRef.current = null;
+        }
+      }
+    };
+
+    const onFocusOut = () => {
+      scheduleIdleCheck();
+    };
+
+    scheduleIdleCheck();
+    window.addEventListener('scroll', onScrollOrInput, { passive: true });
+    window.addEventListener('wheel', onScrollOrInput, { passive: true });
+    window.addEventListener('touchstart', onScrollOrInput, { passive: true });
+    window.addEventListener('touchmove', onScrollOrInput, { passive: true });
+    window.addEventListener('keydown', onScrollOrInput, { passive: true });
+    const root = landingRootRef.current;
+    root?.addEventListener('focusin', onFocusIn);
+    root?.addEventListener('focusout', onFocusOut);
+
+    return () => {
+      if (idleHintTimerRef.current !== null) {
+        window.clearTimeout(idleHintTimerRef.current);
+        idleHintTimerRef.current = null;
+      }
+      window.removeEventListener('scroll', onScrollOrInput);
+      window.removeEventListener('wheel', onScrollOrInput);
+      window.removeEventListener('touchstart', onScrollOrInput);
+      window.removeEventListener('touchmove', onScrollOrInput);
+      window.removeEventListener('keydown', onScrollOrInput);
+      root?.removeEventListener('focusin', onFocusIn);
+      root?.removeEventListener('focusout', onFocusOut);
+    };
+  }, [isDesktopScrub, isMobileBand]);
 
   const handleSelectRole = (
     role: VisitorRole | null,
@@ -973,7 +1134,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         if (id === 'confidentiality') {
           jumpToTarget(
             { globalFrame: selectedRole !== null ? 587 : 321 },
-            useGlide
+            useGlide,
+            'confidentiality'
           );
           return;
         }
@@ -1575,13 +1737,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           <div className="nv-disclosure-editorial is-dark">
             <span className="nv-section-eyebrow">
               {selectedRole ? (selectedRole === 'FOUNDER' ? 'For Founders · ' : 'For Investors · ') : ''}
-              {LANDING_DISCLOSURE_COPY.eyebrow}
+              {confidentialityRoleCopy.eyebrow}
             </span>
             <h2 id="confidentiality-heading-mobile" className="nv-anchor-heading is-light">
               {confidentialityRoleCopy.heading}
             </h2>
             <ol className="nv-disclosure-stages is-light">
-              {LANDING_DISCLOSURE_COPY.stages.map((stage) => (
+              {confidentialityRoleCopy.stages.map((stage) => (
                 <li key={stage.number} className="nv-disclosure-stage-item">
                   <span className="nv-disclosure-stage-num" aria-hidden="true">
                     {stage.number}
@@ -1593,7 +1755,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 </li>
               ))}
             </ol>
-            <p className="nv-disclosure-trust is-light">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
+            <p className="nv-disclosure-trust is-light">{confidentialityRoleCopy.trustStatement}</p>
+            {confidentialityRoleCopy.trustNote && (
+              <p className="nv-disclosure-note is-light">{confidentialityRoleCopy.trustNote}</p>
+            )}
             <p className="nv-disclosure-service is-light">
               {LANDING_DISCLOSURE_COPY.serviceStatement}
             </p>
@@ -1701,12 +1866,12 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         <div className="nv-static-band nv-band-navy">
           <div className="nv-static-panel-wrap">
             <div className="nv-disclosure-editorial is-dark">
-              <span className="nv-section-eyebrow">{LANDING_DISCLOSURE_COPY.eyebrow}</span>
+              <span className="nv-section-eyebrow">{confidentialityRoleCopy.eyebrow}</span>
               <h2 id="confidentiality-heading-static" className="nv-anchor-heading is-light">
                 {confidentialityRoleCopy.heading}
               </h2>
               <ol className="nv-disclosure-stages is-light">
-                {LANDING_DISCLOSURE_COPY.stages.map((stage) => (
+                {confidentialityRoleCopy.stages.map((stage) => (
                   <li key={stage.number} className="nv-disclosure-stage-item">
                     <span className="nv-disclosure-stage-num" aria-hidden="true">
                       {stage.number}
@@ -1718,7 +1883,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   </li>
                 ))}
               </ol>
-              <p className="nv-disclosure-trust is-light">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
+              <p className="nv-disclosure-trust is-light">{confidentialityRoleCopy.trustStatement}</p>
+              {confidentialityRoleCopy.trustNote && (
+                <p className="nv-disclosure-note is-light">{confidentialityRoleCopy.trustNote}</p>
+              )}
               <p className="nv-disclosure-service is-light">
                 {LANDING_DISCLOSURE_COPY.serviceStatement}
               </p>
@@ -1745,8 +1913,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
   return (
     <div
+      ref={landingRootRef}
       className={`nv-landing-cinematic ${isMobileBand ? 'is-mobile-band' : ''} ${mobileBandReleased ? 'is-mobile-band-released' : ''} ${isPointerNav ? 'is-pointer-nav' : ''} ${selectedRole ? 'has-role-bar' : ''}`.trim()}
     >
+      {/* Narrow-screen (< 1180px) fixed gold scroll progress line */}
+      <div className="nv-scroll-progress-track" aria-hidden="true">
+        <div ref={progressFillRef} className="nv-scroll-progress-fill" />
+      </div>
+
       {currentUser && onNavigateToDashboard && (
         <div className="nv-signedin-bar">
           <div className="nv-signedin-bar-inner">
@@ -1914,11 +2088,19 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             aria-hidden={!confidentialityVisible}
           >
             <div className="nv-confidentiality-wall">
-              <span className="nv-confidentiality-eyebrow">
-                {LANDING_DISCLOSURE_COPY.eyebrow}
-              </span>
+              <EditorialHeading
+                as="span"
+                className="nv-confidentiality-eyebrow"
+                text={confidentialityRoleCopy.eyebrow}
+                isVisible={confidentialityVisible}
+                reducedMotion={reducedMotion}
+                blurInOnEnter={false}
+                flipOnChange={true}
+              />
               <EditorialHeading
                 as="h2"
+                headingRef={confidentialityHeadingRef}
+                tabIndex={-1}
                 className="nv-confidentiality-heading"
                 text={confidentialityRoleCopy.heading}
                 isVisible={confidentialityVisible}
@@ -1934,29 +2116,41 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               className={`nv-confidentiality-lower nv-smoked-glass ${revealBodyClass(enteredPanels.conf, true)}`.trim()}
               style={revealBodyStyle(enteredPanels.conf, confidentialityWordCount, true)}
             >
-              <div className="nv-confidentiality-lower-inner">
-                <ol className="nv-disclosure-stages is-compact">
-                  {LANDING_DISCLOSURE_COPY.stages.map((stage) => (
-                    <li key={stage.number} className="nv-disclosure-stage-item">
-                      <span className="nv-disclosure-stage-num" aria-hidden="true">
-                        {stage.number}
-                      </span>
-                      <div>
-                        <h3 className="nv-disclosure-stage-title">{stage.title}</h3>
-                        <p className="nv-disclosure-stage-body">{stage.body}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-                <div className="nv-confidentiality-meta">
-                  <p className="nv-confidentiality-trust">
-                    {LANDING_DISCLOSURE_COPY.trustStatement}
-                  </p>
-                  <p className="nv-confidentiality-service">
-                    {LANDING_DISCLOSURE_COPY.serviceStatement}
-                  </p>
+              <RoleFlipBlock
+                flipKey={selectedRole === 'INVESTOR' ? 'investor' : 'founder'}
+                isVisible={confidentialityVisible}
+                reducedMotion={reducedMotion}
+                className="nv-confidentiality-flip"
+              >
+                <div className="nv-confidentiality-lower-inner">
+                  <ol className="nv-disclosure-stages is-compact">
+                    {confidentialityRoleCopy.stages.map((stage) => (
+                      <li key={stage.number} className="nv-disclosure-stage-item">
+                        <span className="nv-disclosure-stage-num" aria-hidden="true">
+                          {stage.number}
+                        </span>
+                        <div>
+                          <h3 className="nv-disclosure-stage-title">{stage.title}</h3>
+                          <p className="nv-disclosure-stage-body">{stage.body}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="nv-confidentiality-meta">
+                    <p className="nv-confidentiality-trust">
+                      {confidentialityRoleCopy.trustStatement}
+                    </p>
+                    {confidentialityRoleCopy.trustNote && (
+                      <p className="nv-confidentiality-note">
+                        {confidentialityRoleCopy.trustNote}
+                      </p>
+                    )}
+                    <p className="nv-confidentiality-service">
+                      {LANDING_DISCLOSURE_COPY.serviceStatement}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              </RoleFlipBlock>
             </div>
           </div>
 
@@ -2018,6 +2212,27 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             investorRoleRef={formInvestorBtnRef}
           />
         </section>
+      )}
+
+      {/* Idle scroll hint (never rendered in static mode, decorative only) */}
+      {(isDesktopScrub || isMobileBand) && (
+        <div
+          className={`nv-scroll-cue nv-idle-scroll-cue ${isDesktopScrub && confidentialityVisible ? 'is-above-lower-bar' : ''} ${idleHintVisible ? 'is-visible' : ''}`.trim()}
+          aria-hidden="true"
+        >
+          <span className="nv-scroll-cue-caption">{LANDING_HERO_COPY.idleScrollCue}</span>
+          <span className="nv-scroll-cue-chevron" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path
+                d="M2.5 4.25L6 7.75L9.5 4.25"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+        </div>
       )}
 
       <footer className="nv-landing-footer">

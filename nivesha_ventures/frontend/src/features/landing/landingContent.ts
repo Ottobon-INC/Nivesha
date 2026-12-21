@@ -80,6 +80,7 @@ export const LANDING_HERO_COPY = {
   methodLine:
     'Before any introduction, we look closely at both sides: the business behind the plan, and the capital behind the interest.',
   scrollCue: 'Scroll down',
+  idleScrollCue: 'Keep scrolling',
   fallbackLink: 'How it works',
   exploreIndustriesLink: 'Explore industries',
 } as const;
@@ -257,25 +258,17 @@ export const LANDING_INDUSTRIES: {
   ],
 };
 
-export const LANDING_DISCLOSURE_COPY: {
+export interface DisclosureVariant {
   eyebrow: string;
-  neutral: { heading: string };
-  founder: { heading: string };
-  investor: { heading: string };
+  heading: string;
   stages: DisclosureStage[];
   trustStatement: string;
-  serviceStatement: string;
-} = {
+  trustNote?: string;
+}
+
+const SHARED_FOUNDER_DISCLOSURE: DisclosureVariant = {
   eyebrow: "What's shared, and when",
-  neutral: {
-    heading: "What's shared, and when.",
-  },
-  founder: {
-    heading: "You decide what's shared.",
-  },
-  investor: {
-    heading: 'Understand the opportunity before you ask to meet.',
-  },
+  heading: 'You decide what investors see, and when.',
   stages: [
     {
       number: '01',
@@ -294,6 +287,40 @@ export const LANDING_DISCLOSURE_COPY: {
     },
   ],
   trustStatement: 'Nothing is shared with investors until the founder approves it.',
+};
+
+export const LANDING_DISCLOSURE_COPY: {
+  neutral: DisclosureVariant;
+  founder: DisclosureVariant;
+  investor: DisclosureVariant;
+  serviceStatement: string;
+} = {
+  neutral: SHARED_FOUNDER_DISCLOSURE,
+  founder: SHARED_FOUNDER_DISCLOSURE,
+  investor: {
+    eyebrow: 'What you see, and when',
+    heading: 'Understand the opportunity before you ask to meet.',
+    stages: [
+      {
+        number: '01',
+        title: 'Start with an anonymous overview',
+        body: 'Industry, broad region and an indicative capital requirement or price, approved by the founder. Enough to judge whether it fits your interests.',
+      },
+      {
+        number: '02',
+        title: 'Ask your questions',
+        body: "Request further details and clarifications. They're shared with the founder's permission.",
+      },
+      {
+        number: '03',
+        title: 'Meet when both sides agree',
+        body: 'When you and the founder both want to proceed, our team arranges the meeting. Your own detailed review continues with your advisers.',
+      },
+    ],
+    trustStatement: 'Every summary you see is approved by the founder.',
+    trustNote:
+      "Summaries reflect what the founder has shared and what we've discussed with them. They are not an audit or a certification.",
+  },
   serviceStatement:
     'Ottobon Ventures supports preparation, due diligence and introductions. We do not guarantee funding or returns, certify every claim, or collect or disburse investment funds.',
 };

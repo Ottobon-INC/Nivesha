@@ -28,17 +28,8 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
   overflow-x: clip;
 }
 
-.nv-landing-cinematic [tabindex='-1']:focus {
-  outline: none;
-}
-
+.nv-landing-cinematic [tabindex='-1']:focus,
 .nv-landing-cinematic [tabindex='-1']:focus-visible {
-  outline: 2px solid #c6a56b;
-  outline-offset: 4px;
-}
-
-.nv-landing-cinematic.is-pointer-nav [tabindex='-1']:focus,
-.nv-landing-cinematic.is-pointer-nav [tabindex='-1']:focus-visible {
   outline: none;
 }
 
@@ -726,6 +717,32 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
 }
 
 /* Hero Scroll Cue — single compact smoked-glass pill positioned above the book clasp */
+.nv-scroll-progress-track {
+  position: fixed;
+  top: var(--nv-mobile-band-top);
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 99;
+  pointer-events: none;
+  background-color: transparent;
+}
+
+.nv-scroll-progress-fill {
+  width: 100%;
+  height: 100%;
+  background-color: rgba(198, 165, 107, 0.8);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+@media (min-width: 1180px) {
+  .nv-scroll-progress-track {
+    display: none;
+  }
+}
+
 .nv-scroll-cue {
   position: absolute;
   bottom: max(112px, env(safe-area-inset-bottom));
@@ -750,6 +767,34 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
   opacity: 0 !important;
   visibility: hidden;
   pointer-events: none;
+}
+
+.nv-scroll-cue.nv-idle-scroll-cue {
+  position: fixed;
+  bottom: max(112px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: none;
+}
+
+.nv-scroll-cue.nv-idle-scroll-cue.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 400ms ease;
+}
+
+.nv-scroll-cue.nv-idle-scroll-cue.is-above-lower-bar {
+  bottom: max(196px, calc(20vh + 24px));
+}
+
+.nv-landing-cinematic.is-mobile-band .nv-scroll-cue.nv-idle-scroll-cue {
+  top: calc(var(--nv-mobile-band-top) + 75vw - 42px);
+  bottom: auto;
+  z-index: 60;
 }
 
 .nv-scroll-cue-caption {
@@ -1640,11 +1685,18 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
   bottom: 14px;
   max-width: 1320px;
   margin: 0 auto;
+  height: 170px;
   max-height: 28vh;
   overflow-y: auto;
   padding: 14px 22px;
   box-sizing: border-box;
+  display: flex;
+  align-items: center;
   pointer-events: auto;
+}
+
+.nv-confidentiality-flip {
+  width: 100%;
 }
 
 .nv-confidentiality-lower-inner {
@@ -1732,17 +1784,32 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
 }
 
 .nv-confidentiality-trust {
-  font-size: 14.5px;
+  font-size: 13.5px;
+  line-height: 1.35;
   font-weight: 600;
   color: var(--nv-ivory-pure);
-  margin: 0 0 6px;
+  margin: 0 0 4px;
+}
+
+.nv-confidentiality-note {
+  font-size: 12px;
+  line-height: 1.38;
+  color: rgba(243, 240, 233, 0.84);
+  margin: 0 0 5px;
 }
 
 .nv-confidentiality-service {
-  font-size: 14px;
-  line-height: 1.5;
-  color: rgba(252, 250, 245, 0.9);
+  font-size: 12px;
+  line-height: 1.38;
+  color: rgba(252, 250, 245, 0.88);
   margin: 0;
+}
+
+.nv-disclosure-note.is-light {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgba(243, 240, 233, 0.86);
+  margin: 0 0 12px;
 }
 
 @media (max-height: 760px) {
@@ -2445,5 +2512,9 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
   .nv-btn-arrow,
   .nv-scroll-cue {
     transition: none !important;
+  }
+
+  .nv-scroll-cue.nv-idle-scroll-cue.is-visible {
+    transition: opacity 400ms ease !important;
   }
 }
