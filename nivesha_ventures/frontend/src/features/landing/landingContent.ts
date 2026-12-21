@@ -34,11 +34,11 @@ export interface IndustryCopy {
 }
 
 export const LANDING_HERO_COPY = {
-  brand: 'Nivesha',
+  brand: 'Ottobon Ventures',
   headlineLead: 'Where Good Businesses',
   headlineItalic: 'Meet the Right Investors.',
   subtitle:
-    'Nivesha helps Indian founders prepare for investor conversations. We introduce founders and investors when their interests align.',
+    'Ottobon Ventures helps Indian founders prepare for investor conversations. We introduce founders and investors when their interests align.',
   selectorPrompt: 'What brings you here?',
   founderOption: 'I’m a Founder',
   investorOption: 'I’m an Investor',
@@ -56,7 +56,7 @@ export const LANDING_OPENING_COPY: {
   illustrationCaption: string;
 } = {
   neutral: {
-    heading: 'How can Nivesha help?',
+    heading: 'How can Ottobon help?',
     body: 'Founders can talk through what they need to raise. Investors can describe the businesses they want to meet. Choose a role to see the questions we’d ask you.',
     fallbackLink: 'How it works',
   },
@@ -89,7 +89,7 @@ export const LANDING_HOW_IT_WORKS: {
 } = {
   neutral: {
     heading: 'How it works',
-    body: 'We speak with each side separately, check whether their interests align and arrange an introduction when both want to proceed.',
+    body: 'Every founder is spoken to and verified by our team, reviewed by a sector expert and prepared for due diligence. Investors see a summary first; more is shared only when both sides agree.',
   },
   founder: {
     heading: 'From your first conversation to a possible introduction',
@@ -97,22 +97,27 @@ export const LANDING_HOW_IT_WORKS: {
       {
         number: '01',
         title: 'Tell us what you’re building.',
-        body: 'We’ll discuss the business, why you’re raising capital now and whether Nivesha can help.',
+        body: 'Share the basics. Our team calls you to understand the business and why you’re raising now.',
       },
       {
         number: '02',
-        title: 'Walk us through the numbers.',
-        body: 'In person or over a call, we’ll review the materials you already have. We’ll ask what’s funded, what’s still needed and how you plan to use it.',
+        title: 'We verify your details with you.',
+        body: 'An Ottobon team member goes through your information with you in person, or over a call if you’re travelling or based abroad, and checks the documents you already have.',
       },
       {
         number: '03',
-        title: 'Prepare for investor questions.',
-        body: 'We’ll help you explain what the records show, what you expect to happen and what could change the outcome.',
+        title: 'A sector expert reviews it.',
+        body: 'Someone who knows your industry (film, manufacturing, construction or technology) reviews your plan and notes what investors are likely to ask.',
       },
       {
         number: '04',
-        title: 'Consider an introduction.',
-        body: 'If an investor’s interests fit your sector, stage and capital needs, we’ll discuss what to share. An introduction follows when both sides want to proceed.',
+        title: 'We prepare the due diligence file.',
+        body: 'Verified records and the expert’s input go into one file, so an interested investor’s questions can be answered clearly.',
+      },
+      {
+        number: '05',
+        title: 'Shown selectively to relevant investors.',
+        body: 'Investors first see a summary of your venture, not your full records. More is shared only with your agreement.',
       },
     ],
   },
@@ -122,29 +127,34 @@ export const LANDING_HOW_IT_WORKS: {
       {
         number: '01',
         title: 'Set your preferences.',
-        body: 'Tell us your preferred sectors, business stages, investment range and risks you’d rather avoid.',
+        body: 'Tell us your sectors, business stages, investment range and the risks you’d rather avoid.',
       },
       {
         number: '02',
-        title: 'Review a short summary.',
-        body: 'When a venture appears relevant, we’ll start with the type of business, why it needs capital and how it fits your preferences. The founder’s identity stays private at this stage.',
+        title: 'Every founder is spoken to directly.',
+        body: 'Our team verifies each founder’s details in person or by phone before a venture is considered.',
       },
       {
         number: '03',
-        title: 'Ask what supports the projections.',
-        body: 'We’ll explain what the available records support, what depends on assumptions and which questions remain open.',
+        title: 'A sector expert reviews the venture.',
+        body: 'Specialists in film, manufacturing, construction and technology review the plan and its assumptions.',
       },
       {
         number: '04',
+        title: 'Due diligence when you’re interested.',
+        body: 'You see a venture summary first. If you want to go further, the due diligence file shows what’s verified, what’s assumed and what’s still open.',
+      },
+      {
+        number: '05',
         title: 'Decide whether to meet.',
-        body: 'If you and the founder both want to proceed, we’ll agree on what to share next and arrange a conversation.',
+        body: 'If you and the founder both want to proceed, we agree what to share next and arrange a conversation.',
       },
     ],
   },
 };
 
 // Visual order left-to-right matches the four arches in Scene 04:
-// Film production -> Manufacturing -> Real estate and construction -> Technology startups
+// Film production -> Manufacturing -> Construction -> Technology startups
 export const LANDING_INDUSTRIES: {
   neutralHeading: string;
   neutralSub: string;
@@ -188,7 +198,7 @@ export const LANDING_INDUSTRIES: {
     },
     {
       key: 'real_estate',
-      label: 'Real estate and construction',
+      label: 'Construction',
       example: 'A developer wants capital for the next phase of a project.',
       founderQuestion: 'Which milestone would this funding pay for?',
       founderDetail:
@@ -227,7 +237,7 @@ export const LANDING_DISCLOSURE_COPY = {
   },
   trustStatement: 'An introduction follows when both sides want to proceed.',
   serviceStatement:
-    'Nivesha supports preparation, due diligence and introductions. We do not guarantee funding or returns, certify every claim, or collect or disburse investment funds.',
+    'Ottobon supports preparation, due diligence and introductions. We do not guarantee funding or returns, certify every claim, or collect or disburse investment funds.',
 } as const;
 
 export const LANDING_CONTACT_COPY = {
@@ -235,7 +245,7 @@ export const LANDING_CONTACT_COPY = {
     heading: 'Request a conversation',
     body: 'Choose your role and tell us how to reach you. We’ll follow up to discuss the next step.',
     messageLabel: 'Optional message',
-    messagePlaceholder: 'Share what you are looking to discuss with Nivesha.',
+    messagePlaceholder: 'Share what you are looking to discuss with Ottobon.',
     submitLabel: 'Request a conversation',
   },
   founder: {
@@ -259,7 +269,7 @@ export const LANDING_CONTACT_COPY = {
     nameLabel: 'Your name',
     contactLabel: 'Email address or phone number',
     helperText: 'Please leave out confidential figures, personal documents and bank details.',
-    contactNotice: 'The Nivesha team will use these details to follow up on your request.',
+    contactNotice: 'The Ottobon team will use these details to follow up on your request.',
     sending: 'Sending your request…',
     success: 'We’ve received your request. Our team will contact you to discuss the next step.',
     missingRole: 'Choose Founder or Investor so we can direct your request.',
@@ -272,7 +282,7 @@ export const LANDING_CONTACT_COPY = {
 } as const;
 
 export const LANDING_FOOTER_COPY = {
-  brand: 'Nivesha',
+  brand: 'Ottobon Ventures',
   tagline: 'Venture preparation and selective introductions for Indian businesses and investors.',
   links: [
     { label: 'How it works', targetId: 'how-it-works' },

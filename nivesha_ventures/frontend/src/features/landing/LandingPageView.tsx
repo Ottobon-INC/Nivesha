@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { User, VentureCard } from '../../shared/types';
+import './landingFonts';
 import { CinematicFrameSequence } from './CinematicFrameSequence';
 import { ClosingEnquirySection } from './ClosingEnquirySection';
+import { ChapterRail, type ChapterId } from './components/ChapterRail';
+import { EditorialHeading } from './components/MotionText';
+import { StarBorder } from './components/StarBorder';
 import type { ContactDraft } from './contactRequest';
 import {
   clamp,
@@ -20,6 +24,7 @@ import {
   type IndustryKey,
   type VisitorRole,
 } from './landingContent';
+import { publishLandingRole, subscribeLandingRoleRequest } from './landingRoleBus';
 import './LandingPageView.css';
 
 interface LandingPageViewProps {
@@ -66,6 +71,31 @@ const DESKTOP_ROLE_WAYPOINTS: TimelineWaypoint[] = [
   { progress: 0.858, globalFrame: 687, focalY: 0.8 },
   { progress: 0.960, globalFrame: 755, focalY: 0.5 },
   { progress: 1.0, globalFrame: 755, focalY: 0.5 },
+];
+
+// Piecewise desktop scroll waypoints for Neutral visitors (staying inside scene1 + scene2 + scene-closing = 489 frames;
+// zero role-branch scene3-* or scene4-* frames are ever loaded):
+// - 1..121: Scene 01
+// - 122..242: Scene 02 Conversation (0.235..0.285), then holds at 242 for Neutral How it works (0.315..0.425)
+// - 0.425..0.455: Quiet fade through navy into closing-master frame 0 (global 243 = Arches)
+// - 0.455..0.560: Neutral Industries held on Arches (global 243)
+// - 0.560..1.000: Shared Closing (Scene 05 -> Blend1 -> 06A -> Blend2 -> 06B -> Final-Page 489)
+const DESKTOP_NEUTRAL_WAYPOINTS: TimelineWaypoint[] = [
+  { progress: 0.0, globalFrame: 1, focalY: 0.8 },
+  { progress: 0.030, globalFrame: 1, focalY: 0.8 },
+  { progress: 0.145, globalFrame: 121, focalY: 0.8 },
+  { progress: 0.235, globalFrame: 214, focalY: 0.8 },
+  { progress: 0.285, globalFrame: 242, focalY: 0.8 },
+  { progress: 0.439, globalFrame: 242, focalY: 0.8 },
+  { progress: 0.440, globalFrame: 243, focalY: 0.8 },
+  { progress: 0.560, globalFrame: 243, focalY: 0.8 },
+  { progress: 0.655, globalFrame: 321, focalY: 0.8 },
+  { progress: 0.746, globalFrame: 322, focalY: 0.8 },
+  { progress: 0.748, globalFrame: 329, focalY: 0.8 },
+  { progress: 0.850, globalFrame: 411, focalY: 0.8 },
+  { progress: 0.854, globalFrame: 421, focalY: 0.8 },
+  { progress: 0.960, globalFrame: 489, focalY: 0.5 },
+  { progress: 1.0, globalFrame: 489, focalY: 0.5 },
 ];
 
 const CLOSING_BLEND_RANGES = [
@@ -117,6 +147,12 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   onNavigateToDashboard,
 }) => {
   const [selectedRole, setSelectedRole] = useState<VisitorRole | null>(null);
+  const [hasChosenAnyRole, setHasChosenAnyRole] = useState<boolean>(false);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() => prefersReducedMotion());
+  const [isScrollCueHidden, setIsScrollCueHidden] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.scrollY > 40 : false
+  );
+  const [isFramesChanging, setIsFramesChanging] = useState<boolean>(false);
   const [selectedIndustry, setSelectedIndustry] = useState<IndustryKey>('film');
   const [formDraft, setFormDraft] = useState<ContactDraft>({
     name: '',
@@ -125,6 +161,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   });
   const [mobileBandReleased, setMobileBandReleased] = useState<boolean>(false);
   const [isPointerNav, setIsPointerNav] = useState<boolean>(false);
+  const [enteredPanels, setEnteredPanels] = useState<{
+    open: boolean;
+    how: boolean;
+    neutralHow: boolean;
+    ind: boolean;
+    conf: boolean;
+  }>({ open: false, how: false, neutralHow: false, ind: false, conf: false });
   const [stageDims, setStageDims] = useState<{ w: number; h: number }>(() =>
     typeof window !== 'undefined'
       ? { w: window.innerWidth, h: window.innerHeight }
@@ -136,7 +179,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     progress: number;
     scrubMode: ScrubMode;
     focalY: number;
-  }>({ segmentIndex: 0, localFrame: 1, progress: 0, scrubMode: 'static', focalY: 0.8 });
+  }>({ segmentIndex: 0, localFrame: 1, progress: 0, scrubMode: 'static', focalY: 0.72 });
 
   const storyTrackRef = useRef<HTMLDivElement | null>(null);
   const heroOverlayRef = useRef<HTMLDivElement | null>(null);
@@ -144,6 +187,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const openingHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const howItWorksPanelRef = useRef<HTMLDivElement | null>(null);
   const howItWorksHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const neutralHowItWorksPanelRef = useRef<HTMLDivElement | null>(null);
+  const neutralHowItWorksHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const industriesPanelRef = useRef<HTMLDivElement | null>(null);
   const industriesHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const confidentialityPanelRef = useRef<HTMLDivElement | null>(null);
@@ -151,25 +196,114 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const closingHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const pendingClosingFocusRef = useRef<boolean>(false);
   const flowOpeningRef = useRef<HTMLElement | null>(null);
-  const roleBarBtnRef = useRef<HTMLButtonElement | null>(null);
-  const barInvestorBtnRef = useRef<HTMLButtonElement | null>(null);
   const formFounderBtnRef = useRef<HTMLButtonElement | null>(null);
   const formInvestorBtnRef = useRef<HTMLButtonElement | null>(null);
+  const glideCancelRef = useRef<(() => void) | null>(null);
 
   const pendingScrollTargetRef = useRef<{
-    type: 'frame' | 'element' | 'none';
+    type: 'frame' | 'progress' | 'element' | 'none';
     globalFrame?: number;
     totalFrames?: number;
     holdStart?: number;
     holdEnd?: number;
     waypoints?: TimelineWaypoint[];
+    progress?: number;
+    glideToGlobalFrame?: number;
+    glideToWaypoints?: TimelineWaypoint[];
     elementId?: string;
     behavior?: ScrollBehavior;
-    focusHeading?: 'opening' | 'how' | 'industries' | 'closing';
+    focusHeading?: 'opening' | 'how' | 'neutralHow' | 'industries' | 'closing';
     focusTarget?: 'bar-founder' | 'bar-investor' | 'form-founder' | 'form-investor';
   } | null>(null);
 
   const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+
+  const startScrollGlide = useCallback((targetY: number, onComplete?: () => void) => {
+    glideCancelRef.current?.();
+
+    if (prefersReducedMotion() || Math.abs(targetY - window.scrollY) < 2) {
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+      onComplete?.();
+      return;
+    }
+
+    const startY = window.scrollY;
+    const delta = targetY - startY;
+    const duration = 2200;
+    let startTime: number | null = null;
+    let rafId = 0;
+    let stopped = false;
+    let deferredListenersAttached = false;
+
+    const easeInOutCubic = (t: number) =>
+      t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+    const cleanup = () => {
+      window.removeEventListener('wheel', cancel);
+      window.removeEventListener('touchstart', cancel);
+      window.removeEventListener('keydown', cancel);
+      window.removeEventListener('pointerdown', cancel);
+      if (glideCancelRef.current === cancel) {
+        glideCancelRef.current = null;
+      }
+    };
+
+    const cancel = () => {
+      if (stopped) return;
+      stopped = true;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      cleanup();
+    };
+
+    glideCancelRef.current = cancel;
+    window.addEventListener('wheel', cancel, { passive: true });
+    window.addEventListener('touchstart', cancel, { passive: true });
+
+    const step = (now: number) => {
+      if (stopped) return;
+      if (!deferredListenersAttached) {
+        deferredListenersAttached = true;
+        window.addEventListener('keydown', cancel, { passive: true });
+        window.addEventListener('pointerdown', cancel, { passive: true });
+      }
+      if (startTime === null) {
+        startTime = now;
+      }
+      const elapsed = now - startTime;
+      const t = clamp(elapsed / duration, 0, 1);
+      const eased = easeInOutCubic(t);
+      window.scrollTo({ top: Math.round(startY + delta * eased), behavior: 'auto' });
+
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        stopped = true;
+        cleanup();
+        onComplete?.();
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!mq) return;
+    const onChange = () => setReducedMotion(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => {
+      mq.removeEventListener?.('change', onChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      glideCancelRef.current?.();
+    };
+  }, []);
 
   // Distinguish pointer navigation from keyboard navigation for programmatic focus outlines
   useEffect(() => {
@@ -232,14 +366,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         closingSeg,
       ];
     }
-    return base;
+    // Neutral visitors stay inside the cinema using scene1 + scene2 + shared scene-closing (never loading scene3-*/scene4-*)
+    return [...base, closingSeg];
   }, [selectedRole, baseUrl]);
 
-  const mobileSectionIds = useMemo(() => {
-    return selectedRole === null ? ['hero-scene', 'opening-question'] : undefined;
-  }, [selectedRole]);
+  const closingSegmentIndex = selectedRole !== null ? 4 : 2;
+  const fitBookStartGlobalFrame = selectedRole !== null ? 700 : 434;
+  const fitBookEndGlobalFrame = selectedRole !== null ? 754 : 488;
 
-  const resolveRoleMobileClosingFrame = useCallback(
+  const resolveMobileFrame = useCallback(
     (traveled: number, travel: number, _bandH: number): number => {
       const trackEl = storyTrackRef.current;
       const bodyEl = trackEl?.querySelector('.nv-mobile-cinema-body') as HTMLElement | null;
@@ -249,59 +384,70 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       const confEl = document.getElementById('confidentiality');
       const mutEl = document.getElementById('mutual-interest');
 
-      // Measure top of each flow section relative to start of .nv-mobile-cinema-body (right under the band at traveled=0)
       const bodyTopDoc = bodyEl ? bodyEl.getBoundingClientRect().top + window.scrollY : 0;
       const relTop = (el: HTMLElement | null, fb: number) =>
         el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - bodyTopDoc) : fb;
 
-      // Scroll distance `traveled` at which a section's top reaches the bottom of the band (readable right below band)
       const openY = relTop(openEl, 300);
       const howY = relTop(howEl, openY + 380);
-      const indY = relTop(indEl, howY + 600);
-      const confY = relTop(confEl, indY + 560);
+      const indY = relTop(indEl, howY + 460);
+      const confY = relTop(confEl, indY + 520);
       const confH = confEl?.offsetHeight || 340;
       const mutY = relTop(mutEl, confY + confH);
-      const mutH = mutEl?.offsetHeight || 280;
 
       const mapSeg = (x: number, x0: number, x1: number, f0: number, f1: number) => {
         const t = clamp((x - x0) / Math.max(1, x1 - x0), 0, 1);
         return Math.round(f0 + (f1 - f0) * t);
       };
 
-      // Band releases at `traveled === travel` when `.nv-mobile-cinema-section` bottom reaches `stickyTop + bandH`,
-      // which happens cleanly right as `request-conversation` approaches!
-      // 1) Frames 509..586 play as Confidentiality approaches ([approachStart .. confY + 20])
-      // 2) Frame 587 holds while Confidentiality heading & body are readable ([confY + 20 .. mutY - 60])
-      // 3) Handshake (closing 170..333 -> global 595..677) plays while Mutual Interest line is readable ([mutY - 60 .. handEnd])
-      // 4) 06B (687..754) plays across the final padding/approach right up to `travel`, then band releases!
-      // Unused local var guard cleanly satisfied via relTop measurements above
-      void mutH;
-      const approachStart = Math.max(indY + Math.round(145 * 1.5), confY - 260);
-      const confHoldStart = Math.max(approachStart + 120, confY - 60);
-      const confHoldEnd = Math.max(confHoldStart + 120, mutY - 240);
-      const handEnd = Math.max(confHoldEnd + 130, Math.min(travel - 110, mutY + 50));
+      if (selectedRole !== null) {
+        const approachStart = Math.max(indY + Math.round(145 * 1.5), confY - 260);
+        const confHoldStart = Math.max(approachStart + 120, confY - 60);
+        const confHoldEnd = Math.max(confHoldStart + 120, mutY - 240);
+        const handEnd = Math.max(confHoldEnd + 130, Math.min(travel - 110, mutY + 50));
+
+        if (traveled <= openY) return mapSeg(traveled, 0, openY, 1, 121);
+        if (traveled <= howY) return mapSeg(traveled, openY, howY, 122, 242);
+        if (traveled <= indY) return mapSeg(traveled, howY, indY, 243, 363);
+        if (traveled <= approachStart) return mapSeg(traveled, indY, approachStart, 364, 508);
+        if (traveled <= confHoldStart) return mapSeg(traveled, approachStart, confHoldStart, 509, 586);
+        if (traveled <= confHoldEnd) return 587;
+        if (traveled <= handEnd) return mapSeg(traveled, confHoldEnd, handEnd, 595, 677);
+        return mapSeg(traveled, handEnd, travel, 687, 754);
+      }
+
+      // Neutral mobile-band mapping over scene1 (1..121), scene2 (122..242), and scene-closing (243..489)
+      const indSwitchY = Math.max(howY + 80, indY - 120);
+      const neutralApproachStart = Math.max(indY + 260, confY - 220);
+      const neutralConfHoldStart = Math.max(neutralApproachStart + 110, confY - 60);
+      const neutralConfHoldEnd = Math.max(neutralConfHoldStart + 120, mutY - 220);
+      const neutralHandEnd = Math.max(neutralConfHoldEnd + 130, Math.min(travel - 110, mutY + 50));
 
       if (traveled <= openY) return mapSeg(traveled, 0, openY, 1, 121);
       if (traveled <= howY) return mapSeg(traveled, openY, howY, 122, 242);
-      if (traveled <= indY) return mapSeg(traveled, howY, indY, 243, 363);
-      if (traveled <= approachStart) return mapSeg(traveled, indY, approachStart, 364, 508);
-      if (traveled <= confHoldStart) return mapSeg(traveled, approachStart, confHoldStart, 509, 586);
-      if (traveled <= confHoldEnd) return 587;
-      if (traveled <= handEnd) return mapSeg(traveled, confHoldEnd, handEnd, 595, 677);
-      return mapSeg(traveled, handEnd, travel, 687, 754);
+      if (traveled <= indSwitchY) return 242; // Neutral How it works holds at end of scene2
+      if (traveled <= neutralApproachStart) return 243; // Neutral Industries holds on closing-master frame 0 (arches)
+      if (traveled <= neutralConfHoldStart) {
+        return mapSeg(traveled, neutralApproachStart, neutralConfHoldStart, 243, 320);
+      }
+      if (traveled <= neutralConfHoldEnd) return 321; // closing local 79 (confidentiality)
+      if (traveled <= neutralHandEnd) return mapSeg(traveled, neutralConfHoldEnd, neutralHandEnd, 329, 411);
+      return mapSeg(traveled, neutralHandEnd, travel, 421, 489);
     },
-    []
+    [selectedRole]
   );
 
   const isDesktopScrub = storyState.scrubMode === 'desktop';
   const isMobileBand = storyState.scrubMode === 'mobile-band';
-  const useBookStageOverlay =
-    isDesktopScrub && selectedRole !== null && stageDims.w >= 1180 && stageDims.h >= 680;
+  const useBookStageOverlay = isDesktopScrub && stageDims.w >= 1180 && stageDims.h >= 680;
 
   const holdStart = isMobileBand ? 0 : 0.04;
   const holdEnd = isMobileBand ? 1 : 0.9;
-  const desktopWaypoints =
-    isDesktopScrub && selectedRole !== null ? DESKTOP_ROLE_WAYPOINTS : undefined;
+  const desktopWaypoints = isDesktopScrub
+    ? selectedRole !== null
+      ? DESKTOP_ROLE_WAYPOINTS
+      : DESKTOP_NEUTRAL_WAYPOINTS
+    : undefined;
   const totalStoryFrames = storySegments.reduce((sum, s) => sum + s.frameCount, 0);
 
   useLayoutEffect(() => {
@@ -310,8 +456,18 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     pendingScrollTargetRef.current = null;
 
     if (pending.type === 'element' && pending.elementId) {
+      glideCancelRef.current?.();
       const el = document.getElementById(pending.elementId);
       el?.scrollIntoView({ behavior: pending.behavior || 'auto', block: 'start' });
+    } else if (pending.type === 'progress' && storyTrackRef.current && pending.progress !== undefined) {
+      glideCancelRef.current?.();
+      const track = storyTrackRef.current;
+      const trackTop = window.scrollY + track.getBoundingClientRect().top;
+      const scrollable = Math.max(0, track.offsetHeight - window.innerHeight);
+      window.scrollTo({
+        top: trackTop + Math.round(scrollable * clamp(pending.progress, 0, 1)),
+        behavior: pending.behavior || 'auto',
+      });
     } else if (pending.type === 'frame' && storyTrackRef.current && pending.globalFrame) {
       const track = storyTrackRef.current;
       const trackTop = window.scrollY + track.getBoundingClientRect().top;
@@ -327,15 +483,35 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         prog = hs + (he - hs) * t;
       }
       const targetY = trackTop + Math.round(scrollable * prog);
+      glideCancelRef.current?.();
       window.scrollTo({ top: targetY, behavior: pending.behavior || 'auto' });
+
+      if (pending.glideToGlobalFrame !== undefined && pending.glideToWaypoints) {
+        const glideProg = findProgressForGlobalFrame(
+          pending.glideToGlobalFrame,
+          pending.glideToWaypoints
+        );
+        const glideTargetY = trackTop + Math.round(scrollable * glideProg);
+        const focusTarget = pending.focusHeading;
+        const focusCb = focusTarget
+          ? () => {
+              if (focusTarget === 'how') howItWorksHeadingRef.current?.focus({ preventScroll: true });
+              else if (focusTarget === 'industries') {
+                industriesHeadingRef.current?.focus({ preventScroll: true });
+              }
+            }
+          : undefined;
+        window.requestAnimationFrame(() => {
+          startScrollGlide(glideTargetY, focusCb);
+        });
+        return;
+      }
     }
 
     if (pending.focusTarget) {
       const focusTarget = pending.focusTarget;
       window.setTimeout(() => {
-        if (focusTarget === 'bar-founder') roleBarBtnRef.current?.focus({ preventScroll: true });
-        else if (focusTarget === 'bar-investor') barInvestorBtnRef.current?.focus({ preventScroll: true });
-        else if (focusTarget === 'form-founder') formFounderBtnRef.current?.focus({ preventScroll: true });
+        if (focusTarget === 'form-founder') formFounderBtnRef.current?.focus({ preventScroll: true });
         else if (focusTarget === 'form-investor') formInvestorBtnRef.current?.focus({ preventScroll: true });
       }, 20);
     } else if (pending.focusHeading) {
@@ -344,11 +520,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       window.setTimeout(() => {
         if (target === 'opening') openingHeadingRef.current?.focus({ preventScroll: true });
         else if (target === 'how') howItWorksHeadingRef.current?.focus({ preventScroll: true });
-        else if (target === 'industries') industriesHeadingRef.current?.focus({ preventScroll: true });
+        else if (target === 'neutralHow') {
+          neutralHowItWorksHeadingRef.current?.focus({ preventScroll: true });
+        } else if (target === 'industries') industriesHeadingRef.current?.focus({ preventScroll: true });
         else if (target === 'closing') closingHeadingRef.current?.focus({ preventScroll: true });
       }, focusDelay);
     }
-  }, [selectedRole, holdStart, holdEnd, totalStoryFrames]);
+  }, [selectedRole, holdStart, holdEnd, totalStoryFrames, startScrollGlide]);
 
   const heroCopyOpacity = isDesktopScrub
     ? storyState.segmentIndex === 0
@@ -358,8 +536,30 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const heroHidden =
     isDesktopScrub && (storyState.segmentIndex > 0 || storyState.localFrame >= 26);
 
-  const openingVisible =
-    !isDesktopScrub || (storyState.segmentIndex === 1 && storyState.localFrame >= 92);
+  const openingVisible = !isDesktopScrub
+    ? true
+    : selectedRole !== null
+      ? storyState.segmentIndex === 1 && storyState.localFrame >= 92
+      : storyState.segmentIndex === 1 &&
+        storyState.localFrame >= 92 &&
+        storyState.progress <= 0.305;
+
+  const neutralHowItWorksVisible =
+    isDesktopScrub &&
+    selectedRole === null &&
+    storyState.segmentIndex === 1 &&
+    storyState.localFrame >= 118 &&
+    storyState.progress >= 0.315 &&
+    storyState.progress <= 0.425;
+
+  // Quiet fade through midnight navy across the cut from end of Scene 02 (242) into Arches (243)
+  const neutralNavyVeilOpacity = (() => {
+    if (!isDesktopScrub || selectedRole !== null) return 0;
+    const p = storyState.progress;
+    if (p < 0.422 || p > 0.458) return 0;
+    if (p <= 0.44) return clamp((p - 0.422) / 0.017, 0, 1);
+    return clamp((0.458 - p) / 0.018, 0, 1);
+  })();
 
   const howItWorksVisible =
     isDesktopScrub &&
@@ -369,23 +569,55 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
   const industriesVisible =
     isDesktopScrub &&
-    selectedRole !== null &&
-    storyState.segmentIndex === 3 &&
-    storyState.localFrame >= 100 &&
-    storyState.progress <= 0.562;
+    (selectedRole !== null
+      ? storyState.segmentIndex === 3 &&
+        storyState.localFrame >= 100 &&
+        storyState.progress <= 0.562
+      : storyState.segmentIndex === 2 &&
+        storyState.localFrame <= 2 &&
+        storyState.progress >= 0.448 &&
+        storyState.progress <= 0.562);
 
   const confidentialityVisible =
     isDesktopScrub &&
-    selectedRole !== null &&
-    storyState.segmentIndex === 4 &&
+    storyState.segmentIndex === closingSegmentIndex &&
     storyState.localFrame >= 68 &&
     storyState.localFrame <= 80 &&
     storyState.progress <= 0.746;
 
   const closingBookVisible =
     useBookStageOverlay &&
-    storyState.segmentIndex === 4 &&
+    storyState.segmentIndex === closingSegmentIndex &&
     storyState.localFrame >= 247;
+
+  useEffect(() => {
+    if (reducedMotion || !isDesktopScrub) return;
+    const needOpen = openingVisible && !enteredPanels.open;
+    const needHow = howItWorksVisible && !enteredPanels.how;
+    const needNeutralHow = neutralHowItWorksVisible && !enteredPanels.neutralHow;
+    const needInd = industriesVisible && !enteredPanels.ind;
+    const needConf = confidentialityVisible && !enteredPanels.conf;
+    if (!needOpen && !needHow && !needNeutralHow && !needInd && !needConf) return;
+    const raf = window.requestAnimationFrame(() => {
+      setEnteredPanels((prev) => ({
+        open: prev.open || openingVisible,
+        how: prev.how || howItWorksVisible,
+        neutralHow: prev.neutralHow || neutralHowItWorksVisible,
+        ind: prev.ind || industriesVisible,
+        conf: prev.conf || confidentialityVisible,
+      }));
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    reducedMotion,
+    isDesktopScrub,
+    openingVisible,
+    howItWorksVisible,
+    neutralHowItWorksVisible,
+    industriesVisible,
+    confidentialityVisible,
+    enteredPanels,
+  ]);
 
   useEffect(() => {
     if (useBookStageOverlay && closingBookVisible && pendingClosingFocusRef.current) {
@@ -402,30 +634,23 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     const active = document.activeElement;
     if (!active || !(active instanceof HTMLElement)) return;
     if (heroHidden && heroOverlayRef.current?.contains(active)) {
-      if (openingVisible && openingHeadingRef.current) {
-        openingHeadingRef.current.focus({ preventScroll: true });
-      } else if (roleBarBtnRef.current) {
-        roleBarBtnRef.current.focus({ preventScroll: true });
-      } else {
-        active.blur();
-      }
+      active.blur();
     } else if (!openingVisible && openingPanelRef.current?.contains(active)) {
+      active.blur();
+    } else if (!neutralHowItWorksVisible && neutralHowItWorksPanelRef.current?.contains(active)) {
       active.blur();
     } else if (selectedRole && !howItWorksVisible && howItWorksPanelRef.current?.contains(active)) {
       active.blur();
-    } else if (selectedRole && !industriesVisible && industriesPanelRef.current?.contains(active)) {
+    } else if (!industriesVisible && industriesPanelRef.current?.contains(active)) {
       active.blur();
-    } else if (
-      selectedRole &&
-      !closingBookVisible &&
-      closingBookOverlayRef.current?.contains(active)
-    ) {
+    } else if (!closingBookVisible && closingBookOverlayRef.current?.contains(active)) {
       active.blur();
     }
   }, [
     isDesktopScrub,
     heroHidden,
     openingVisible,
+    neutralHowItWorksVisible,
     howItWorksVisible,
     industriesVisible,
     closingBookVisible,
@@ -454,142 +679,224 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     []
   );
 
-  const jumpToGlobalFrame = useCallback(
+  const jumpToTarget = useCallback(
     (
-      globalFrame: number,
-      totalFramesOverride?: number,
-      behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth',
-      focusHeading?: 'opening' | 'how' | 'industries' | 'closing',
-      waypointsOverride?: TimelineWaypoint[]
+      opts: { globalFrame?: number; progress?: number; waypoints?: TimelineWaypoint[] },
+      useGlideIfLong: boolean = false,
+      focusHeading?: 'opening' | 'how' | 'neutralHow' | 'industries' | 'closing'
     ) => {
       const track = storyTrackRef.current;
       if (!track || !isDesktopScrub) return;
       const trackTop = window.scrollY + track.getBoundingClientRect().top;
       const scrollable = Math.max(0, track.offsetHeight - window.innerHeight);
-      const activeWaypoints = waypointsOverride ?? desktopWaypoints;
-      let prog = 0;
-      if (activeWaypoints && activeWaypoints.length > 0) {
-        prog = findProgressForGlobalFrame(globalFrame, activeWaypoints);
-      } else {
-        const tf = totalFramesOverride ?? totalStoryFrames;
-        const t = clamp((globalFrame - 1) / Math.max(1, tf - 1), 0, 1);
-        prog = holdStart + (holdEnd - holdStart) * t;
+      const activeWaypoints = opts.waypoints ?? desktopWaypoints;
+      let prog = opts.progress ?? 0;
+      if (opts.progress === undefined && opts.globalFrame !== undefined) {
+        if (activeWaypoints && activeWaypoints.length > 0) {
+          prog = findProgressForGlobalFrame(opts.globalFrame, activeWaypoints);
+        } else {
+          const t = clamp((opts.globalFrame - 1) / Math.max(1, totalStoryFrames - 1), 0, 1);
+          prog = holdStart + (holdEnd - holdStart) * t;
+        }
       }
-      window.scrollTo({ top: trackTop + Math.round(scrollable * prog), behavior });
+      const targetY = trackTop + Math.round(scrollable * clamp(prog, 0, 1));
+      const distance = Math.abs(targetY - window.scrollY);
+      const focusCb = () => {
+        if (focusHeading === 'opening') openingHeadingRef.current?.focus({ preventScroll: true });
+        else if (focusHeading === 'how') howItWorksHeadingRef.current?.focus({ preventScroll: true });
+        else if (focusHeading === 'neutralHow') {
+          neutralHowItWorksHeadingRef.current?.focus({ preventScroll: true });
+        } else if (focusHeading === 'industries') {
+          industriesHeadingRef.current?.focus({ preventScroll: true });
+        } else if (focusHeading === 'closing') closingHeadingRef.current?.focus({ preventScroll: true });
+      };
+
+      if (useGlideIfLong && distance > 850 && !prefersReducedMotion()) {
+        startScrollGlide(targetY, focusCb);
+        return;
+      }
+
+      glideCancelRef.current?.();
+      const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+      window.scrollTo({ top: targetY, behavior });
       if (focusHeading) {
         const delay = behavior === 'smooth' ? 420 : 20;
-        window.setTimeout(() => {
-          if (focusHeading === 'opening') openingHeadingRef.current?.focus({ preventScroll: true });
-          else if (focusHeading === 'how') howItWorksHeadingRef.current?.focus({ preventScroll: true });
-          else if (focusHeading === 'industries') industriesHeadingRef.current?.focus({ preventScroll: true });
-          else if (focusHeading === 'closing') closingHeadingRef.current?.focus({ preventScroll: true });
-        }, delay);
+        window.setTimeout(focusCb, delay);
       }
     },
-    [isDesktopScrub, desktopWaypoints, totalStoryFrames, holdStart, holdEnd]
+    [isDesktopScrub, desktopWaypoints, totalStoryFrames, holdStart, holdEnd, startScrollGlide]
   );
+
+  // Hide the hero scroll cue past 40px of scroll and bring it back whenever returning < 40px
+  useEffect(() => {
+    const onScrollCue = () => {
+      const y = window.scrollY;
+      setIsScrollCueHidden((prev) => {
+        if (y > 40) return true;
+        if (y < 40) return false;
+        return prev;
+      });
+    };
+    onScrollCue();
+    window.addEventListener('scroll', onScrollCue, { passive: true });
+    return () => window.removeEventListener('scroll', onScrollCue);
+  }, []);
+
+  // Publish selected role to LandingHeader and reset on unmount
+  useEffect(() => {
+    publishLandingRole(selectedRole);
+  }, [selectedRole]);
+
+  useEffect(() => {
+    return () => publishLandingRole(null);
+  }, []);
 
   const handleSelectRole = (
     role: VisitorRole | null,
-    origin: 'hero' | 'opening' | 'how-it-works' | 'industries' | 'bar' | 'contact-form'
+    origin: 'opening' | 'how-it-works' | 'industries' | 'bar' | 'contact-form'
   ) => {
+    if (role !== null && !hasChosenAnyRole) {
+      setHasChosenAnyRole(true);
+    }
     const prevRole = selectedRole;
     if (role === prevRole) {
-      if (origin === 'hero' && role !== null) {
-        if (isDesktopScrub) {
-          jumpToGlobalFrame(242, 755, undefined, 'opening', DESKTOP_ROLE_WAYPOINTS);
-        } else {
-          scrollToElement(flowOpeningRef.current);
-        }
-      }
       return;
     }
 
-    const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+    const inScene2PanelWindow =
+      storyState.segmentIndex === 1 && storyState.progress <= 0.305;
+    const inNeutralHowWindow =
+      prevRole === null &&
+      storyState.segmentIndex === 1 &&
+      storyState.progress > 0.305;
+    const inNeutralIndustriesWindow =
+      prevRole === null &&
+      storyState.segmentIndex === 2 &&
+      storyState.localFrame <= 10;
+    const inSharedClosing =
+      storyState.segmentIndex === closingSegmentIndex &&
+      !(prevRole === null && storyState.localFrame <= 10);
+
+    const currentScene2GlobalFrame = clamp(
+      121 + (storyState.segmentIndex === 1 ? storyState.localFrame : 121),
+      213,
+      242
+    );
 
     if (isDesktopScrub) {
       if (prevRole === null && role !== null) {
-        if (origin === 'hero') {
+        if (storyState.segmentIndex === 0) {
+          // Shared Scene 01: keep scroll position / local frame
           pendingScrollTargetRef.current = {
             type: 'frame',
-            globalFrame: 242,
-            waypoints: DESKTOP_ROLE_WAYPOINTS,
-            behavior,
-            focusHeading: 'opening',
-          };
-        } else if (origin === 'opening') {
-          pendingScrollTargetRef.current = {
-            type: 'frame',
-            globalFrame: 242,
+            globalFrame: clamp(storyState.localFrame, 1, 121),
             waypoints: DESKTOP_ROLE_WAYPOINTS,
             behavior: 'auto',
           };
-        } else if (origin === 'how-it-works') {
-          pendingScrollTargetRef.current = {
-            type: 'frame',
-            globalFrame: 325,
-            waypoints: DESKTOP_ROLE_WAYPOINTS,
-            behavior: 'auto',
-            focusHeading: 'how',
-          };
-        } else if (origin === 'industries') {
-          pendingScrollTargetRef.current = {
-            type: 'frame',
-            globalFrame: 508,
-            waypoints: DESKTOP_ROLE_WAYPOINTS,
-            behavior: 'auto',
-            focusHeading: 'industries',
-          };
-        } else if (origin === 'contact-form') {
-          const willUseOverlay = isDesktopScrub && stageDims.w >= 1180 && stageDims.h >= 680;
-          pendingScrollTargetRef.current = willUseOverlay
+        } else if (origin === 'how-it-works' || inNeutralHowWindow) {
+          // Neutral How it works -> sync at frame 242 and glide 2.2s to role Scene 03 (instant under reduced motion)
+          pendingScrollTargetRef.current = prefersReducedMotion()
             ? {
                 type: 'frame',
-                globalFrame: 755,
+                globalFrame: 340,
                 waypoints: DESKTOP_ROLE_WAYPOINTS,
                 behavior: 'auto',
-                focusTarget: role === 'FOUNDER' ? 'form-founder' : 'form-investor',
+                focusHeading: 'how',
               }
             : {
-                type: 'element',
-                elementId: 'request-conversation',
+                type: 'frame',
+                globalFrame: 242,
+                waypoints: DESKTOP_ROLE_WAYPOINTS,
                 behavior: 'auto',
-                focusTarget: role === 'FOUNDER' ? 'form-founder' : 'form-investor',
+                glideToGlobalFrame: 340,
+                glideToWaypoints: DESKTOP_ROLE_WAYPOINTS,
+                focusHeading: 'how',
               };
+        } else if (origin === 'industries' || inNeutralIndustriesWindow) {
+          // Neutral Industries -> sync into arches and glide 2.2s to role Scene 04 arches (instant under reduced motion)
+          pendingScrollTargetRef.current = prefersReducedMotion()
+            ? {
+                type: 'frame',
+                globalFrame: 508,
+                waypoints: DESKTOP_ROLE_WAYPOINTS,
+                behavior: 'auto',
+                focusHeading: 'industries',
+              }
+            : {
+                type: 'frame',
+                globalFrame: 472,
+                waypoints: DESKTOP_ROLE_WAYPOINTS,
+                behavior: 'auto',
+                glideToGlobalFrame: 508,
+                glideToWaypoints: DESKTOP_ROLE_WAYPOINTS,
+                focusHeading: 'industries',
+              };
+        } else if (inSharedClosing || origin === 'contact-form') {
+          // Shared Scenes 05 / 06A / 06B / 06C: preserve exact closing frame without re-typing
+          const closingLocal =
+            origin === 'contact-form'
+              ? 247
+              : clamp(storyState.localFrame, 1, 247);
+          pendingScrollTargetRef.current = {
+            type: 'frame',
+            globalFrame: 508 + closingLocal,
+            waypoints: DESKTOP_ROLE_WAYPOINTS,
+            behavior: 'auto',
+            focusTarget:
+              origin === 'contact-form'
+                ? role === 'FOUNDER'
+                  ? 'form-founder'
+                  : 'form-investor'
+                : undefined,
+          };
+        } else if (inScene2PanelWindow || origin === 'opening') {
+          pendingScrollTargetRef.current = {
+            type: 'frame',
+            globalFrame: currentScene2GlobalFrame,
+            waypoints: DESKTOP_ROLE_WAYPOINTS,
+            behavior: 'auto',
+          };
         }
       } else if (prevRole !== null && role === null) {
-        if (storyState.segmentIndex >= 4) {
+        if (storyState.segmentIndex === 0) {
           pendingScrollTargetRef.current = {
-            type: 'element',
-            elementId: storyState.localFrame >= 240 ? 'request-conversation' : 'confidentiality',
-            behavior: 'auto',
-          };
-        } else if (storyState.segmentIndex === 3) {
-          pendingScrollTargetRef.current = {
-            type: 'element',
-            elementId: 'industries',
-            behavior: 'auto',
-          };
-        } else if (storyState.segmentIndex === 2) {
-          pendingScrollTargetRef.current = {
-            type: 'element',
-            elementId: 'how-it-works',
+            type: 'frame',
+            globalFrame: clamp(storyState.localFrame, 1, 121),
+            waypoints: DESKTOP_NEUTRAL_WAYPOINTS,
             behavior: 'auto',
           };
         } else if (storyState.segmentIndex === 1) {
           pendingScrollTargetRef.current = {
             type: 'frame',
-            globalFrame: 242,
-            totalFrames: 242,
-            holdStart: 0.04,
-            holdEnd: 0.9,
+            globalFrame: currentScene2GlobalFrame,
+            waypoints: DESKTOP_NEUTRAL_WAYPOINTS,
+            behavior: 'auto',
+          };
+        } else if (storyState.segmentIndex === 2) {
+          pendingScrollTargetRef.current = {
+            type: 'progress',
+            progress: 0.37,
+            behavior: 'auto',
+            focusHeading: 'neutralHow',
+          };
+        } else if (storyState.segmentIndex === 3) {
+          pendingScrollTargetRef.current = {
+            type: 'progress',
+            progress: 0.5,
+            behavior: 'auto',
+            focusHeading: 'industries',
+          };
+        } else {
+          // Shared closing (Scene 05 / 06): keep exact closing frame cleanly
+          pendingScrollTargetRef.current = {
+            type: 'frame',
+            globalFrame: 242 + clamp(storyState.localFrame, 1, 247),
+            waypoints: DESKTOP_NEUTRAL_WAYPOINTS,
             behavior: 'auto',
           };
         }
       } else if (prevRole !== null && role !== null) {
-        if (origin === 'hero') {
-          jumpToGlobalFrame(242, 755, behavior, 'opening', DESKTOP_ROLE_WAYPOINTS);
-        } else if (origin === 'contact-form') {
+        if (origin === 'contact-form') {
           pendingScrollTargetRef.current = {
             type: 'none',
             focusTarget: role === 'FOUNDER' ? 'form-founder' : 'form-investor',
@@ -601,13 +908,6 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           };
         }
       }
-    } else if (origin === 'hero' && role !== null) {
-      window.setTimeout(() => {
-        scrollToElement(flowOpeningRef.current);
-        window.setTimeout(() => {
-          openingHeadingRef.current?.focus({ preventScroll: true });
-        }, prefersReducedMotion() ? 20 : 420);
-      }, 30);
     } else if (origin === 'contact-form' && role !== null) {
       pendingScrollTargetRef.current = {
         type: 'none',
@@ -623,35 +923,64 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     setSelectedRole(role);
   };
 
+  const handleSelectRoleRef = useRef(handleSelectRole);
+  useEffect(() => {
+    handleSelectRoleRef.current = handleSelectRole;
+  });
+
+  useEffect(() => {
+    return subscribeLandingRoleRequest((role) => {
+      handleSelectRoleRef.current(role, 'bar');
+    });
+  }, []);
+
   const handleScrollToSection = useCallback(
     (id: string) => {
+      glideCancelRef.current?.();
       pendingClosingFocusRef.current = false;
-      if (isDesktopScrub && selectedRole !== null) {
-        const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+      if (isDesktopScrub) {
+        const useGlide = true;
+        if (id === 'hero-scene' || id === 'entrance') {
+          jumpToTarget({ globalFrame: 1 }, useGlide);
+          return;
+        }
+        if (id === 'opening-question' || id === 'conversation') {
+          jumpToTarget({ globalFrame: 228 }, useGlide, 'opening');
+          return;
+        }
         if (id === 'how-it-works') {
-          jumpToGlobalFrame(325, 755, behavior, 'how', DESKTOP_ROLE_WAYPOINTS);
+          if (selectedRole !== null) {
+            jumpToTarget({ globalFrame: 340 }, useGlide, 'how');
+          } else {
+            jumpToTarget({ progress: 0.37 }, useGlide, 'neutralHow');
+          }
           return;
         }
         if (id === 'industries') {
-          jumpToGlobalFrame(508, 755, behavior, 'industries', DESKTOP_ROLE_WAYPOINTS);
+          if (selectedRole !== null) {
+            jumpToTarget({ globalFrame: 508 }, useGlide, 'industries');
+          } else {
+            jumpToTarget({ progress: 0.5 }, useGlide, 'industries');
+          }
           return;
         }
         if (id === 'confidentiality') {
-          jumpToGlobalFrame(587, 755, behavior, undefined, DESKTOP_ROLE_WAYPOINTS);
+          jumpToTarget(
+            { globalFrame: selectedRole !== null ? 587 : 321 },
+            useGlide
+          );
           return;
         }
-        if (id === 'request-conversation' && useBookStageOverlay && storyTrackRef.current) {
-          const track = storyTrackRef.current;
-          const trackTop = window.scrollY + track.getBoundingClientRect().top;
-          const scrollable = Math.max(0, track.offsetHeight - window.innerHeight);
+        if (
+          (id === 'request-conversation' || id === 'your-page') &&
+          useBookStageOverlay &&
+          storyTrackRef.current
+        ) {
           if (closingBookVisible) {
-            window.scrollTo({ top: trackTop + scrollable, behavior });
-            window.requestAnimationFrame(() => {
-              closingHeadingRef.current?.focus({ preventScroll: true });
-            });
+            jumpToTarget({ progress: 1 }, false, 'closing');
           } else {
             pendingClosingFocusRef.current = true;
-            window.scrollTo({ top: trackTop + scrollable, behavior });
+            jumpToTarget({ progress: 1 }, useGlide, 'closing');
             window.setTimeout(() => {
               pendingClosingFocusRef.current = false;
             }, 3500);
@@ -667,8 +996,56 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         }, delay);
       }
     },
-    [isDesktopScrub, selectedRole, useBookStageOverlay, closingBookVisible, jumpToGlobalFrame]
+    [isDesktopScrub, selectedRole, useBookStageOverlay, closingBookVisible, jumpToTarget]
   );
+
+  const handleSelectChapter = useCallback(
+    (chapterId: ChapterId) => {
+      if (chapterId === 'entrance') handleScrollToSection('hero-scene');
+      else if (chapterId === 'conversation') handleScrollToSection('opening-question');
+      else if (chapterId === 'how-it-works') handleScrollToSection('how-it-works');
+      else if (chapterId === 'industries') handleScrollToSection('industries');
+      else if (chapterId === 'confidentiality') handleScrollToSection('confidentiality');
+      else if (chapterId === 'your-page') handleScrollToSection('request-conversation');
+    },
+    [handleScrollToSection]
+  );
+
+  const activeChapter: ChapterId = (() => {
+    if (closingBookVisible || (storyState.segmentIndex === closingSegmentIndex && storyState.localFrame >= 240)) {
+      return 'your-page';
+    }
+    if (
+      confidentialityVisible ||
+      (storyState.segmentIndex === closingSegmentIndex &&
+        storyState.localFrame >= 50 &&
+        storyState.localFrame < 240)
+    ) {
+      return 'confidentiality';
+    }
+    if (
+      industriesVisible ||
+      (selectedRole !== null && storyState.segmentIndex === 3) ||
+      (selectedRole === null &&
+        storyState.segmentIndex === closingSegmentIndex &&
+        storyState.localFrame < 50 &&
+        storyState.progress >= 0.44)
+    ) {
+      return 'industries';
+    }
+    if (
+      howItWorksVisible ||
+      neutralHowItWorksVisible ||
+      (selectedRole !== null && storyState.segmentIndex === 2) ||
+      (selectedRole === null && storyState.segmentIndex === 1 && storyState.progress > 0.305)
+    ) {
+      return 'how-it-works';
+    }
+    if (openingVisible || storyState.segmentIndex === 1) {
+      return 'conversation';
+    }
+    return 'entrance';
+  })();
 
   const activeIndustryObj =
     LANDING_INDUSTRIES.items.find((i) => i.key === selectedIndustry) || LANDING_INDUSTRIES.items[0];
@@ -695,10 +1072,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         : LANDING_DISCLOSURE_COPY.neutral;
 
   const confidentialityOverlayOpacity = (() => {
-    if (!isDesktopScrub || selectedRole === null || storyState.segmentIndex !== 4) return 0;
+    if (!isDesktopScrub || storyState.segmentIndex !== closingSegmentIndex) return 0;
     const f = storyState.localFrame;
     const p = storyState.progress;
-    // Appear on navy wall from slot 68..76, hold at 155..162, fade out completely before frame 163 (slot 81)
+    // Appear on navy wall from slot 68..76, hold at closing 79..80, fade out completely before Blend 1 (slot 81)
     if (f < 68 || f > 80 || p > 0.746) return 0;
     if (f < 75) return clamp((f - 68) / 7, 0, 1);
     if (p > 0.735) return clamp((0.746 - p) / 0.011, 0, 1);
@@ -730,10 +1107,33 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     }
   };
 
+  const [openingWordCount, setOpeningWordCount] = useState<number>(5);
+  const [howWordCount, setHowWordCount] = useState<number>(7);
+  const [neutralHowWordCount, setNeutralHowWordCount] = useState<number>(3);
+  const [industriesWordCount, setIndustriesWordCount] = useState<number>(7);
+  const [confidentialityWordCount, setConfidentialityWordCount] = useState<number>(6);
+
+  const revealBodyClass = (
+    entered: boolean,
+    enableAnim: boolean
+  ): string => {
+    if (!enableAnim || reducedMotion) return '';
+    return entered ? 'nv-body-reveal-active' : 'nv-body-reveal-pending';
+  };
+
+  const revealBodyStyle = (
+    entered: boolean,
+    wordCount: number,
+    enableAnim: boolean
+  ): React.CSSProperties | undefined => {
+    if (!enableAnim || reducedMotion || !entered) return undefined;
+    return { animationDelay: `${Math.min(540, wordCount * 60 + 80)}ms` };
+  };
+
   const renderIndustryPanelContent = (
     canFocus: boolean,
     showStaticArchTabs: boolean,
-    omitRepeatedHeader: boolean = false
+    animateMotion: boolean = false
   ) => {
     const headingText =
       selectedRole === 'FOUNDER'
@@ -749,39 +1149,31 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           : LANDING_INDUSTRIES.neutralSub;
 
     return (
-      <div className="nv-industries-card">
-        {!omitRepeatedHeader ? (
-          <div className="nv-industries-card-header">
-            <div>
-              <p className="nv-industries-disclaimer">{LANDING_INDUSTRIES.disclaimer}</p>
-              <h2
-                id="industries-heading"
-                ref={!showStaticArchTabs ? industriesHeadingRef : undefined}
-                tabIndex={-1}
-                className="nv-industries-heading"
-              >
-                {headingText}
-              </h2>
-              <p className="nv-industries-sub">{subText}</p>
-            </div>
-            {selectedRole && (
-              <button
-                type="button"
-                tabIndex={canFocus ? undefined : -1}
-                className="nv-industries-cta"
-                onClick={() => handleScrollToSection('request-conversation')}
-              >
-                {selectedRole === 'FOUNDER'
-                  ? 'Request a founder conversation'
-                  : 'Request an investor conversation'}
-              </button>
-            )}
+      <div className="nv-industries-card nv-smoked-glass">
+        <div className="nv-industries-card-header">
+          <div>
+            <p className="nv-industries-disclaimer">{LANDING_INDUSTRIES.disclaimer}</p>
+            <EditorialHeading
+              as="h2"
+              id="industries-heading"
+              headingRef={!showStaticArchTabs ? industriesHeadingRef : undefined}
+              tabIndex={-1}
+              className="nv-industries-heading"
+              text={headingText}
+              isVisible={animateMotion ? industriesVisible : true}
+              reducedMotion={!animateMotion || reducedMotion}
+              blurInOnEnter={animateMotion}
+              flipOnChange={animateMotion}
+              onWordsCount={setIndustriesWordCount}
+            />
+            <p
+              className={`nv-industries-sub ${revealBodyClass(enteredPanels.ind, animateMotion)}`.trim()}
+              style={revealBodyStyle(enteredPanels.ind, industriesWordCount, animateMotion)}
+            >
+              {subText}
+            </p>
           </div>
-        ) : (
-          <p className="nv-industries-disclaimer" style={{ marginBottom: '12px' }}>
-            {LANDING_INDUSTRIES.disclaimer}
-          </p>
-        )}
+        </div>
 
         {showStaticArchTabs && (
           <div className="nv-industry-tabstrip" role="tablist" aria-label="Industries">
@@ -809,7 +1201,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           id="nv-industry-tabpanel"
           role="tabpanel"
           aria-label={activeIndustryObj.label}
-          className="nv-industry-detail-grid"
+          className={`nv-industry-detail-grid ${revealBodyClass(enteredPanels.ind, animateMotion)}`.trim()}
+          style={revealBodyStyle(enteredPanels.ind, industriesWordCount, animateMotion)}
         >
           <div className="nv-industry-example-col">
             <span className="nv-industry-badge">{activeIndustryObj.label}</span>
@@ -828,32 +1221,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             </div>
           ) : (
             <div className="nv-industry-neutral-questions">
-              <div className="nv-industry-neutral-q-box">
+              <div className="nv-industry-neutral-q-col">
                 <span className="nv-industry-q-label">For founders</span>
                 <p className="nv-industry-question-sm">{activeIndustryObj.founderQuestion}</p>
               </div>
-              <div className="nv-industry-neutral-q-box">
+              <div className="nv-industry-neutral-q-col">
                 <span className="nv-industry-q-label">For investors</span>
                 <p className="nv-industry-question-sm">{activeIndustryObj.investorQuestion}</p>
-              </div>
-              <div className="nv-industry-neutral-unlock">
-                <span>Choose a perspective to view how we work through the details:</span>
-                <div className="nv-neutral-role-actions">
-                  <button
-                    type="button"
-                    className="nv-mini-role-btn"
-                    onClick={() => handleSelectRole('FOUNDER', 'industries')}
-                  >
-                    {LANDING_HERO_COPY.founderOption}
-                  </button>
-                  <button
-                    type="button"
-                    className="nv-mini-role-btn"
-                    onClick={() => handleSelectRole('INVESTOR', 'industries')}
-                  >
-                    {LANDING_HERO_COPY.investorOption}
-                  </button>
-                </div>
               </div>
             </div>
           )}
@@ -862,194 +1236,253 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     );
   };
 
-  const heroInner = (isHidden: boolean) => (
+  const heroInner = (animateHero: boolean) => (
     <div className="nv-hero-copy">
       <h1 className="nv-hero-headline">
-        <span className="nv-hero-line">{LANDING_HERO_COPY.headlineLead}</span>
-        <em className="nv-hero-line nv-hero-headline-italic">
+        <span
+          className={`nv-hero-line ${animateHero && !reducedMotion ? 'nv-hero-line-first' : ''}`.trim()}
+        >
+          {LANDING_HERO_COPY.headlineLead}
+        </span>
+        <em
+          className={`nv-hero-line nv-hero-headline-italic ${animateHero && !reducedMotion ? 'is-dia-sweep' : ''}`.trim()}
+        >
           {LANDING_HERO_COPY.headlineItalic}
         </em>
       </h1>
       <p className="nv-hero-sub">{LANDING_HERO_COPY.subtitle}</p>
-
-      <div className="nv-hero-selector-block">
-        <span className="nv-hero-prompt">{LANDING_HERO_COPY.selectorPrompt}</span>
-        <div className="nv-role-selector" role="group" aria-label="Choose your role">
-          <button
-            type="button"
-            tabIndex={isHidden ? -1 : undefined}
-            aria-pressed={selectedRole === 'FOUNDER'}
-            className={`nv-role-btn ${selectedRole === 'FOUNDER' ? 'is-selected' : ''}`}
-            onClick={() => handleSelectRole('FOUNDER', 'hero')}
-          >
-            {LANDING_HERO_COPY.founderOption}
-          </button>
-          <button
-            type="button"
-            tabIndex={isHidden ? -1 : undefined}
-            aria-pressed={selectedRole === 'INVESTOR'}
-            className={`nv-role-btn ${selectedRole === 'INVESTOR' ? 'is-selected' : ''}`}
-            onClick={() => handleSelectRole('INVESTOR', 'hero')}
-          >
-            {LANDING_HERO_COPY.investorOption}
-          </button>
-        </div>
-        <button
-          type="button"
-          tabIndex={isHidden ? -1 : undefined}
-          className="nv-hero-fallback-link"
-          onClick={() => handleScrollToSection('how-it-works')}
-        >
-          {LANDING_HERO_COPY.fallbackLink} &darr;
-        </button>
-      </div>
     </div>
   );
 
-  const openingCardContent = (canFocus: boolean) => (
-    <div className="nv-opening-card">
-      <div className="nv-opening-role-row" role="group" aria-label="Perspective selector">
-        <button
-          type="button"
+  const renderRoleStarButtons = (
+    canFocus: boolean,
+    origin: 'opening' | 'how-it-works',
+    includeNotSure: boolean
+  ) => (
+    <div className="nv-opening-choice-block">
+      <span className="nv-section-eyebrow">Choose your view</span>
+      <div className="nv-opening-choice-row" role="group" aria-label="Choose your view">
+        <StarBorder
+          color="#C6A56B"
+          trailColor="#C6A56B"
+          stars={1}
+          duration={6}
+          thickness={1.25}
+          radius={6}
+          trailLength={0.35}
+          glow={0.5}
+          sparkle={false}
+          hover="lap"
+          clickPulse={true}
+          theme="dark"
+          backgroundColor="rgba(16,25,35,0.75)"
+          textColor="#F3F0E9"
+          borderColor="rgba(198,165,107,0.35)"
+          isSelected={selectedRole === 'FOUNDER'}
+          shinyLabel={!hasChosenAnyRole}
+          label="Founder"
           tabIndex={canFocus ? undefined : -1}
           aria-pressed={selectedRole === 'FOUNDER'}
-          className={`nv-mini-role-btn ${selectedRole === 'FOUNDER' ? 'is-active' : ''}`}
-          onClick={() => handleSelectRole('FOUNDER', 'opening')}
+          onClick={() => handleSelectRole('FOUNDER', origin)}
         >
-          {LANDING_HERO_COPY.founderOption}
-        </button>
-        <button
-          type="button"
+          Founder
+        </StarBorder>
+        <StarBorder
+          color="#C6A56B"
+          trailColor="#C6A56B"
+          stars={1}
+          duration={6}
+          thickness={1.25}
+          radius={6}
+          trailLength={0.35}
+          glow={0.5}
+          sparkle={false}
+          hover="lap"
+          clickPulse={true}
+          theme="dark"
+          backgroundColor="rgba(16,25,35,0.75)"
+          textColor="#F3F0E9"
+          borderColor="rgba(198,165,107,0.35)"
+          isSelected={selectedRole === 'INVESTOR'}
+          shinyLabel={!hasChosenAnyRole}
+          label="Investor"
           tabIndex={canFocus ? undefined : -1}
           aria-pressed={selectedRole === 'INVESTOR'}
-          className={`nv-mini-role-btn ${selectedRole === 'INVESTOR' ? 'is-active' : ''}`}
-          onClick={() => handleSelectRole('INVESTOR', 'opening')}
+          onClick={() => handleSelectRole('INVESTOR', origin)}
         >
-          {LANDING_HERO_COPY.investorOption}
-        </button>
-      </div>
-
-      {openingRoleCopy ? (
-        <>
-          <h2
-            id="opening-question-heading"
-            ref={openingHeadingRef}
-            tabIndex={-1}
-            className="nv-opening-heading"
-          >
-            {openingRoleCopy.heading}
-          </h2>
-          {openingRoleCopy.paragraphs.map((p, idx) => (
-            <p key={idx} className="nv-opening-body">
-              {p}
-            </p>
-          ))}
-          <div className="nv-opening-actions">
-            <button
-              type="button"
-              tabIndex={canFocus ? undefined : -1}
-              className="nv-opening-cta"
-              onClick={() => handleScrollToSection('request-conversation')}
-            >
-              {openingRoleCopy.ctaLabel}
-            </button>
-            <button
-              type="button"
-              tabIndex={canFocus ? undefined : -1}
-              className="nv-opening-secondary"
-              onClick={() => handleScrollToSection('how-it-works')}
-            >
-              {LANDING_HERO_COPY.fallbackLink} &darr;
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <h2
-            id="opening-question-heading"
-            ref={openingHeadingRef}
-            tabIndex={-1}
-            className="nv-opening-heading"
-          >
-            {LANDING_OPENING_COPY.neutral.heading}
-          </h2>
-          <p className="nv-opening-body">{LANDING_OPENING_COPY.neutral.body}</p>
-          <div className="nv-opening-actions">
-            <button
-              type="button"
-              tabIndex={canFocus ? undefined : -1}
-              className="nv-opening-secondary"
-              onClick={() => handleScrollToSection('how-it-works')}
-            >
-              {LANDING_OPENING_COPY.neutral.fallbackLink} &darr;
-            </button>
-          </div>
-        </>
-      )}
-
-      <p className="nv-illustration-note">{LANDING_OPENING_COPY.illustrationCaption}</p>
-    </div>
-  );
-
-  const howItWorksCardContent = (canFocus: boolean) =>
-    howItWorksRoleCopy ? (
-      <div className="nv-howitworks-card">
-        <span className="nv-section-eyebrow">
-          {selectedRole === 'FOUNDER' ? 'For Founders' : 'For Investors'} · How it works
-        </span>
-        <h2
-          id="how-it-works-heading"
-          ref={howItWorksHeadingRef}
-          tabIndex={-1}
-          className="nv-howitworks-heading"
-        >
-          {howItWorksRoleCopy.heading}
-        </h2>
-        <ol className="nv-steps-list">
-          {howItWorksRoleCopy.steps.map((step) => (
-            <li key={step.number} className="nv-step-item">
-              <span className="nv-step-num" aria-hidden="true">
-                {step.number}
-              </span>
-              <div>
-                <h3 className="nv-step-title">{step.title}</h3>
-                <p className="nv-step-body">{step.body}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-        <div className="nv-howitworks-footer">
+          Investor
+        </StarBorder>
+        {includeNotSure && (
           <button
             type="button"
             tabIndex={canFocus ? undefined : -1}
-            className="nv-opening-secondary"
+            aria-pressed={selectedRole === null}
+            className={`nv-not-sure-btn ${selectedRole === null ? 'is-active' : ''}`}
+            onClick={() => handleSelectRole(null, 'opening')}
+          >
+            Not sure yet
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const openingCardContent = (canFocus: boolean, animateMotion: boolean) => {
+    const headingText = openingRoleCopy
+      ? openingRoleCopy.heading
+      : LANDING_OPENING_COPY.neutral.heading;
+
+    return (
+      <div className="nv-opening-card nv-smoked-glass">
+        {openingRoleCopy && (
+          <span className="nv-section-eyebrow">
+            {selectedRole === 'FOUNDER' ? 'For Founders' : 'For Investors'}
+          </span>
+        )}
+        <EditorialHeading
+          as="h2"
+          id="opening-question-heading"
+          headingRef={openingHeadingRef}
+          tabIndex={-1}
+          className="nv-opening-heading"
+          text={headingText}
+          isVisible={animateMotion ? openingVisible : true}
+          reducedMotion={!animateMotion || reducedMotion}
+          blurInOnEnter={animateMotion}
+          flipOnChange={animateMotion}
+          onWordsCount={setOpeningWordCount}
+        />
+
+        <div
+          className={revealBodyClass(enteredPanels.open, animateMotion)}
+          style={revealBodyStyle(enteredPanels.open, openingWordCount, animateMotion)}
+        >
+          {openingRoleCopy ? (
+            openingRoleCopy.paragraphs.map((p, idx) => (
+              <p key={idx} className="nv-opening-body">
+                {p}
+              </p>
+            ))
+          ) : (
+            <p className="nv-opening-body">{LANDING_OPENING_COPY.neutral.body}</p>
+          )}
+
+          {renderRoleStarButtons(canFocus, 'opening', true)}
+
+          <div className="nv-opening-actions">
+            {openingRoleCopy && (
+              <button
+                type="button"
+                tabIndex={canFocus ? undefined : -1}
+                className="nv-opening-cta nv-btn-primary-light nv-btn-shine-hover"
+                onClick={() => handleScrollToSection('request-conversation')}
+              >
+                <span className="nv-btn-label">{openingRoleCopy.ctaLabel}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              tabIndex={canFocus ? undefined : -1}
+              className="nv-opening-howitworks-link"
+              onClick={() => handleScrollToSection('how-it-works')}
+            >
+              {openingRoleCopy
+                ? LANDING_HERO_COPY.fallbackLink
+                : LANDING_OPENING_COPY.neutral.fallbackLink}{' '}
+              &darr;
+            </button>
+          </div>
+          <p className="nv-illustration-note">{LANDING_OPENING_COPY.illustrationCaption}</p>
+        </div>
+      </div>
+    );
+  };
+
+  const howItWorksCardContent = (canFocus: boolean, animateMotion: boolean) =>
+    howItWorksRoleCopy ? (
+      <div className="nv-howitworks-card nv-smoked-glass">
+        <span className="nv-section-eyebrow">
+          {selectedRole === 'FOUNDER' ? 'For Founders' : 'For Investors'} · How it works
+        </span>
+        <EditorialHeading
+          as="h2"
+          id="how-it-works-heading"
+          headingRef={howItWorksHeadingRef}
+          tabIndex={-1}
+          className="nv-howitworks-heading"
+          text={howItWorksRoleCopy.heading}
+          isVisible={animateMotion ? howItWorksVisible : true}
+          reducedMotion={!animateMotion || reducedMotion}
+          blurInOnEnter={animateMotion}
+          flipOnChange={animateMotion}
+          onWordsCount={setHowWordCount}
+        />
+        <div
+          className={revealBodyClass(enteredPanels.how, animateMotion)}
+          style={revealBodyStyle(enteredPanels.how, howWordCount, animateMotion)}
+        >
+          <ol className="nv-steps-list">
+            {howItWorksRoleCopy.steps.map((step) => (
+              <li key={step.number} className="nv-step-item">
+                <span className="nv-step-num" aria-hidden="true">
+                  {step.number}
+                </span>
+                <div>
+                  <h3 className="nv-step-title">{step.title}</h3>
+                  <p className="nv-step-body">{step.body}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div className="nv-howitworks-footer">
+            <button
+              type="button"
+              tabIndex={canFocus ? undefined : -1}
+              className="nv-opening-secondary nv-btn-secondary-rise nv-btn-secondary-on-dark"
+              onClick={() => handleScrollToSection('industries')}
+            >
+              <span className="nv-btn-rise-label">Explore industries</span>
+              <span className="nv-btn-rise-arrow" aria-hidden="true">
+                &darr;
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null;
+
+  const neutralHowItWorksCardContent = (canFocus: boolean, animateMotion: boolean) => (
+    <div className="nv-neutral-how-card nv-smoked-glass">
+      <span className="nv-section-eyebrow">Overview · Neutral view</span>
+      <EditorialHeading
+        as="h2"
+        id="how-it-works-heading"
+        headingRef={neutralHowItWorksHeadingRef}
+        tabIndex={-1}
+        className="nv-howitworks-heading"
+        text={LANDING_HOW_IT_WORKS.neutral.heading}
+        isVisible={animateMotion ? neutralHowItWorksVisible : true}
+        reducedMotion={!animateMotion || reducedMotion}
+        blurInOnEnter={animateMotion}
+        flipOnChange={animateMotion}
+        onWordsCount={setNeutralHowWordCount}
+      />
+      <div
+        className={revealBodyClass(enteredPanels.neutralHow, animateMotion)}
+        style={revealBodyStyle(enteredPanels.neutralHow, neutralHowWordCount, animateMotion)}
+      >
+        <p className="nv-opening-body">{LANDING_HOW_IT_WORKS.neutral.body}</p>
+        {renderRoleStarButtons(canFocus, 'how-it-works', false)}
+        <div className="nv-opening-actions">
+          <button
+            type="button"
+            tabIndex={canFocus ? undefined : -1}
+            className="nv-opening-howitworks-link"
             onClick={() => handleScrollToSection('industries')}
           >
             Explore industries &darr;
           </button>
         </div>
-      </div>
-    ) : null;
-
-  const neutralHowItWorksCard = (
-    <div className="nv-neutral-card">
-      <h2 className="nv-anchor-heading">{LANDING_HOW_IT_WORKS.neutral.heading}</h2>
-      <p className="nv-anchor-copy">{LANDING_HOW_IT_WORKS.neutral.body}</p>
-      <div className="nv-neutral-role-actions" style={{ marginTop: '16px' }}>
-        <button
-          type="button"
-          className="nv-mini-role-btn is-light"
-          onClick={() => handleSelectRole('FOUNDER', 'how-it-works')}
-        >
-          {LANDING_HERO_COPY.founderOption}
-        </button>
-        <button
-          type="button"
-          className="nv-mini-role-btn is-light"
-          onClick={() => handleSelectRole('INVESTOR', 'how-it-works')}
-        >
-          {LANDING_HERO_COPY.investorOption}
-        </button>
       </div>
     </div>
   );
@@ -1059,24 +1492,24 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       ? `${baseUrl}/scene3-founder/poster.webp`
       : selectedRole === 'INVESTOR'
         ? `${baseUrl}/scene3-investor/poster.webp`
-        : `${baseUrl}/scene1/poster-gallery.webp`;
+        : `${baseUrl}/scene2/poster.webp`;
 
   const staticScene4Poster =
     selectedRole === 'FOUNDER'
       ? `${baseUrl}/scene4-founder/poster.webp`
       : selectedRole === 'INVESTOR'
         ? `${baseUrl}/scene4-investor/poster.webp`
-        : `${baseUrl}/scene1/poster-gallery.webp`;
+        : `${baseUrl}/scene-closing/desktop/frame_0001.webp`;
 
-  // Reading-order flow below the pinned 4:3 mobile cinema band (no text over video, no duplicate posters)
+  // Reading-order flow below the pinned 4:3 mobile cinema band (both Role and Neutral stay inside cinema)
   const mobileBandFlowContent = (
     <div className="nv-mobile-flow-stack">
       <section
         id="hero-scene"
         className="nv-mobile-flow-hero nv-mobile-scroll-target"
-        aria-label="Nivesha introduction"
+        aria-label="Ottobon Ventures introduction"
       >
-        <div className="nv-hero-overlay nv-hero-static-panel">{heroInner(false)}</div>
+        <div className="nv-hero-overlay nv-hero-static-panel">{heroInner(true)}</div>
       </section>
 
       <section
@@ -1085,67 +1518,63 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         className="nv-opening-overlay nv-opening-static-panel is-visible nv-mobile-scroll-target"
         aria-labelledby="opening-question-heading"
       >
-        {openingCardContent(true)}
+        {openingCardContent(true, false)}
       </section>
 
-      {selectedRole && howItWorksRoleCopy && (
-        <section
-          id="how-it-works"
-          className="nv-static-band nv-mobile-howitworks nv-mobile-scroll-target"
-          aria-labelledby="how-it-works-heading"
-        >
-          <div className="nv-static-panel-wrap">{howItWorksCardContent(true)}</div>
-        </section>
-      )}
+      <section
+        id="how-it-works"
+        className="nv-static-band nv-mobile-howitworks nv-mobile-scroll-target"
+        aria-labelledby="how-it-works-heading"
+      >
+        <div className="nv-static-panel-wrap">
+          {howItWorksRoleCopy
+            ? howItWorksCardContent(true, false)
+            : neutralHowItWorksCardContent(true, false)}
+        </div>
+      </section>
 
-      {selectedRole && (
-        <section
-          id="industries"
-          className="nv-static-band nv-band-ivory nv-mobile-industries-band nv-mobile-scroll-target"
-          aria-labelledby="industries-heading"
-        >
-          <div className="nv-static-panel-wrap nv-industries-static-wrap">
-            {renderIndustryPanelContent(true, true, false)}
-          </div>
-        </section>
-      )}
+      <section
+        id="industries"
+        className="nv-static-band nv-band-ivory nv-mobile-industries-band nv-mobile-scroll-target"
+        aria-labelledby="industries-heading"
+      >
+        <div className="nv-static-panel-wrap nv-industries-static-wrap">
+          {renderIndustryPanelContent(true, true, false)}
+        </div>
+      </section>
 
-      {selectedRole && (
-        <section
-          id="confidentiality"
-          className="nv-static-band nv-mobile-confidentiality nv-mobile-scroll-target"
-          aria-labelledby="confidentiality-heading-mobile"
-        >
-          <div className="nv-static-panel-wrap">
-            <div className="nv-disclosure-card">
-              <span className="nv-section-eyebrow">
-                {selectedRole === 'FOUNDER' ? 'For Founders' : 'For Investors'} ·{' '}
-                {LANDING_DISCLOSURE_COPY.eyebrow}
-              </span>
-              <h2 id="confidentiality-heading-mobile" className="nv-howitworks-heading">
-                {confidentialityRoleCopy.heading}
-              </h2>
-              <p className="nv-disclosure-body">{confidentialityRoleCopy.body}</p>
-              <p className="nv-disclosure-trust">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
-              <p className="nv-disclosure-service">{LANDING_DISCLOSURE_COPY.serviceStatement}</p>
-            </div>
+      <section
+        id="confidentiality"
+        className="nv-static-band nv-band-navy nv-mobile-confidentiality nv-mobile-scroll-target"
+        aria-labelledby="confidentiality-heading-mobile"
+      >
+        <div className="nv-static-panel-wrap">
+          <div className="nv-disclosure-editorial is-dark">
+            <span className="nv-section-eyebrow">
+              {selectedRole ? (selectedRole === 'FOUNDER' ? 'For Founders · ' : 'For Investors · ') : ''}
+              {LANDING_DISCLOSURE_COPY.eyebrow}
+            </span>
+            <h2 id="confidentiality-heading-mobile" className="nv-anchor-heading is-light">
+              {confidentialityRoleCopy.heading}
+            </h2>
+            <p className="nv-disclosure-body is-light">{confidentialityRoleCopy.body}</p>
+            <p className="nv-disclosure-trust is-light">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
+            <p className="nv-disclosure-service is-light">
+              {LANDING_DISCLOSURE_COPY.serviceStatement}
+            </p>
           </div>
-        </section>
-      )}
+        </div>
+      </section>
 
-      {selectedRole && (
-        <section
-          id="mutual-interest"
-          className="nv-static-band nv-mobile-mutual nv-mobile-scroll-target"
-          aria-label="Handshake moment"
-        >
-          <div className="nv-static-panel-wrap">
-            <div className="nv-disclosure-card nv-handshake-card">
-              <p className="nv-handshake-caption">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
-            </div>
-          </div>
-        </section>
-      )}
+      <section
+        id="mutual-interest"
+        className="nv-static-band nv-mobile-mutual nv-mobile-scroll-target"
+        aria-label="Handshake moment"
+      >
+        <div className="nv-static-panel-wrap">
+          <p className="nv-handshake-caption">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
+        </div>
+      </section>
     </div>
   );
 
@@ -1154,10 +1583,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <section
         id="hero-scene"
         className="nv-static-scene nv-scene1-static"
-        aria-label="Nivesha introduction"
+        aria-label="Ottobon Ventures introduction"
       >
         <img
-          src={`${baseUrl}/scene1/poster-mobile.webp`}
+          src={
+            stageDims.w >= 768 || (stageDims.w === 0 && typeof window !== 'undefined' && window.innerWidth >= 768)
+              ? `${baseUrl}/scene1/desktop/frame_0001.webp`
+              : `${baseUrl}/scene1/poster-mobile.webp`
+          }
           alt="A founder in cream and an investor in navy standing on opposite sides of an open navy book leading into a sunlit stone gallery"
           className="nv-cine-poster"
           loading="eager"
@@ -1180,27 +1613,29 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           decoding="async"
         />
         <div ref={openingPanelRef} className="nv-opening-overlay nv-opening-static-panel is-visible">
-          {openingCardContent(true)}
+          {openingCardContent(true, false)}
         </div>
       </section>
 
       <section id="how-it-works" className="nv-static-scene nv-scene3-static">
-        {selectedRole && (
-          <img
-            src={staticScene3Poster}
-            alt={
-              selectedRole === 'FOUNDER'
-                ? 'Founder looking ahead toward the stone gallery arches'
-                : 'Investor looking toward the gallery of businesses'
-            }
-            className="nv-cine-poster"
-            loading="lazy"
-            decoding="async"
-          />
-        )}
-        <div className="nv-static-band">
+        <img
+          src={staticScene3Poster}
+          alt={
+            selectedRole === 'FOUNDER'
+              ? 'Founder looking ahead toward the stone gallery arches'
+              : selectedRole === 'INVESTOR'
+                ? 'Investor looking toward the gallery of businesses'
+                : 'Founder and investor speaking in the stone gallery'
+          }
+          className="nv-cine-poster"
+          loading="lazy"
+          decoding="async"
+        />
+        <div className="nv-static-band nv-band-navy">
           <div className="nv-static-panel-wrap">
-            {howItWorksRoleCopy ? howItWorksCardContent(true) : neutralHowItWorksCard}
+            {howItWorksRoleCopy
+              ? howItWorksCardContent(true, false)
+              : neutralHowItWorksCardContent(true, false)}
           </div>
         </div>
       </section>
@@ -1208,18 +1643,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <section id="industries" className="nv-static-scene nv-scene4-static">
         <img
           src={staticScene4Poster}
-          alt={
-            selectedRole
-              ? 'Four stone gallery arches showing Film production, Manufacturing, Real estate and construction, and Technology startups'
-              : 'Sunlit architectural gallery corridor'
-          }
+          alt="Four stone gallery arches showing Film production, Manufacturing, Construction, and Technology startups"
           className="nv-cine-poster"
           loading="lazy"
           decoding="async"
         />
         <div className="nv-static-band nv-band-ivory">
           <div className="nv-static-panel-wrap nv-industries-static-wrap">
-            {renderIndustryPanelContent(true, true)}
+            {renderIndustryPanelContent(true, true, false)}
           </div>
         </div>
       </section>
@@ -1231,19 +1662,20 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       >
         <img
           src={`${baseUrl}/scene-closing/poster-meeting.webp`}
-          alt="A founder in cream and an investor in navy seated opposite each other across the open Nivesha book containing the four architectural arches"
+          alt="A founder in cream and an investor in navy seated opposite each other across the open Ottobon book containing the four architectural arches"
           className="nv-cine-poster"
           loading="lazy"
           decoding="async"
         />
         <div className="nv-static-band nv-band-navy">
           <div className="nv-static-panel-wrap">
-            <div className="nv-disclosure-static-dark">
+            <div className="nv-disclosure-editorial is-dark">
               <span className="nv-section-eyebrow">{LANDING_DISCLOSURE_COPY.eyebrow}</span>
               <h2 id="confidentiality-heading-static" className="nv-anchor-heading is-light">
                 {confidentialityRoleCopy.heading}
               </h2>
               <p className="nv-anchor-copy is-light">{confidentialityRoleCopy.body}</p>
+              <p className="nv-disclosure-trust is-light">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
               <p className="nv-disclosure-service is-light">
                 {LANDING_DISCLOSURE_COPY.serviceStatement}
               </p>
@@ -1259,7 +1691,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       >
         <img
           src={`${baseUrl}/scene-closing/poster-handshake.webp`}
-          alt="Founder and investor shaking hands warmly across the open Nivesha book"
+          alt="Founder and investor shaking hands warmly across the open Ottobon book"
           className="nv-cine-poster"
           loading="lazy"
           decoding="async"
@@ -1296,73 +1728,44 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         </div>
       )}
 
-      {selectedRole && (
-        <div className="nv-perspective-bar" role="region" aria-label="Selected perspective">
-          <div className="nv-perspective-bar-inner">
-            <span className="nv-perspective-status">
-              <span className="nv-perspective-prefix">Perspective: </span>
-              <strong>{selectedRole === 'FOUNDER' ? 'Founder' : 'Investor'}</strong>
-            </span>
-            <div className="nv-perspective-actions" role="group" aria-label="Switch perspective">
-              <button
-                ref={roleBarBtnRef}
-                type="button"
-                aria-pressed={selectedRole === 'FOUNDER'}
-                className={`nv-perspective-btn ${selectedRole === 'FOUNDER' ? 'is-active' : ''}`}
-                onClick={() => handleSelectRole('FOUNDER', 'bar')}
-              >
-                I’m a Founder
-              </button>
-              <button
-                ref={barInvestorBtnRef}
-                type="button"
-                aria-pressed={selectedRole === 'INVESTOR'}
-                className={`nv-perspective-btn ${selectedRole === 'INVESTOR' ? 'is-active' : ''}`}
-                onClick={() => handleSelectRole('INVESTOR', 'bar')}
-              >
-                I’m an Investor
-              </button>
-              <button
-                type="button"
-                className="nv-perspective-reset"
-                onClick={() => handleSelectRole(null, 'bar')}
-              >
-                View neutral
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ── CONTINUOUS SINGLE-CAMERA STAGE (Desktop fullscreen OR Mobile 4:3 Cinema Band) ── */}
-      <section id="story-stage" aria-label="Nivesha walkthrough">
+      <section id="story-stage" aria-label="Ottobon Ventures walkthrough">
         <CinematicFrameSequence
           segments={storySegments}
           sourceWidth={1920}
           sourceHeight={1080}
           desktopPosterFile="poster-open-book.webp"
           mobilePosterFile="poster-mobile.webp"
-          alt="A continuous architectural passage from the open Nivesha book through founder-investor conversation to four industry arches"
+          alt="A continuous architectural passage from the open Ottobon book through founder-investor conversation to four industry arches"
           shouldLoad={true}
           holdStart={holdStart}
           holdEnd={holdEnd}
           timelineWaypoints={desktopWaypoints}
           enableDesktopBookFit={useBookStageOverlay}
-          fitBookStartGlobalFrame={700}
-          fitBookEndGlobalFrame={754}
+          fitBookStartGlobalFrame={fitBookStartGlobalFrame}
+          fitBookEndGlobalFrame={fitBookEndGlobalFrame}
           focalX={0.5}
-          focalY={0.8}
+          focalY={0.72}
           containerRef={storyTrackRef}
           onProgressChange={handleStoryProgress}
-          stageClassName="nv-story-stage"
-          trackClassName={`nv-story-track ${selectedRole ? 'is-role-active' : ''}`.trim()}
+          onFramesChanging={setIsFramesChanging}
+          stageClassName={`nv-story-stage ${isFramesChanging ? 'is-frames-changing' : ''}`.trim()}
+          trackClassName={`nv-story-track ${selectedRole ? 'is-role-active' : 'is-neutral-active'}`.trim()}
           backdropColor="#08111f"
-          mobileSectionIds={mobileSectionIds}
-          resolveMobileFrame={selectedRole !== null ? resolveRoleMobileClosingFrame : undefined}
+          resolveMobileFrame={isMobileBand ? resolveMobileFrame : undefined}
           onMobileBandReleaseChange={setMobileBandReleased}
           mobileBandChildren={mobileBandFlowContent}
           staticFallback={staticFallbackLayout}
         >
+          {/* Quiet navy fade veil between neutral Scene 02 end and closing-master arches */}
+          {neutralNavyVeilOpacity > 0 && (
+            <div
+              aria-hidden="true"
+              className="nv-neutral-navy-veil"
+              style={{ opacity: neutralNavyVeilOpacity }}
+            />
+          )}
+
           {/* Desktop overlays (hidden on mobile-band / static) */}
           <div
             aria-hidden="true"
@@ -1377,7 +1780,16 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             style={{ opacity: heroCopyOpacity }}
             aria-hidden={heroHidden}
           >
-            {heroInner(heroHidden)}
+            {heroInner(true)}
+          </div>
+
+          <div
+            className={`nv-scroll-cue ${heroHidden || isScrollCueHidden ? 'is-dismissed' : ''}`}
+            style={{ opacity: isScrollCueHidden ? 0 : heroCopyOpacity }}
+            aria-hidden={heroHidden || isScrollCueHidden}
+          >
+            <span className="nv-scroll-cue-line" aria-hidden="true" />
+            <span className="nv-scroll-cue-caption">Scroll down</span>
           </div>
 
           <div
@@ -1386,95 +1798,107 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             className={`nv-opening-overlay ${openingVisible ? 'is-visible' : 'is-pending'}`}
             aria-hidden={!openingVisible}
           >
-            {openingCardContent(openingVisible)}
+            {openingCardContent(openingVisible, true)}
           </div>
 
-          {selectedRole && (
+          {selectedRole ? (
             <div
               id="how-it-works-stage"
               ref={howItWorksPanelRef}
               className={`nv-howitworks-overlay ${selectedRole === 'FOUNDER' ? 'is-side-right' : 'is-side-left'} ${howItWorksVisible ? 'is-visible' : 'is-pending'}`}
               aria-hidden={!howItWorksVisible}
             >
-              {howItWorksCardContent(howItWorksVisible)}
+              {howItWorksCardContent(howItWorksVisible, true)}
+            </div>
+          ) : (
+            <div
+              id="neutral-how-it-works-stage"
+              ref={neutralHowItWorksPanelRef}
+              className={`nv-opening-overlay nv-neutral-how-overlay ${neutralHowItWorksVisible ? 'is-visible' : 'is-pending'}`}
+              aria-hidden={!neutralHowItWorksVisible}
+            >
+              {neutralHowItWorksCardContent(neutralHowItWorksVisible, true)}
             </div>
           )}
 
-          {selectedRole && (
-            <div
-              id="industries-stage"
-              ref={industriesPanelRef}
-              className={`nv-industries-overlay ${industriesVisible ? 'is-visible' : 'is-pending'}`}
-              aria-hidden={!industriesVisible}
-            >
-              <div className="nv-arch-hotspot-layer" role="tablist" aria-label="Industries">
-                {LANDING_INDUSTRIES.items.map((item, idx) => {
-                  const isSelected = selectedIndustry === item.key;
-                  const leftPct = computeArchLeftPercent(
-                    ARCH_CENTER_X[item.key],
-                    stageDims.w,
-                    stageDims.h
-                  );
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      tabIndex={industriesVisible ? undefined : -1}
-                      style={{ left: `${leftPct.toFixed(2)}%` }}
-                      className={`nv-arch-hotspot-btn ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => setSelectedIndustry(item.key)}
-                      onKeyDown={(e) => handleIndustryKeyDown(e, idx)}
-                    >
-                      <span className="nv-arch-num" aria-hidden="true">
-                        {idx + 1}
-                      </span>
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="nv-industries-dock">
-                {renderIndustryPanelContent(industriesVisible, false)}
-              </div>
+          <div
+            id="industries-stage"
+            ref={industriesPanelRef}
+            className={`nv-industries-overlay ${industriesVisible ? 'is-visible' : 'is-pending'}`}
+            aria-hidden={!industriesVisible}
+          >
+            <div className="nv-arch-hotspot-layer" role="tablist" aria-label="Industries">
+              {LANDING_INDUSTRIES.items.map((item, idx) => {
+                const isSelected = selectedIndustry === item.key;
+                const leftPct = computeArchLeftPercent(
+                  ARCH_CENTER_X[item.key],
+                  stageDims.w,
+                  stageDims.h
+                );
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    tabIndex={industriesVisible ? undefined : -1}
+                    style={{ left: `${leftPct.toFixed(2)}%` }}
+                    className={`nv-arch-hotspot-btn ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => setSelectedIndustry(item.key)}
+                    onKeyDown={(e) => handleIndustryKeyDown(e, idx)}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
             </div>
-          )}
 
-          {selectedRole && (
+            <div className="nv-industries-dock">
+              {renderIndustryPanelContent(industriesVisible, false, true)}
+            </div>
+          </div>
+
+          <div
+            id="confidentiality-stage"
+            ref={confidentialityPanelRef}
+            className={`nv-confidentiality-overlay ${confidentialityVisible ? 'is-visible' : 'is-pending'}`}
+            style={{ opacity: confidentialityOverlayOpacity }}
+            aria-hidden={!confidentialityVisible}
+          >
+            <div className="nv-confidentiality-wall">
+              <span className="nv-confidentiality-eyebrow">
+                {LANDING_DISCLOSURE_COPY.eyebrow}
+              </span>
+              <EditorialHeading
+                as="h2"
+                className="nv-confidentiality-heading"
+                text={confidentialityRoleCopy.heading}
+                isVisible={confidentialityVisible}
+                reducedMotion={reducedMotion}
+                blurInOnEnter={true}
+                flipOnChange={true}
+                onWordsCount={setConfidentialityWordCount}
+              />
+              <div className="nv-confidentiality-rule" aria-hidden="true" />
+            </div>
+
             <div
-              id="confidentiality-stage"
-              ref={confidentialityPanelRef}
-              className={`nv-confidentiality-overlay ${confidentialityVisible ? 'is-visible' : 'is-pending'}`}
-              style={{ opacity: confidentialityOverlayOpacity }}
-              aria-hidden={!confidentialityVisible}
+              className={`nv-confidentiality-lower nv-smoked-glass ${revealBodyClass(enteredPanels.conf, true)}`.trim()}
+              style={revealBodyStyle(enteredPanels.conf, confidentialityWordCount, true)}
             >
-              <div className="nv-confidentiality-wall">
-                <span className="nv-confidentiality-eyebrow">
-                  {LANDING_DISCLOSURE_COPY.eyebrow}
-                </span>
-                <h2 className="nv-confidentiality-heading">
-                  {confidentialityRoleCopy.heading}
-                </h2>
-                <div className="nv-confidentiality-rule" aria-hidden="true" />
-              </div>
-
-              <div className="nv-confidentiality-lower">
-                <div className="nv-confidentiality-lower-inner">
-                  <p className="nv-confidentiality-body">{confidentialityRoleCopy.body}</p>
-                  <div className="nv-confidentiality-meta">
-                    <p className="nv-confidentiality-trust">
-                      {LANDING_DISCLOSURE_COPY.trustStatement}
-                    </p>
-                    <p className="nv-confidentiality-service">
-                      {LANDING_DISCLOSURE_COPY.serviceStatement}
-                    </p>
-                  </div>
+              <div className="nv-confidentiality-lower-inner">
+                <p className="nv-confidentiality-body">{confidentialityRoleCopy.body}</p>
+                <div className="nv-confidentiality-meta">
+                  <p className="nv-confidentiality-trust">
+                    {LANDING_DISCLOSURE_COPY.trustStatement}
+                  </p>
+                  <p className="nv-confidentiality-service">
+                    {LANDING_DISCLOSURE_COPY.serviceStatement}
+                  </p>
                 </div>
               </div>
             </div>
-          )}
+          </div>
 
           {useBookStageOverlay && (
             <div
@@ -1491,142 +1915,24 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                 stageDims={stageDims}
                 baseUrl={baseUrl}
                 isInteractive={closingBookVisible}
+                isSettled={closingBookVisible && storyState.localFrame >= 247 && !isFramesChanging}
+                reducedMotion={reducedMotion}
                 headingRef={closingHeadingRef}
                 founderRoleRef={formFounderBtnRef}
                 investorRoleRef={formInvestorBtnRef}
               />
             </div>
           )}
+
+          {/* B3 Desktop Chapter Rail (>= 1180px only, hidden over Scene 06C book spread) */}
+          <ChapterRail
+            activeChapter={activeChapter}
+            isHidden={!useBookStageOverlay || closingBookVisible}
+            isDimmed={howItWorksVisible || neutralHowItWorksVisible || industriesVisible}
+            onSelectChapter={handleSelectChapter}
+          />
         </CinematicFrameSequence>
       </section>
-
-      {/* Mobile-Band: Neutral sections below Scene 01->02 (role-active uses mobileBandChildren above) */}
-      {isMobileBand && selectedRole === null && (
-        <>
-          <section id="how-it-works" className="nv-static-band nv-mobile-scroll-target">
-            <div className="nv-static-panel-wrap">{neutralHowItWorksCard}</div>
-          </section>
-
-          <section id="industries" className="nv-static-scene nv-scene4-static">
-            <img
-              src={staticScene4Poster}
-              alt="Sunlit architectural gallery corridor"
-              className="nv-cine-poster"
-              loading="lazy"
-              decoding="async"
-            />
-            <div className="nv-static-band nv-band-ivory">
-              <div className="nv-static-panel-wrap nv-industries-static-wrap">
-                {renderIndustryPanelContent(true, true, false)}
-              </div>
-            </div>
-          </section>
-
-          <section
-            id="confidentiality"
-            className="nv-static-band nv-band-navy nv-mobile-scroll-target"
-            aria-labelledby="confidentiality-heading-neutral-mobile"
-          >
-            <div className="nv-static-panel-wrap">
-              <div className="nv-disclosure-static-dark">
-                <span className="nv-section-eyebrow">{LANDING_DISCLOSURE_COPY.eyebrow}</span>
-                <h2
-                  id="confidentiality-heading-neutral-mobile"
-                  className="nv-anchor-heading is-light"
-                >
-                  {LANDING_DISCLOSURE_COPY.neutral.heading}
-                </h2>
-                <p className="nv-anchor-copy is-light">{LANDING_DISCLOSURE_COPY.neutral.body}</p>
-                <p className="nv-disclosure-trust is-light">
-                  {LANDING_DISCLOSURE_COPY.trustStatement}
-                </p>
-                <p className="nv-disclosure-service is-light">
-                  {LANDING_DISCLOSURE_COPY.serviceStatement}
-                </p>
-              </div>
-            </div>
-          </section>
-        </>
-      )}
-
-      {/* Desktop Neutral sections (below Scene 01->02) */}
-      {isDesktopScrub && selectedRole === null && (
-        <>
-          <section id="how-it-works" className="nv-stage2-neutral-band">
-            <div className="nv-neutral-split">
-              <div className="nv-neutral-media">
-                <img
-                  src={`${baseUrl}/scene1/poster-gallery.webp`}
-                  alt="Sunlit architectural gallery corridor"
-                  className="nv-neutral-gallery-img"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </div>
-              <div className="nv-neutral-copy">
-                <span className="nv-section-eyebrow">Overview · Neutral view</span>
-                <h2 className="nv-anchor-heading">{LANDING_HOW_IT_WORKS.neutral.heading}</h2>
-                <p className="nv-anchor-copy">{LANDING_HOW_IT_WORKS.neutral.body}</p>
-                <div className="nv-neutral-role-actions" style={{ marginTop: '18px' }}>
-                  <button
-                    type="button"
-                    className="nv-mini-role-btn is-light"
-                    onClick={() => handleSelectRole('FOUNDER', 'how-it-works')}
-                  >
-                    {LANDING_HERO_COPY.founderOption}
-                  </button>
-                  <button
-                    type="button"
-                    className="nv-mini-role-btn is-light"
-                    onClick={() => handleSelectRole('INVESTOR', 'how-it-works')}
-                  >
-                    {LANDING_HERO_COPY.investorOption}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section id="industries" className="nv-stage2-neutral-band nv-band-alt">
-            <div className="nv-neutral-industries-wrap">
-              <div className="nv-neutral-gallery-banner">
-                <img
-                  src={`${baseUrl}/scene1/poster-gallery.webp`}
-                  alt="Sunlit architectural gallery corridor leading to sectors"
-                  className="nv-neutral-gallery-banner-img"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </div>
-              {renderIndustryPanelContent(true, true)}
-            </div>
-          </section>
-
-          <section
-            id="confidentiality"
-            className="nv-stage2-neutral-band nv-neutral-confidentiality-band"
-          >
-            <div className="nv-neutral-split">
-              <div className="nv-neutral-media">
-                <img
-                  src={`${baseUrl}/scene-closing/poster-meeting.webp`}
-                  alt="Founder and investor seated opposite each other across the open Nivesha book containing the four industry arches"
-                  className="nv-neutral-gallery-img"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </div>
-              <div className="nv-neutral-copy">
-                <span className="nv-section-eyebrow">{LANDING_DISCLOSURE_COPY.eyebrow}</span>
-                <h2 className="nv-anchor-heading">{LANDING_DISCLOSURE_COPY.neutral.heading}</h2>
-                <p className="nv-anchor-copy">{LANDING_DISCLOSURE_COPY.neutral.body}</p>
-                <p className="nv-disclosure-trust">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
-                <p className="nv-disclosure-service">{LANDING_DISCLOSURE_COPY.serviceStatement}</p>
-              </div>
-            </div>
-          </section>
-        </>
-      )}
 
       {/* Scene 06C Interactive Book Spread (shown in-flow whenever desktop full-stage book overlay is not active) */}
       {!useBookStageOverlay && (
@@ -1644,7 +1950,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             stageDims={stageDims}
             baseUrl={baseUrl}
             isInteractive={true}
-            hideBookBanner={isDesktopScrub && selectedRole !== null}
+            isSettled={true}
+            reducedMotion={reducedMotion}
+            hideBookBanner={isDesktopScrub}
             headingRef={closingHeadingRef}
             founderRoleRef={formFounderBtnRef}
             investorRoleRef={formInvestorBtnRef}

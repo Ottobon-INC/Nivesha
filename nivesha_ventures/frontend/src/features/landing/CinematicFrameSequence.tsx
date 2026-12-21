@@ -52,6 +52,8 @@ export interface CinematicFrameSequenceProps {
   resolveMobileFrame?: (traveled: number, travel: number, bandH: number) => number;
   /** Fires when the mobile cinema band releases past its pinned travel range */
   onMobileBandReleaseChange?: (released: boolean) => void;
+  /** Fires when the drawn frame is actively lerping or scrolling towards target */
+  onFramesChanging?: (changing: boolean) => void;
   /** Optional anchor ID placed at bottom of desktop track (100vh stage height) */
   trackAnchorId?: string;
   /** Rendered when scrubMode === 'mobile-band' (flow content below the sticky 4:3 cinema band) */
@@ -97,6 +99,7 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
   mobileSectionRanges,
   resolveMobileFrame,
   onMobileBandReleaseChange,
+  onFramesChanging,
   trackAnchorId,
   mobileBandChildren,
   staticFallback,
@@ -155,6 +158,11 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
   useEffect(() => {
     onReleaseRef.current = onMobileBandReleaseChange;
   }, [onMobileBandReleaseChange]);
+
+  const onFramesChangingRef = useRef(onFramesChanging);
+  useEffect(() => {
+    onFramesChangingRef.current = onFramesChanging;
+  }, [onFramesChanging]);
 
   useEffect(() => {
     if (activeMode === 'static') {
@@ -249,9 +257,12 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
     }
 
     let targetFrame = 1;
+    let renderedFloatFrame = 1;
+    let lastReportedFrame = -1;
     let activeFocalY = focalY;
     let lastProgress = -1;
     let lastPastRelease = false;
+    let lastFramesChanging = false;
     let needsRedraw = true;
     let isScrollSettled = true;
     let settleTimerId: number | null = null;
@@ -766,10 +777,29 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
       rafId = 0;
 
       const { prog, globalFrame: nextFrame, nextFocalY, pastRelease } = computeTimelineState();
-      const displayGlobal = isScrollSettled
+      const safeTarget = isScrollSettled
         ? snapGlobalFrameOffBlend(nextFrame, segments)
         : nextFrame;
+
+      const frameDelta = safeTarget - renderedFloatFrame;
+      if (Math.abs(frameDelta) <= 0.5) {
+        renderedFloatFrame = safeTarget;
+      } else {
+        renderedFloatFrame += frameDelta * 0.18;
+      }
+
+      const lerpedInt = clamp(Math.round(renderedFloatFrame), 1, totalFrames);
+      const isSettledOnTarget = isScrollSettled && renderedFloatFrame === safeTarget;
+      const displayGlobal = isSettledOnTarget
+        ? snapGlobalFrameOffBlend(lerpedInt, segments)
+        : lerpedInt;
       const desiredUrl = urlByGlobal(displayGlobal);
+      const isAnimatingFrames = !isSettledOnTarget;
+
+      if (isAnimatingFrames !== lastFramesChanging) {
+        lastFramesChanging = isAnimatingFrames;
+        onFramesChangingRef.current?.(isAnimatingFrames);
+      }
 
       if (Math.abs(nextFocalY - activeFocalY) > 0.0005) {
         activeFocalY = nextFocalY;
@@ -783,18 +813,20 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
       }
 
       if (
-        nextFrame !== targetFrame ||
-        Math.abs(prog - lastProgress) > 0.0005 ||
-        displayGlobal !== nextFrame
+        safeTarget !== targetFrame ||
+        displayGlobal !== lastReportedFrame ||
+        Math.abs(prog - lastProgress) > 0.0005
       ) {
-        const frameChanged = nextFrame !== targetFrame;
-        targetFrame = displayGlobal;
+        const frameChanged = displayGlobal !== lastReportedFrame || safeTarget !== targetFrame;
+        targetFrame = safeTarget;
+        lastReportedFrame = displayGlobal;
         lastProgress = prog;
         needsRedraw = true;
         if (canvasRef.current) {
           canvasRef.current.setAttribute('data-target-frame', String(nextFrame));
+          canvasRef.current.setAttribute('data-drawn-frame', String(displayGlobal));
         }
-        if (frameChanged || isScrollSettled) {
+        if (frameChanged || isSettledOnTarget) {
           const resolved = resolveSegmentFrame(displayGlobal, segments, baseUrl, frameFolder);
           onProgressRef.current?.(
             displayGlobal,
@@ -811,6 +843,10 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
       if (!bitmapCache.has(desiredUrl) && blobCache.has(desiredUrl) && !decodingUrls.has(desiredUrl)) {
         void decodeBlob(displayGlobal, desiredUrl, blobCache.get(desiredUrl)!);
       }
+      const targetUrl = urlByGlobal(safeTarget);
+      if (!bitmapCache.has(targetUrl) && blobCache.has(targetUrl) && !decodingUrls.has(targetUrl)) {
+        void decodeBlob(safeTarget, targetUrl, blobCache.get(targetUrl)!);
+      }
 
       if (needsRedraw || drawnUrlRef.current !== desiredUrl) {
         const best = findBestAvailableBitmap(displayGlobal);
@@ -818,6 +854,10 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
           drawBitmap(best.bmp, best.frame, best.url);
         }
         needsRedraw = false;
+      }
+
+      if (renderedFloatFrame !== safeTarget) {
+        scheduleTick();
       }
     };
 
@@ -864,12 +904,17 @@ export const CinematicFrameSequence: React.FC<CinematicFrameSequenceProps> = ({
     isScrollSettled = true;
     activeFocalY = initState.nextFocalY;
     targetFrame = snapGlobalFrameOffBlend(initState.globalFrame, segments);
+    renderedFloatFrame = targetFrame;
+    lastReportedFrame = targetFrame;
     lastProgress = initState.prog;
     lastPastRelease = initState.pastRelease;
+    lastFramesChanging = false;
+    onFramesChangingRef.current?.(false);
     setBandPastRelease(initState.pastRelease);
     onReleaseRef.current?.(initState.pastRelease);
     if (canvasRef.current) {
       canvasRef.current.setAttribute('data-target-frame', String(initState.globalFrame));
+      canvasRef.current.setAttribute('data-drawn-frame', String(targetFrame));
     }
     const initResolved = resolveSegmentFrame(targetFrame, segments, baseUrl, frameFolder);
     onProgressRef.current?.(

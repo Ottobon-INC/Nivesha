@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { User, UserRole } from '../../shared/types';
-import { Api } from '../../shared/api';
-import { DEMO_ACCOUNTS, type DemoAccount } from '../../shared/demoAccounts';
+import './landingFonts';
+import type { VisitorRole } from './landingContent';
+import {
+  getCurrentLandingRole,
+  requestLandingRole,
+  subscribeLandingRoleChanged,
+} from './landingRoleBus';
 import './LandingHeader.css';
 
 export interface LandingHeaderProps {
@@ -13,7 +18,7 @@ export interface LandingHeaderProps {
   unreadCount?: number;
 }
 
-const LANDING_SECTIONS = [
+const NAV_SECTIONS = [
   { label: 'How it works', targetId: 'how-it-works' },
   { label: 'Industries', targetId: 'industries' },
   { label: 'Request a conversation', targetId: 'request-conversation' },
@@ -22,23 +27,38 @@ const LANDING_SECTIONS = [
 export const LandingHeader: React.FC<LandingHeaderProps> = ({
   onNavigate,
   onOpenLogin,
-  onUserChanged,
 }) => {
-  const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
-  const [switchingEmail, setSwitchingEmail] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isScrolled, setIsScrolled] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.scrollY > 80 : false
+  );
+  const [selectedRole, setSelectedRole] = useState<VisitorRole | null>(() =>
+    getCurrentLandingRole()
+  );
 
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const quickSwitchBtnRef = useRef<HTMLButtonElement>(null);
+  const brandBtnRef = useRef<HTMLButtonElement>(null);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileDrawerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const updateScrolled = () => {
+      const next = window.scrollY > 80;
+      setIsScrolled((prev) => (prev === next ? prev : next));
+    };
+    updateScrolled();
+    window.addEventListener('scroll', updateScrolled, { passive: true });
+    return () => window.removeEventListener('scroll', updateScrolled);
+  }, []);
+
+  useEffect(() => {
+    return subscribeLandingRoleChanged((nextRole) => {
+      setSelectedRole(nextRole);
+    });
+  }, []);
+
+  useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (dropdownRef.current && !dropdownRef.current.contains(target)) {
-        setQuickSwitchOpen(false);
-      }
       if (
         mobileMenuOpen &&
         mobileDrawerRef.current &&
@@ -48,45 +68,24 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
         setMobileMenuOpen(false);
       }
     };
-    if (quickSwitchOpen || mobileMenuOpen) {
+    if (mobileMenuOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [quickSwitchOpen, mobileMenuOpen]);
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (quickSwitchOpen) {
-          setQuickSwitchOpen(false);
-          quickSwitchBtnRef.current?.focus();
-        } else if (mobileMenuOpen) {
-          setMobileMenuOpen(false);
-          mobileMenuTriggerRef.current?.focus();
-        }
+      if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        mobileMenuTriggerRef.current?.focus();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [quickSwitchOpen, mobileMenuOpen]);
-
-  const handleQuickSwitch = async (acc: DemoAccount) => {
-    try {
-      setSwitchingEmail(acc.email);
-      const res = await Api.login(acc.email, 'password123');
-      onUserChanged(res.user);
-      onNavigate(acc.tab);
-      setQuickSwitchOpen(false);
-      setMobileMenuOpen(false);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to switch demo account';
-      alert(`Quick switch failed: ${msg}`);
-    } finally {
-      setSwitchingEmail(null);
-    }
-  };
+  }, [mobileMenuOpen]);
 
   const scrollToLandingSection = (targetId: string) => {
     setMobileMenuOpen(false);
@@ -111,127 +110,89 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
     window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
   };
 
-  return (
-    <nav className="nv-navbar nv-landing-nav" role="navigation" aria-label="Main Navigation">
-      <div className="nv-landing-nav-inner">
-        <button type="button" onClick={scrollToTop} className="nv-landing-brand nv-nav-focus">
-          <div className="nv-landing-brand-mark" aria-hidden="true">
-            N
-          </div>
-          <div>
-            <div className="nv-landing-brand-name">Nivesha Ventures</div>
-            <div className="nv-navbar-tagline">Capital Facilitation &amp; Due Diligence</div>
-          </div>
-        </button>
+  const handleHeaderRoleSelect = (role: VisitorRole | null) => {
+    if (role === null) {
+      brandBtnRef.current?.focus({ preventScroll: true });
+    }
+    requestLandingRole(role);
+  };
 
-        <div className="nv-landing-nav-center">
-          <button type="button" onClick={scrollToTop} className="nv-nav-link nv-nav-focus active">
-            Home
+  const renderRoleSegmented = (compact = false) => (
+    <div className={`nv-header-role-wrap ${compact ? 'is-compact' : ''}`}>
+      <div
+        className={`nv-header-role-switch ${selectedRole === 'INVESTOR' ? 'is-investor' : ''}`}
+        role="group"
+        aria-label="Perspective"
+      >
+        <span className="nv-header-role-thumb" aria-hidden="true" />
+        <button
+          type="button"
+          aria-pressed={selectedRole === 'FOUNDER'}
+          className={`nv-header-role-opt nv-landing-focus ${selectedRole === 'FOUNDER' ? 'is-active' : ''}`}
+          onClick={() => handleHeaderRoleSelect('FOUNDER')}
+        >
+          Founder
+        </button>
+        <button
+          type="button"
+          aria-pressed={selectedRole === 'INVESTOR'}
+          className={`nv-header-role-opt nv-landing-focus ${selectedRole === 'INVESTOR' ? 'is-active' : ''}`}
+          onClick={() => handleHeaderRoleSelect('INVESTOR')}
+        >
+          Investor
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <nav
+      className={`nv-navbar nv-landing-nav ${isScrolled ? 'is-scrolled' : ''} ${mobileMenuOpen ? 'is-menu-open' : ''}`.trim()}
+      role="navigation"
+      aria-label="Main Navigation"
+    >
+      <div className="nv-landing-nav-inner">
+        <div className="nv-landing-nav-left">
+          <button
+            ref={brandBtnRef}
+            type="button"
+            onClick={scrollToTop}
+            className="nv-landing-brand nv-landing-focus"
+          >
+            <span className="nv-landing-brand-name">Ottobon Ventures</span>
           </button>
-          {LANDING_SECTIONS.map((navItem) => (
+        </div>
+
+        <div className="nv-landing-nav-actions">
+          {selectedRole && renderRoleSegmented(false)}
+
+          {NAV_SECTIONS.map((navItem) => (
             <button
               key={navItem.targetId}
               type="button"
               onClick={() => scrollToLandingSection(navItem.targetId)}
-              className="nv-nav-link nv-nav-focus"
+              className="nv-landing-nav-link nv-landing-focus"
             >
               {navItem.label}
             </button>
           ))}
-        </div>
-
-        <div className="nv-landing-nav-actions">
-          <div ref={dropdownRef} style={{ position: 'relative' }}>
-            <button
-              ref={quickSwitchBtnRef}
-              type="button"
-              onClick={() => setQuickSwitchOpen(!quickSwitchOpen)}
-              className="nv-nav-focus nv-landing-demo-btn"
-              title="1-Click Demo Persona Switcher"
-            >
-              <span>Demo Accounts</span>
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                style={{
-                  transform: quickSwitchOpen ? 'rotate(180deg)' : 'none',
-                  transition: 'transform 0.18s ease',
-                }}
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-
-            {quickSwitchOpen && (
-              <div className="nv-landing-demo-popover">
-                <div className="nv-landing-demo-hdr">
-                  <div className="nv-landing-demo-title">Switch Demo Account</div>
-                  <div className="nv-landing-demo-sub">
-                    Instant login to demonstrate any persona without re-typing credentials
-                  </div>
-                </div>
-                <div style={{ padding: '6px 0' }}>
-                  {DEMO_ACCOUNTS.map((acc) => {
-                    const isSwitching = switchingEmail === acc.email;
-                    const badgeClass =
-                      acc.role === 'INVESTOR'
-                        ? 'is-investor'
-                        : acc.role === 'REVIEWER'
-                          ? 'is-reviewer'
-                          : 'is-founder';
-                    return (
-                      <button
-                        key={acc.email}
-                        type="button"
-                        onClick={() => handleQuickSwitch(acc)}
-                        disabled={isSwitching}
-                        className="nv-landing-demo-item"
-                      >
-                        <span style={{ fontSize: '16px', lineHeight: 1 }}>{acc.icon}</span>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '6px',
-                            }}
-                          >
-                            <span className="nv-landing-demo-name">{acc.name}</span>
-                            <span className={`nv-landing-demo-badge ${badgeClass}`}>
-                              {acc.badge}
-                            </span>
-                          </div>
-                          <div className="nv-landing-demo-subtitle">{acc.subtitle}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
 
           <button
             type="button"
             onClick={() => onOpenLogin('INVESTOR', false)}
-            className="nv-nav-focus nv-landing-signin-btn"
+            className="nv-landing-focus nv-landing-signin-btn"
           >
-            Sign In
+            Sign in
           </button>
           <button
             type="button"
             onClick={() => onOpenLogin('FOUNDER', true)}
-            className="nv-btn-dark nv-nav-focus nv-landing-join-btn"
+            className="nv-landing-focus nv-landing-join-btn nv-btn-secondary-rise"
           >
-            Join Platform
+            <span className="nv-btn-rise-label">Join</span>
+            <span className="nv-btn-rise-arrow" aria-hidden="true">
+              &rarr;
+            </span>
           </button>
         </div>
 
@@ -240,7 +201,7 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
           type="button"
           aria-expanded={mobileMenuOpen}
           aria-controls="nv-landing-mobile-menu"
-          className="nv-landing-mobile-trigger nv-nav-focus"
+          className="nv-landing-mobile-trigger nv-landing-focus"
           onClick={() => setMobileMenuOpen((v) => !v)}
         >
           <svg
@@ -249,7 +210,7 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.2"
+            strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
@@ -264,26 +225,72 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
         </button>
       </div>
 
+      {selectedRole && (
+        <div className="nv-landing-mobile-role-strip" role="region" aria-label="Selected perspective">
+          {renderRoleSegmented(true)}
+        </div>
+      )}
+
       {mobileMenuOpen && (
         <div
           id="nv-landing-mobile-menu"
           ref={mobileDrawerRef}
           className="nv-landing-mobile-drawer"
         >
+          <div className="nv-landing-drawer-perspective">
+            <span className="nv-landing-drawer-label">Perspective</span>
+            <div className="nv-landing-drawer-role-row">
+              <div
+                className={`nv-header-role-switch ${selectedRole === 'INVESTOR' ? 'is-investor' : ''}`}
+                role="group"
+                aria-label="Choose perspective"
+              >
+                {selectedRole && <span className="nv-header-role-thumb" aria-hidden="true" />}
+                <button
+                  type="button"
+                  aria-pressed={selectedRole === 'FOUNDER'}
+                  className={`nv-header-role-opt nv-landing-focus ${selectedRole === 'FOUNDER' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    requestLandingRole('FOUNDER');
+                  }}
+                >
+                  Founder
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={selectedRole === 'INVESTOR'}
+                  className={`nv-header-role-opt nv-landing-focus ${selectedRole === 'INVESTOR' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    requestLandingRole('INVESTOR');
+                  }}
+                >
+                  Investor
+                </button>
+              </div>
+              {selectedRole && (
+                <button
+                  type="button"
+                  className="nv-header-neutral-link nv-landing-focus"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleHeaderRoleSelect(null);
+                  }}
+                >
+                  Neutral
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="nv-landing-drawer-links">
-            <button
-              type="button"
-              onClick={scrollToTop}
-              className="nv-nav-link nv-nav-focus active nv-landing-drawer-link"
-            >
-              Home
-            </button>
-            {LANDING_SECTIONS.map((navItem) => (
+            {NAV_SECTIONS.map((navItem) => (
               <button
                 key={navItem.targetId}
                 type="button"
                 onClick={() => scrollToLandingSection(navItem.targetId)}
-                className="nv-nav-link nv-nav-focus nv-landing-drawer-link"
+                className="nv-landing-drawer-link nv-landing-focus"
               >
                 {navItem.label}
               </button>
@@ -296,9 +303,9 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
                 setMobileMenuOpen(false);
                 onOpenLogin('INVESTOR', false);
               }}
-              className="nv-nav-focus nv-landing-drawer-signin"
+              className="nv-landing-focus nv-landing-drawer-signin"
             >
-              Sign In
+              Sign in
             </button>
             <button
               type="button"
@@ -306,9 +313,9 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
                 setMobileMenuOpen(false);
                 onOpenLogin('FOUNDER', true);
               }}
-              className="nv-btn-dark nv-nav-focus nv-landing-drawer-join"
+              className="nv-landing-focus nv-landing-drawer-join"
             >
-              Join Platform
+              Join &rarr;
             </button>
           </div>
         </div>

@@ -1,0 +1,132 @@
+/* Desktop (>=1180px) vertical Chapter Rail on right edge */
+
+.nv-chapter-rail {
+  position: fixed;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 45;
+  transition: opacity 220ms ease;
+}
+
+.nv-chapter-rail.is-dimmed {
+  opacity: 0.2;
+}
+
+.nv-chapter-rail.is-dimmed:hover,
+.nv-chapter-rail.is-dimmed:focus-within {
+  opacity: 1;
+}
+
+.nv-chapter-rail-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.nv-chapter-rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nv-chapter-rail-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.nv-chapter-rail-btn:focus-visible {
+  outline: 2px solid #c6a56b;
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+.nv-chapter-rail-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: rgba(243, 240, 233, 0.4);
+  transition:
+    width 180ms ease,
+    height 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.nv-chapter-rail-btn:hover .nv-chapter-rail-dot,
+.nv-chapter-rail-btn:focus-visible .nv-chapter-rail-dot {
+  background-color: rgba(243, 240, 233, 0.85);
+}
+
+.nv-chapter-rail-btn.is-active .nv-chapter-rail-dot {
+  width: 8px;
+  height: 8px;
+  background-color: #c6a56b;
+  box-shadow: 0 0 0 3px rgba(198, 165, 107, 0.22);
+}
+
+.nv-chapter-rail-pill {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translate(6px, -50%);
+  opacity: 0;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background-color: rgba(16, 25, 35, 0.86);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  backdrop-filter: blur(10px) saturate(120%);
+  border: 1px solid rgba(198, 165, 107, 0.35);
+  box-shadow: 0 8px 22px rgba(4, 9, 18, 0.38);
+  font-family: var(--nv-sans, 'Geist Variable', sans-serif);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: #f3f0e9;
+  transition: opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nv-chapter-pill-num {
+  color: #c6a56b;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.nv-chapter-rail-btn:hover .nv-chapter-rail-pill,
+.nv-chapter-rail-btn:focus-visible .nv-chapter-rail-pill {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+
+@media (max-width: 1179px) {
+  .nv-chapter-rail {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-chapter-rail,
+  .nv-chapter-rail-dot,
+  .nv-chapter-rail-pill {
+    transition: none !important;
+  }
+}

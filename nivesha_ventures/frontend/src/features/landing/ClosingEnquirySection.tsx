@@ -6,6 +6,7 @@ import {
   type ContactValidationErrors,
 } from './contactRequest';
 import { computeFittedBookFrame } from './frameSequenceUtils';
+import { EditorialHeading } from './components/MotionText';
 import {
   LANDING_CONTACT_COPY,
   LANDING_DISCLOSURE_COPY,
@@ -21,6 +22,8 @@ export interface ClosingEnquirySectionProps {
   stageDims: { w: number; h: number };
   baseUrl: string;
   isInteractive?: boolean;
+  isSettled?: boolean;
+  reducedMotion?: boolean;
   hideBookBanner?: boolean;
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
   founderRoleRef?: React.RefObject<HTMLButtonElement | null>;
@@ -36,6 +39,8 @@ export const ClosingEnquirySection: React.FC<ClosingEnquirySectionProps> = ({
   stageDims,
   baseUrl,
   isInteractive = true,
+  isSettled = true,
+  reducedMotion = false,
   hideBookBanner = false,
   headingRef,
   founderRoleRef,
@@ -70,7 +75,7 @@ export const ClosingEnquirySection: React.FC<ClosingEnquirySectionProps> = ({
       ? 'For Founders'
       : selectedRole === 'INVESTOR'
         ? 'For Investors'
-        : 'Nivesha Ventures';
+        : 'Ottobon Ventures';
 
   const tabVal = isInteractive ? undefined : -1;
 
@@ -118,18 +123,24 @@ export const ClosingEnquirySection: React.FC<ClosingEnquirySectionProps> = ({
   const leftPageContent = (
     <div className="nv-book-left-inner">
       <span className="nv-book-eyebrow">{eyebrowLabel}</span>
-      <h2
+      <EditorialHeading
+        as="h2"
         id={
           variant === 'book-overlay'
             ? 'request-conversation-heading'
             : 'request-conversation-editorial-heading'
         }
-        ref={headingRef}
+        headingRef={headingRef}
         tabIndex={-1}
         className="nv-book-heading"
-      >
-        {roleCopy.heading}
-      </h2>
+        text={roleCopy.heading}
+        isVisible={Boolean(isInteractive)}
+        isSettled={isSettled}
+        reducedMotion={reducedMotion}
+        blurInOnEnter={false}
+        flipOnChange={true}
+        typingOnEntry={variant === 'book-overlay'}
+      />
       <p className="nv-book-body">{roleCopy.body}</p>
       <div className="nv-book-rule" aria-hidden="true" />
       <p className="nv-book-trust-line">{LANDING_DISCLOSURE_COPY.trustStatement}</p>
@@ -278,11 +289,13 @@ export const ClosingEnquirySection: React.FC<ClosingEnquirySectionProps> = ({
           type="submit"
           tabIndex={tabVal}
           disabled={submitState.kind === 'sending'}
-          className="nv-book-submit-btn"
+          className="nv-book-submit-btn nv-btn-primary-dark nv-btn-shine-hover"
         >
-          {submitState.kind === 'sending'
-            ? LANDING_CONTACT_COPY.shared.sending
-            : roleCopy.submitLabel}
+          <span className="nv-btn-label">
+            {submitState.kind === 'sending'
+              ? LANDING_CONTACT_COPY.shared.sending
+              : roleCopy.submitLabel}
+          </span>
         </button>
         <p className="nv-book-notice">{LANDING_CONTACT_COPY.shared.contactNotice}</p>
       </div>
