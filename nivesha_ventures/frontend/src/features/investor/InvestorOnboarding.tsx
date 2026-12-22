@@ -5,8 +5,24 @@ import {
   InvestorAnalysisResult,
   User,
 } from '../../shared/types';
-import { Api } from '../../shared/api';
+import { Api, ApiError } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
+
+const formatAnalyzeError = (err: unknown, fallback: string): string => {
+  if (err instanceof ApiError) {
+    if (err.status === 429) {
+      return 'Too many requests. Please wait a minute and try again.';
+    }
+    if (err.status === 413) {
+      return 'Your answers are too long to analyse. Please shorten them.';
+    }
+    return err.message || fallback;
+  }
+  if (err instanceof Error) {
+    return err.message || fallback;
+  }
+  return fallback;
+};
 
 interface InvestorOnboardingProps {
   currentUser: User | null;
@@ -114,8 +130,8 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
         ...(prop.desired_involvement ? { desired_involvement: prop.desired_involvement } : {}),
       }));
       setAnalysis(res);
-    } catch (err: any) {
-      setError(err.message || 'Could not parse your description');
+    } catch (err: unknown) {
+      setError(formatAnalyzeError(err, 'Could not parse your description'));
     } finally {
       setExtractingNote(false);
     }
@@ -130,8 +146,8 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
         const res = await Api.analyzeInvestorOnboarding(resolved, naturalNote);
         setAnalysis(res);
         setCurrentStep(totalQuestions);
-      } catch (err: any) {
-        setError(err.message || 'Failed to analyze investor preferences');
+      } catch (err: unknown) {
+        setError(formatAnalyzeError(err, 'Failed to analyze investor preferences'));
       } finally {
         setAnalyzing(false);
       }

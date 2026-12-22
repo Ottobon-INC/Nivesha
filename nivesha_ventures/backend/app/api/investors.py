@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import json
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from typing import List
 from datetime import datetime, timezone
@@ -17,6 +19,12 @@ from app.schemas.schemas import (
 from app.services.ai_service import AIAssistantService
 from app.services.matching_service import recompute_matches_for_mandate
 from app.api.auth import get_current_user
+from app.api.onboarding import (
+    _ANALYZE_MAX_CONTENT_LENGTH_BYTES,
+    _enforce_analyze_rate_limit,
+    _reject_non_finite_json_constant,
+)
+from app.api.ventures import _sanitize_validation_errors
 
 router = APIRouter(prefix="/mandates", tags=["mandates"])
 
@@ -138,7 +146,65 @@ def _serialize_investor_profile(user: User, profile: InvestorProfile) -> Investo
 
 
 @router.post("/onboarding/analyze", response_model=InvestorAnalyzeResponse)
-def analyze_investor_onboarding(payload: InvestorAnalyzeRequest):
+async def analyze_investor_onboarding(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role != UserRole.INVESTOR:
+        raise HTTPException(
+            status_code=403,
+            detail="Only investors can analyze investor onboarding responses.",
+        )
+
+    # Reuse the shared per-user sliding-window limiter before reading/parsing request bytes
+    _enforce_analyze_rate_limit(f"user:{current_user.id}")
+
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            parsed_len = int(raw_len)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from exc
+        if parsed_len < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+        if parsed_len > _ANALYZE_MAX_CONTENT_LENGTH_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Onboarding analysis payload exceeds maximum request size.",
+            )
+
+    # Stream-check actual body bytes so missing/spoofed Content-Length cannot bypass the 64KB cap
+    chunks: List[bytes] = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        total_bytes += len(chunk)
+        if total_bytes > _ANALYZE_MAX_CONTENT_LENGTH_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Onboarding analysis payload exceeds maximum request size.",
+            )
+        chunks.append(chunk)
+    raw_body = b"".join(chunks)
+
+    try:
+        parsed_body = json.loads(
+            raw_body.decode("utf-8"),
+            parse_constant=_reject_non_finite_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Onboarding analysis request must be valid finite JSON.",
+        ) from exc
+
+    try:
+        payload = InvestorAnalyzeRequest.model_validate(parsed_body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=_sanitize_validation_errors(exc.errors(include_input=False)),
+        ) from exc
+
     result = AIAssistantService.analyze_investor_onboarding(
         payload.answers,
         payload.natural_language_note,
