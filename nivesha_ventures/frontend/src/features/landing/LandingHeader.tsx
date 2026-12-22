@@ -179,14 +179,14 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
 
           <button
             type="button"
-            onClick={() => onOpenLogin('INVESTOR', false)}
+            onClick={() => onOpenLogin(selectedRole ?? 'INVESTOR', false)}
             className="nv-landing-focus nv-landing-signin-btn"
           >
             Sign in
           </button>
           <button
             type="button"
-            onClick={() => onOpenLogin('FOUNDER', true)}
+            onClick={() => onOpenLogin(selectedRole ?? 'FOUNDER', true)}
             className="nv-landing-focus nv-landing-join-btn nv-btn-secondary-rise"
           >
             <span className="nv-btn-rise-label">Join</span>
@@ -301,7 +301,7 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                onOpenLogin('INVESTOR', false);
+                onOpenLogin(selectedRole ?? 'INVESTOR', false);
               }}
               className="nv-landing-focus nv-landing-drawer-signin"
             >
@@ -311,7 +311,7 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
-                onOpenLogin('FOUNDER', true);
+                onOpenLogin(selectedRole ?? 'FOUNDER', true);
               }}
               className="nv-landing-focus nv-landing-drawer-join"
             >
