@@ -165,43 +165,27 @@
 }
 
 .nv-mob-stack-top {
-  background-color: var(--nv-mob-navy);
-  padding: calc(var(--nv-mob-top) + 6px) 16px 8px;
-  border-bottom: 1px solid rgba(198, 165, 107, 0.22);
-  pointer-events: auto;
-  flex-shrink: 0;
-}
-
-.nv-mob-stack-film-gap {
-  flex: 1 1 auto;
-  min-height: 210px;
-  pointer-events: none;
-}
-
-.nv-mob-stack-bottom {
   position: relative;
-  background-color: var(--nv-mob-navy);
-  padding: 8px 16px calc(68px + env(safe-area-inset-bottom));
-  border-top: 1px solid rgba(198, 165, 107, 0.26);
+  background-color: rgba(8, 17, 31, 0.96);
+  padding: calc(var(--nv-mob-top) + 6px) 16px 8px;
   pointer-events: auto;
   flex-shrink: 0;
 }
 
-/* Solid navy extension below the locked svh text band down to the bottom of the 100lvh stage */
-.nv-mob-stack-bottom::after {
+/* Soft fade at lower edge of top navy band — zero hard border line */
+.nv-mob-stack-top::after {
   content: '';
   position: absolute;
   top: 100%;
   left: 0;
   right: 0;
-  height: 50vh;
-  background-color: var(--nv-mob-navy);
+  height: 44px;
   pointer-events: none;
-}
-
-.nv-mob-stack-bottom.is-stages-band {
-  padding-top: 8px;
-  padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  background: linear-gradient(
+    to bottom,
+    rgba(8, 17, 31, 0.96) 0%,
+    rgba(8, 17, 31, 0) 100%
+  );
 }
 
 .nv-mob-top-band,
@@ -256,13 +240,68 @@
   color: rgba(243, 240, 233, 0.92);
 }
 
-/* Scroll cue anchored directly above sticky CTA (no bottom dark scrim on hero) */
-.nv-mob-hero-scroll-cue {
+/* ONE persistent shared bottom blend across scenes 00–05 (above canvas, below text & CTA) */
+.nv-mob-shared-bottom-blend {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--nv-mob-blend-h, 168px) + env(safe-area-inset-bottom));
+  z-index: 60;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(8, 17, 31, 0) 0px,
+    rgba(8, 17, 31, 0.96) 72px,
+    rgba(8, 17, 31, 0.96) 100%
+  );
+  transition: opacity 0.22s ease;
+}
+
+/* Bottom captions (00, 01, 02A/02B, 03A/03B, 04, 05) anchored directly above sticky CTA bar */
+.nv-mob-fixed-bottom-caption {
   position: fixed;
   left: 0;
   right: 0;
   bottom: calc(var(--nv-mob-cta-h) + 12px + env(safe-area-inset-bottom));
   z-index: 70;
+  padding: 0 18px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.nv-mob-fixed-bottom-caption.is-hero-bottom.is-hidden {
+  opacity: 0 !important;
+}
+
+.nv-mob-hero-bottom-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.nv-mob-play-film-btn {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(223, 190, 130, 0.72);
+  background: rgba(16, 25, 35, 0.9);
+  color: var(--nv-mob-ivory);
+  font-family: var(--nv-mob-sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.nv-mob-play-film-btn:focus-visible {
+  outline: 2px solid var(--nv-mob-gold);
+  outline-offset: 2px;
+}
+
+.nv-mob-hero-scroll-cue-inline {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -272,43 +311,19 @@
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--nv-mob-gold-text);
-  text-shadow: 0 1px 8px rgba(8, 17, 31, 0.9);
   pointer-events: none;
   transition: opacity 0.22s ease;
 }
 
-.nv-mob-hero-scroll-cue.is-hidden {
+.nv-mob-hero-scroll-cue-inline.is-hidden {
   opacity: 0 !important;
 }
 
-/* Bottom captions (02A/02B/03A/03B, 05) anchored directly above sticky CTA bar in BOTH address-bar states */
-.nv-mob-fixed-bottom-caption {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: calc(var(--nv-mob-cta-h) + 12px + env(safe-area-inset-bottom));
-  z-index: 70;
-  padding: 0 20px;
-  box-sizing: border-box;
-  pointer-events: none;
-}
-
-/* Attached scrim runs from 40px above the block down to the screen bottom (behind the CTA bar) */
-.nv-mob-fixed-bottom-caption::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -40px;
-  bottom: calc(-1 * (var(--nv-mob-cta-h) + 12px + env(safe-area-inset-bottom)));
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    rgba(8, 17, 31, 0) 0px,
-    rgba(8, 17, 31, 0.88) 40px,
-    rgba(8, 17, 31, 0.96) 100%
-  );
+.nv-mob-root.is-still-mode .nv-mob-scene-hero,
+.nv-mob-root.is-still-mode .nv-mob-scene-steps,
+.nv-mob-root.is-still-mode .nv-mob-scene-mutual,
+.nv-mob-root.is-still-mode .nv-mob-fixed-bottom-caption {
+  transition: opacity 0.28s ease;
 }
 
 /* Shared editorial typography */
@@ -438,8 +453,8 @@
     padding: calc(var(--nv-mob-top) + 4px) 14px 6px;
   }
 
-  .nv-mob-stack-bottom {
-    padding: 6px 14px calc(62px + env(safe-area-inset-bottom));
+  .nv-mob-fixed-bottom-caption {
+    padding: 0 14px;
   }
 
   .nv-mob-arch-tabs {
@@ -749,8 +764,7 @@
   bottom: 0;
   z-index: 80;
   padding: 10px 76px calc(10px + env(safe-area-inset-bottom)) 16px;
-  background-color: rgba(16, 25, 35, 0.96);
-  border-top: 1px solid rgba(198, 165, 107, 0.34);
+  background-color: transparent;
 }
 
 .nv-mob-sticky-cta-btn {
@@ -776,13 +790,13 @@
   display: none;
 }
 
+.nv-mob-root.is-landscape .nv-mob-shared-bottom-blend {
+  display: none;
+}
+
 .nv-mob-root.is-landscape .nv-mob-fixed-bottom-caption {
   left: 38%;
   padding: 0 22px 0 46px;
-}
-
-.nv-mob-root.is-landscape .nv-mob-fixed-bottom-caption::before {
-  display: none;
 }
 
 .nv-mob-root.is-landscape .nv-mob-scene-hero,
@@ -803,15 +817,12 @@
   );
 }
 
-.nv-mob-root.is-landscape .nv-mob-stack-top,
-.nv-mob-root.is-landscape .nv-mob-stack-bottom {
+.nv-mob-root.is-landscape .nv-mob-stack-top {
   background: transparent;
-  border: none;
   padding: 0;
 }
 
-.nv-mob-root.is-landscape .nv-mob-stack-bottom::after,
-.nv-mob-root.is-landscape .nv-mob-stack-film-gap {
+.nv-mob-root.is-landscape .nv-mob-stack-top::after {
   display: none;
 }
 
@@ -829,10 +840,8 @@
   display: none;
 }
 
-.nv-mob-root.is-landscape .nv-mob-hero-scroll-cue {
-  left: 38%;
-  justify-content: flex-start;
-  padding-left: 46px;
+.nv-mob-root.is-landscape .nv-mob-hero-bottom-inner {
+  align-items: flex-start;
 }
 
 .nv-mob-root.is-landscape .nv-mob-closing-still {
@@ -852,31 +861,6 @@ body.nv-mob-form-in-view button[aria-label='Open Nivesha Assistant'] {
   visibility: hidden !important;
 }
 
-/* Optional debug overlay shown strictly when ?mobdebug=1 is present */
-.nv-mob-debug-panel {
-  position: fixed;
-  top: calc(var(--nv-mob-top, 56px) + 4px);
-  left: 8px;
-  right: 8px;
-  z-index: 200;
-  padding: 6px 8px;
-  border: 1px solid rgba(223, 190, 130, 0.55);
-  border-radius: 4px;
-  background: rgba(8, 17, 31, 0.9);
-  color: #f3f0e9;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 9.5px;
-  line-height: 1.32;
-  word-break: break-word;
-  pointer-events: none;
-}
-
-.nv-mob-debug-errors {
-  margin: 2px 0 0;
-  padding-left: 14px;
-  color: #f7b8a8;
-}
-
 @media (min-width: 700px) and (orientation: portrait) {
   .nv-mob-book-inner {
     padding-right: 48px;
@@ -889,8 +873,9 @@ body.nv-mob-form-in-view button[aria-label='Open Nivesha Assistant'] {
 
 @media (prefers-reduced-motion: reduce) {
   .nv-mob-poster,
-  .nv-mob-hero-scroll-cue,
-  .nv-mob-book-parchment {
+  .nv-mob-hero-scroll-cue-inline,
+  .nv-mob-book-parchment,
+  .nv-mob-shared-bottom-blend {
     transition: none !important;
   }
 }

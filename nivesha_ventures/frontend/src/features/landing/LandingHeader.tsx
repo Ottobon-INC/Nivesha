@@ -4,8 +4,12 @@ import './landingFonts';
 import type { VisitorRole } from './landingContent';
 import {
   getCurrentLandingRole,
+  getCurrentMobileMotionState,
   requestLandingRole,
+  requestMobileMotionToggle,
   subscribeLandingRoleChanged,
+  subscribeMobileMotionState,
+  type MobileMotionState,
 } from './landingRoleBus';
 import './LandingHeader.css';
 
@@ -35,6 +39,9 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
   const [selectedRole, setSelectedRole] = useState<VisitorRole | null>(() =>
     getCurrentLandingRole()
   );
+  const [motionState, setMotionState] = useState<MobileMotionState>(() =>
+    getCurrentMobileMotionState()
+  );
 
   const brandBtnRef = useRef<HTMLButtonElement>(null);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -53,6 +60,12 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
   useEffect(() => {
     return subscribeLandingRoleChanged((nextRole) => {
       setSelectedRole(nextRole);
+    });
+  }, []);
+
+  useEffect(() => {
+    return subscribeMobileMotionState((next) => {
+      setMotionState(next);
     });
   }, []);
 
@@ -295,6 +308,18 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
                 {navItem.label}
               </button>
             ))}
+            {motionState.showMenuToggle && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  requestMobileMotionToggle(motionState.isStillMode ? 'play' : 'reduce');
+                }}
+                className="nv-landing-drawer-link nv-landing-focus"
+              >
+                {motionState.isStillMode ? 'Play the film' : 'Reduce motion'}
+              </button>
+            )}
           </div>
           <div className="nv-landing-drawer-actions">
             <button

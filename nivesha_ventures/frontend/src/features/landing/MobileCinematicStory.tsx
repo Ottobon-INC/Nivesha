@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClosingEnquirySection } from './ClosingEnquirySection';
 import type { ContactDraft } from './contactRequest';
-import { clamp, detectScrubModeDiagnostic } from './frameSequenceUtils';
+import { clamp } from './frameSequenceUtils';
 import {
   LANDING_DISCLOSURE_COPY,
   LANDING_FOOTER_COPY,
@@ -22,8 +22,22 @@ export interface MobileClipSpec {
   scrollSvh: number;
   focalX: number; // 0..1 for cover draw
   focalY: number; // 0..1 for cover draw
-  /** Overlap frames (at 12 fps) dissolving into the previous clip */
   overlapPrevFrames: number;
+}
+
+export interface MobileDebugTelemetry {
+  canvasW: number;
+  canvasH: number;
+  canvasPx: number;
+  requested: number;
+  decoded: number;
+  failed: number;
+  bitmapOk: number;
+  imgFallback: number;
+  clip: string;
+  frame: number;
+  posterReason: string;
+  errors: string[];
 }
 
 const FRAME_SRC_W = 540;
@@ -31,6 +45,10 @@ const FRAME_SRC_H = 960;
 const BOOK_SRC_W = 720;
 const BOOK_SRC_H = 1280;
 const BOOK_RIBBON_RIGHT_RATIO = 0.112; // 76/720 = 10.56% dark edge + shadow buffer
+
+const CTA_HEIGHT_PX = 65; // 10px top + 44px button + 10px bottom + 1px border
+const CAPTION_CTA_GAP_PX = 12;
+const BLEND_FADE_PX = 72;
 
 const MAX_CANVAS_AREA_PX = 4_000_000;
 const MOBILE_MAX_DECODED_BITMAPS = 8;
@@ -53,6 +71,32 @@ const CLIP_CATALOG: Record<MobileClipId, Omit<MobileClipSpec, 'overlapPrevFrames
   '06': { id: '06', frameCount: 122, scrollSvh: 90, focalX: 0, focalY: 0 },
 };
 
+// One representative still frame per scene when reduced motion is active
+const STILL_FRAME_BY_CLIP: Record<MobileClipId, number> = {
+  '00': 1,
+  '01': 24,
+  '02A': 36,
+  '02B': 36,
+  '03A': 42,
+  '03B': 27,
+  '04': 36,
+  '05': 36,
+  '06': 122,
+};
+
+// Sensible initial bottom caption heights before DOM measurement
+const DEFAULT_CAPTION_HEIGHT: Record<MobileClipId, number> = {
+  '00': 28,
+  '01': 176,
+  '02A': 142,
+  '02B': 142,
+  '03A': 154,
+  '03B': 154,
+  '04': 248,
+  '05': 122,
+  '06': 0,
+};
+
 function getJoinOverlapFrames(prev: MobileClipId | null, curr: MobileClipId): number {
   if (!prev) return 0;
   if (prev === '00' && curr === '01') return 16;
@@ -64,6 +108,80 @@ function getJoinOverlapFrames(prev: MobileClipId | null, curr: MobileClipId): nu
   if (prev === '04' && curr === '05') return 4;
   if (prev === '05' && curr === '06') return 2;
   return 4;
+}
+
+function buildMobileJourney(role: VisitorRole | null, stillMode: boolean): MobileClipSpec[] {
+  const ids: MobileClipId[] =
+    role === 'FOUNDER'
+      ? ['00', '01', '02A', '03A', '04', '05', '06']
+      : role === 'INVESTOR'
+        ? ['00', '01', '02B', '03B', '04', '05', '06']
+        : ['00', '01', '04', '05', '06'];
+
+  return ids.map((id, idx) => ({
+    ...CLIP_CATALOG[id],
+    scrollSvh: stillMode ? (id === '06' ? 85 : 95) : CLIP_CATALOG[id].scrollSvh,
+    overlapPrevFrames: idx === 0 ? 0 : getJoinOverlapFrames(ids[idx - 1], id),
+  }));
+}
+
+interface ClipWindow {
+  spec: MobileClipSpec;
+  start: number;
+  end: number;
+  globalStart: number;
+  globalEnd: number;
+}
+
+function computeClipWindows(journey: MobileClipSpec[]): ClipWindow[] {
+  const totalSvh = journey.reduce((sum, c) => sum + c.scrollSvh, 0);
+  let cursor = 0;
+  let gCursor = 1;
+  return journey.map((spec) => {
+    const span = spec.scrollSvh / Math.max(1, totalSvh);
+    const start = cursor;
+    const end = cursor + span;
+    const globalStart = gCursor;
+    const globalEnd = gCursor + spec.frameCount - 1;
+    cursor = end;
+    gCursor += spec.frameCount;
+    return { spec, start, end, globalStart, globalEnd };
+  });
+}
+
+function resolveWindowByGlobal(windows: ClipWindow[], globalFrame: number): {
+  winIdx: number;
+  win: ClipWindow;
+  localFrame: number;
+} {
+  for (let i = 0; i < windows.length; i += 1) {
+    const w = windows[i];
+    if (globalFrame <= w.globalEnd || i === windows.length - 1) {
+      return {
+        winIdx: i,
+        win: w,
+        localFrame: clamp(globalFrame - w.globalStart + 1, 1, w.spec.frameCount),
+      };
+    }
+  }
+  const last = windows[windows.length - 1];
+  return { winIdx: windows.length - 1, win: last, localFrame: last.spec.frameCount };
+}
+
+function formatMobileFrameUrl(baseUrl: string, clipId: MobileClipId, localFrame: number): string {
+  const padded = String(localFrame).padStart(4, '0');
+  return `${baseUrl}/scene-mobile-frames/${clipId}/f_${padded}.webp`;
+}
+
+function computeBookMetrics(vw: number, vh: number, isLandscape: boolean) {
+  const renderedW = isLandscape
+    ? (vh * BOOK_SRC_W) / BOOK_SRC_H
+    : Math.max(vw, (vh * BOOK_SRC_W) / BOOK_SRC_H);
+  const ribbonRightPx = Math.ceil(renderedW * BOOK_RIBBON_RIGHT_RATIO);
+  return {
+    ribbonRightPx,
+    leftInsetPx: ribbonRightPx + 20,
+  };
 }
 
 function smoothstep(t: number): number {
@@ -84,7 +202,11 @@ interface DecodedFrame {
 }
 
 function closeDecodedFrame(entry: DecodedFrame) {
-  if (entry.decoder === 'bitmap' && 'close' in entry.source && typeof entry.source.close === 'function') {
+  if (
+    entry.decoder === 'bitmap' &&
+    'close' in entry.source &&
+    typeof entry.source.close === 'function'
+  ) {
     try {
       entry.source.close();
     } catch {
@@ -152,19 +274,6 @@ async function decodeBlobSafe(
   return decodeBlobViaImage(blob);
 }
 
-function parseIosSafariVersion(ua: string): string {
-  const iosMatch = ua.match(/OS (\d+[_\d]*) like Mac OS X/i);
-  const safariMatch = ua.match(/Version\/(\d+(?:\.\d+)*)/i);
-  const parts: string[] = [];
-  if (iosMatch) parts.push(`iOS ${iosMatch[1].replace(/_/g, '.')}`);
-  if (safariMatch) parts.push(`Safari ${safariMatch[1]}`);
-  if (parts.length === 0) {
-    const chromeMatch = ua.match(/Chrome\/(\d+(?:\.\d+)*)/i);
-    if (chromeMatch) parts.push(`Chrome ${chromeMatch[1]}`);
-  }
-  return parts.length > 0 ? parts.join(' / ') : 'unknown';
-}
-
 interface StackTransition {
   fadeAlpha: number;
   windowEase: number;
@@ -174,62 +283,59 @@ interface StackTransition {
 }
 
 /**
- * Pure function driving continuous entry into stacked scenes (01 & 04):
- * 1) Full-bleed cross-fade over overlap frames (prev → curr, both full-bleed)
- * 2) Film window eases smoothly from full-bleed into the band while navy bars slide in from edges
- * 3) Heading & role buttons fade in (opacity + max 8px rise)
- * 4) Chips / stages & example text fade in (opacity + max 8px rise)
- * Scrubbing backward reverses every phase identically.
+ * Pure scroll-driven progression into stacked scenes (01 & 04):
+ * - Phase 1: Full-bleed cross-fade over overlap frames (prev → curr)
+ * - Phase 2: Film eases smoothly from full-bleed into safe framed position; top navy band eases down
+ * - Phase 3: Heading/roles AND bottom chips/stages fade in early so NO empty navy band appears
  */
 function computeStackTransition(
   localFrame: number,
   frameCount: number,
   prevId: MobileClipId | null,
   overlap: number,
-  reducedMotion: boolean
+  stillMode: boolean
 ): StackTransition {
   const localT = clamp((localFrame - 1) / Math.max(1, frameCount - 1), 0, 1);
-  if (reducedMotion) {
-    const fadeAlpha = overlap > 0 && localFrame <= overlap ? clamp((localFrame - 1) / Math.max(1, overlap - 1), 0, 1) : 1;
+  if (stillMode) {
     return {
-      fadeAlpha,
+      fadeAlpha: 1,
       windowEase: 1,
-      topContentEase: fadeAlpha,
-      botContentEase: fadeAlpha,
+      topContentEase: 1,
+      botContentEase: 1,
       showFullBleedCrossfade: false,
     };
   }
 
-  // Neutral 01 -> 04 is already stacked; do a gentle cross-fade inside the band.
   if (prevId === '01') {
-    const fadeAlpha = overlap > 0 && localFrame <= overlap ? smoothstep((localFrame - 1) / Math.max(1, overlap - 1)) : 1;
-    const contentEase = smoothstep(clamp((localT - 0.14) / 0.2, 0, 1));
+    const fadeAlpha =
+      overlap > 0 && localFrame <= overlap
+        ? smoothstep((localFrame - 1) / Math.max(1, overlap - 1))
+        : 1;
     return {
       fadeAlpha,
       windowEase: 1,
-      topContentEase: contentEase,
-      botContentEase: smoothstep(clamp((localT - 0.26) / 0.2, 0, 1)),
+      topContentEase: smoothstep(clamp((localT - 0.1) / 0.16, 0, 1)),
+      botContentEase: smoothstep(clamp((localT - 0.14) / 0.16, 0, 1)),
       showFullBleedCrossfade: false,
     };
   }
 
-  const overlapEndT = clamp((Math.max(1, overlap) - 1) / Math.max(1, frameCount - 1), 0, 0.45);
+  const overlapEndT = clamp((Math.max(1, overlap) - 1) / Math.max(1, frameCount - 1), 0, 0.42);
   const fadeAlpha =
     overlap > 0 && localFrame <= overlap
       ? smoothstep((localFrame - 1) / Math.max(1, overlap - 1))
       : 1;
 
-  // Phase 2: ease full-bleed -> window right as cross-fade completes (tiny overlap for silky motion)
-  const winStart = Math.max(0.08, overlapEndT - 0.04);
-  const winSpan = 0.21;
+  // Phase 2: frame & top band ease immediately as cross-fade finishes
+  const winStart = Math.max(0.08, overlapEndT - 0.06);
+  const winSpan = 0.2;
   const windowEase = smoothstep(clamp((localT - winStart) / winSpan, 0, 1));
 
-  // Phase 3: heading + role buttons fade in with max 8px rise
-  const topStart = winStart + 0.16;
+  // Phase 3: bring heading AND chips in EARLY (overlapping windowEase) so zero empty navy band appears
+  const topStart = winStart + 0.05;
   const topContentEase = smoothstep(clamp((localT - topStart) / 0.14, 0, 1));
 
-  // Phase 4: chips / stages + example text fade in with max 8px rise
-  const botStart = topStart + 0.10;
+  const botStart = winStart + 0.08;
   const botContentEase = smoothstep(clamp((localT - botStart) / 0.14, 0, 1));
 
   return {
@@ -238,79 +344,6 @@ function computeStackTransition(
     topContentEase,
     botContentEase,
     showFullBleedCrossfade: overlap > 0 && localFrame <= overlap,
-  };
-}
-
-function buildMobileJourney(role: VisitorRole | null): MobileClipSpec[] {
-  const ids: MobileClipId[] =
-    role === 'FOUNDER'
-      ? ['00', '01', '02A', '03A', '04', '05', '06']
-      : role === 'INVESTOR'
-        ? ['00', '01', '02B', '03B', '04', '05', '06']
-        : ['00', '01', '04', '05', '06'];
-
-  return ids.map((id, idx) => ({
-    ...CLIP_CATALOG[id],
-    overlapPrevFrames: idx === 0 ? 0 : getJoinOverlapFrames(ids[idx - 1], id),
-  }));
-}
-
-interface ClipWindow {
-  spec: MobileClipSpec;
-  start: number;
-  end: number;
-  globalStart: number;
-  globalEnd: number;
-}
-
-function computeClipWindows(journey: MobileClipSpec[]): ClipWindow[] {
-  const totalSvh = journey.reduce((sum, c) => sum + c.scrollSvh, 0);
-  let cursor = 0;
-  let gCursor = 1;
-  return journey.map((spec) => {
-    const span = spec.scrollSvh / Math.max(1, totalSvh);
-    const start = cursor;
-    const end = cursor + span;
-    const globalStart = gCursor;
-    const globalEnd = gCursor + spec.frameCount - 1;
-    cursor = end;
-    gCursor += spec.frameCount;
-    return { spec, start, end, globalStart, globalEnd };
-  });
-}
-
-function resolveWindowByGlobal(windows: ClipWindow[], globalFrame: number): {
-  winIdx: number;
-  win: ClipWindow;
-  localFrame: number;
-} {
-  for (let i = 0; i < windows.length; i += 1) {
-    const w = windows[i];
-    if (globalFrame <= w.globalEnd || i === windows.length - 1) {
-      return {
-        winIdx: i,
-        win: w,
-        localFrame: clamp(globalFrame - w.globalStart + 1, 1, w.spec.frameCount),
-      };
-    }
-  }
-  const last = windows[windows.length - 1];
-  return { winIdx: windows.length - 1, win: last, localFrame: last.spec.frameCount };
-}
-
-function formatMobileFrameUrl(baseUrl: string, clipId: MobileClipId, localFrame: number): string {
-  const padded = String(localFrame).padStart(4, '0');
-  return `${baseUrl}/scene-mobile-frames/${clipId}/f_${padded}.webp`;
-}
-
-function computeBookMetrics(vw: number, vh: number, isLandscape: boolean) {
-  const renderedW = isLandscape
-    ? (vh * BOOK_SRC_W) / BOOK_SRC_H
-    : Math.max(vw, (vh * BOOK_SRC_W) / BOOK_SRC_H);
-  const ribbonRightPx = Math.ceil(renderedW * BOOK_RIBBON_RIGHT_RATIO);
-  return {
-    ribbonRightPx,
-    leftInsetPx: ribbonRightPx + 20,
   };
 }
 
@@ -335,10 +368,12 @@ function drawBitmapCover(
 }
 
 /**
- * Eased full-bleed → horizontal window draw (used for continuous 00→01 and 03→04 entries).
- * windowEase === 0 matches full-bleed cover exactly; windowEase === 1 matches the stacked band exactly.
+ * Full-width frameless positioning for Scenes 01 & 04:
+ * Anchors the bottom of the key subject (4 arches in 01, open book in 04) cleanly above safeBotY
+ * while clamping dy <= 0 so no hard dark edge ever appears under the top navy band.
+ * The film continues underneath into the persistent shared bottom navy blend.
  */
-function drawFrameCoverBandEased(
+function drawFrameSoftFramed(
   ctx: CanvasRenderingContext2D,
   bmp: FrameSource,
   cw: number,
@@ -346,44 +381,31 @@ function drawFrameCoverBandEased(
   fullScale: number,
   fullFocalX: number,
   fullFocalY: number,
-  boxY: number,
-  boxH: number,
-  subjectCenterY: number,
+  safeBotY: number,
+  subjectBottomRatio: number,
   windowEase: number,
-  alpha: number,
-  clearBg: boolean
+  alpha: number
 ) {
-  const safeH = Math.max(1, boxH);
   const fullDrawW = FRAME_SRC_W * fullScale;
   const fullDrawH = FRAME_SRC_H * fullScale;
   const fullDx = (cw - fullDrawW) * fullFocalX;
   const fullDy = (ch - fullDrawH) * fullFocalY;
 
-  const bandScale = Math.max(cw / FRAME_SRC_W, safeH / FRAME_SRC_H);
-  const bandDrawW = FRAME_SRC_W * bandScale;
-  const bandDrawH = FRAME_SRC_H * bandScale;
-  const bandDx = (cw - bandDrawW) * 0.5;
-  const idealDy = boxY + safeH * 0.5 - subjectCenterY * bandDrawH;
-  const bandDy = clamp(idealDy, boxY + safeH - bandDrawH, boxY);
+  const targetScale = cw / FRAME_SRC_W;
+  const targetDrawW = FRAME_SRC_W * targetScale;
+  const targetDrawH = FRAME_SRC_H * targetScale;
+  const targetDx = (cw - targetDrawW) * 0.5;
+  // Place subject bottom cleanly at safeBotY; clamp to <= 0 so the image always reaches the top edge
+  const idealDy = safeBotY - subjectBottomRatio * targetDrawH;
+  const targetDy = clamp(idealDy, Math.min(0, ch - targetDrawH), 0);
 
-  const currBoxY = lerp(0, boxY, windowEase);
-  const currBoxH = lerp(ch, safeH, windowEase);
-  const currScale = lerp(fullScale, bandScale, windowEase);
+  const currScale = lerp(fullScale, targetScale, windowEase);
   const currDrawW = FRAME_SRC_W * currScale;
   const currDrawH = FRAME_SRC_H * currScale;
-  const currDx = lerp(fullDx, bandDx, windowEase);
-  const currDy = lerp(fullDy, bandDy, windowEase);
+  const currDx = lerp(fullDx, targetDx, windowEase);
+  const currDy = lerp(fullDy, targetDy, windowEase);
 
   ctx.save();
-  if (clearBg) {
-    ctx.fillStyle = '#08111f';
-    ctx.fillRect(0, 0, cw, ch);
-  }
-  if (windowEase > 0.002) {
-    ctx.beginPath();
-    ctx.rect(0, currBoxY, cw, currBoxH);
-    ctx.clip();
-  }
   ctx.globalAlpha = alpha;
   ctx.drawImage(bmp, currDx, currDy, currDrawW, currDrawH);
   ctx.restore();
@@ -442,12 +464,15 @@ export interface MobileCinematicStoryProps {
   onSelectIndustry: (key: IndustryKey) => void;
   formDraft: ContactDraft;
   onChangeDraft: (patch: Partial<ContactDraft>) => void;
-  reducedMotion: boolean;
+  /** True when reduced-motion portrait still-frame mode is active */
+  stillMode: boolean;
+  /** True when user opted in to play the film under reduced-motion preference */
+  onRequestPlayFilm?: () => void;
+  onJumpReady?: (fn: (targetId: string) => void) => void;
+  onDebugTelemetry?: (data: MobileDebugTelemetry) => void;
   closingHeadingRef: React.RefObject<HTMLHeadingElement | null>;
   formFounderBtnRef: React.RefObject<HTMLButtonElement | null>;
   formInvestorBtnRef: React.RefObject<HTMLButtonElement | null>;
-  onJumpReady?: (fn: (targetId: string) => void) => void;
-  onFallbackToStatic?: () => void;
 }
 
 export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
@@ -458,14 +483,18 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   onSelectIndustry,
   formDraft,
   onChangeDraft,
-  reducedMotion,
+  stillMode,
+  onRequestPlayFilm,
+  onJumpReady,
+  onDebugTelemetry,
   closingHeadingRef,
   formFounderBtnRef,
   formInvestorBtnRef,
-  onJumpReady,
-  onFallbackToStatic,
 }) => {
-  const journey = useMemo(() => buildMobileJourney(selectedRole), [selectedRole]);
+  const journey = useMemo(
+    () => buildMobileJourney(selectedRole, stillMode),
+    [selectedRole, stillMode]
+  );
   const windows = useMemo(() => computeClipWindows(journey), [journey]);
   const totalFrames = useMemo(
     () => journey.reduce((sum, c) => sum + c.frameCount, 0),
@@ -483,9 +512,10 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const formSectionRef = useRef<HTMLElement | null>(null);
   const scene01TopRef = useRef<HTMLDivElement | null>(null);
-  const scene01BottomRef = useRef<HTMLDivElement | null>(null);
   const scene04TopRef = useRef<HTMLDivElement | null>(null);
-  const scene04BottomRef = useRef<HTMLDivElement | null>(null);
+  const activeBottomCaptionRef = useRef<HTMLDivElement | null>(null);
+
+  const captionHeightMapRef = useRef<Record<MobileClipId, number>>({ ...DEFAULT_CAPTION_HEIGHT });
 
   const blobCacheRef = useRef<Map<string, Blob>>(new Map());
   const bitmapCacheRef = useRef<Map<string, DecodedFrame>>(new Map());
@@ -513,29 +543,6 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const lastStackKeyRef = useRef<string>('');
   const isLandscapeRef = useRef<boolean>(false);
 
-  const mobDebugEnabled = useMemo(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return new URLSearchParams(window.location.search).get('mobdebug') === '1';
-    } catch {
-      return false;
-    }
-  }, []);
-
-  const pushDebugError = useCallback((msg: string) => {
-    const clean = msg.slice(0, 140);
-    const arr = debugErrorsRef.current;
-    arr.push(clean);
-    if (arr.length > 5) {
-      arr.splice(0, arr.length - 5);
-    }
-  }, []);
-
-  // Silence unused prop while preserving LandingPageView compatibility (never tear down to static after mount)
-  void onFallbackToStatic;
-
-  // Locked viewport geometry: computed ONCE per width/orientation/large-height change (>= 150px).
-  // Height-only changes under 150px (Android Chrome address bar show/hide) NEVER rescale canvas or move text.
   const lockedGeomRef = useRef<LockedGeom>({
     w: 390,
     lvhH: 844,
@@ -565,68 +572,30 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   );
   const [nearClosing, setNearClosing] = useState<boolean>(false);
   const [bookBgReady, setBookBgReady] = useState<boolean>(false);
+  const [blendHeightPx, setBlendHeightPx] = useState<number>(
+    DEFAULT_CAPTION_HEIGHT['00'] + CTA_HEIGHT_PX + CAPTION_CTA_GAP_PX + BLEND_FADE_PX
+  );
   const [stageDims, setStageDims] = useState<{ w: number; h: number }>(() =>
     typeof window !== 'undefined'
       ? { w: window.innerWidth, h: window.innerHeight }
       : { w: 390, h: 844 }
   );
-  const [debugSnapshot, setDebugSnapshot] = useState<{
-    ua: string;
-    iosSafari: string;
-    rawDpr: number;
-    innerW: number;
-    innerH: number;
-    mode: string;
-    reason: string;
-    canvasW: number;
-    canvasH: number;
-    canvasPx: number;
-    requested: number;
-    decoded: number;
-    failed: number;
-    bitmapOk: number;
-    imgFallback: number;
-    clip: string;
-    frame: number;
-    posterReason: string;
-    errors: string[];
-  } | null>(null);
 
-  // Capture global errors + unhandled rejections for ?mobdebug=1 panel
-  useEffect(() => {
-    if (!mobDebugEnabled) return;
-    const onError = (ev: ErrorEvent) => {
-      pushDebugError(`err: ${ev.message || 'unknown'}`);
-    };
-    const onRejection = (ev: PromiseRejectionEvent) => {
-      const r = ev.reason;
-      const msg = r instanceof Error ? r.message : String(r ?? 'rejected');
-      pushDebugError(`rej: ${msg}`);
-    };
-    window.addEventListener('error', onError);
-    window.addEventListener('unhandledrejection', onRejection);
-    return () => {
-      window.removeEventListener('error', onError);
-      window.removeEventListener('unhandledrejection', onRejection);
-    };
-  }, [mobDebugEnabled, pushDebugError]);
+  const pushDebugError = useCallback((msg: string) => {
+    const clean = msg.slice(0, 140);
+    const arr = debugErrorsRef.current;
+    arr.push(clean);
+    if (arr.length > 5) arr.splice(0, arr.length - 5);
+  }, []);
 
+  // Push live telemetry upward for LandingPageView's unified ?mobdebug=1 overlay
   useEffect(() => {
-    if (!mobDebugEnabled) return;
-    const update = () => {
-      const diag = detectScrubModeDiagnostic();
+    if (!onDebugTelemetry) return;
+    const emit = () => {
       const canvas = canvasRef.current;
       const cw = canvas?.width ?? 0;
       const ch = canvas?.height ?? 0;
-      const ua = navigator.userAgent || '';
-      setDebugSnapshot({
-        ua: ua.slice(0, 120),
-        iosSafari: parseIosSafariVersion(ua),
-        rawDpr: Number((window.devicePixelRatio || 1).toFixed(2)),
-        innerW: window.innerWidth,
-        innerH: window.innerHeight,
-        mode: diag.mode,
-        reason: diag.reason,
+      onDebugTelemetry({
         canvasW: cw,
         canvasH: ch,
         canvasPx: cw * ch,
@@ -641,13 +610,12 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         errors: [...debugErrorsRef.current],
       });
     };
-    update();
-    const id = window.setInterval(update, 220);
+    emit();
+    const id = window.setInterval(emit, 250);
     return () => window.clearInterval(id);
-  }, [mobDebugEnabled]);
+  }, [onDebugTelemetry]);
 
-  // Apply locked geometry once per width/orientation change (or height delta >= 150px).
-  // Never rescales canvas, cover crop, or overlay height on address-bar hide/show (< 150px).
+  // Locked viewport geometry (ignores height-only changes < 150px for address-bar stability)
   useEffect(() => {
     const stageEl = pinnedStageRef.current;
     const rootEl = rootRef.current;
@@ -663,10 +631,9 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const prev = lockedGeomRef.current;
 
       const widthChanged = Math.abs(nextW - prev.w) >= 2;
-      const majorHeightChanged = Math.abs(measuredStageH - prev.lvhH) >= HEIGHT_CHANGE_THRESHOLD_PX;
-      if (!force && !widthChanged && !majorHeightChanged) {
-        return;
-      }
+      const majorHeightChanged =
+        Math.abs(measuredStageH - prev.lvhH) >= HEIGHT_CHANGE_THRESHOLD_PX;
+      if (!force && !widthChanged && !majorHeightChanged) return;
 
       const rawDpr = Math.min(2, window.devicePixelRatio || 1);
       const lvhH = Math.max(measuredStageH, nextWinH);
@@ -697,22 +664,16 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       rootEl.style.setProperty('--nv-mob-ribbon-right', `${metrics.ribbonRightPx}px`);
       rootEl.style.setProperty('--nv-mob-book-left-inset', `${metrics.leftInsetPx}px`);
 
-      // Publish locked CSS cover scale (independent of DPR) for deterministic inspection
       trackRef.current?.setAttribute('data-draw-scale', (coverScale / effDpr).toFixed(6));
       trackRef.current?.setAttribute('data-canvas-size', `${cw}x${ch}`);
 
       setStageDims((p) => (p.w === nextW && p.h === svhH ? p : { w: nextW, h: svhH }));
-      // Trigger single redraw at the new locked geometry
       drawnUrlRef.current = '';
     };
 
     applyLockedGeometry(true);
-
     const onResize = () => applyLockedGeometry(false);
-    const onOrient = () => {
-      window.requestAnimationFrame(() => applyLockedGeometry(true));
-    };
-
+    const onOrient = () => window.requestAnimationFrame(() => applyLockedGeometry(true));
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('orientationchange', onOrient, { passive: true });
     return () => {
@@ -727,6 +688,42 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     [stageDims.w, stageDims.h, isCompactLandscape]
   );
 
+  // Measure the active bottom caption block height so the shared blend hugs it precisely
+  useEffect(() => {
+    const el = activeBottomCaptionRef.current;
+    if (!el || activeClipId === '06') return;
+    const h = Math.round(el.offsetHeight);
+    if (h > 0) {
+      captionHeightMapRef.current[activeClipId] = h;
+    }
+  }, [activeClipId, selectedRole, selectedIndustry, stillMode, stageDims.w, stageDims.h]);
+
+  // Compute smoothly interpolated shared bottom blend height
+  useEffect(() => {
+    const getTargetBlend = (id: MobileClipId) => {
+      if (id === '06') return CTA_HEIGHT_PX + CAPTION_CTA_GAP_PX;
+      const capH = captionHeightMapRef.current[id] ?? DEFAULT_CAPTION_HEIGHT[id];
+      return capH + CTA_HEIGHT_PX + CAPTION_CTA_GAP_PX + BLEND_FADE_PX;
+    };
+
+    let targetH = getTargetBlend(activeClipId);
+    if (activeClipId === '01' || activeClipId === '04') {
+      const prevH = joinState ? getTargetBlend(joinState.prevId) : getTargetBlend('00');
+      if (stackTrans.windowEase < 1) {
+        targetH = lerp(prevH, getTargetBlend(activeClipId), stackTrans.windowEase);
+      }
+    } else if (joinState) {
+      targetH = lerp(
+        getTargetBlend(joinState.prevId),
+        getTargetBlend(joinState.currId),
+        smoothstep(joinState.alpha)
+      );
+    }
+
+    const rounded = Math.round(targetH);
+    setBlendHeightPx((prev) => (Math.abs(prev - rounded) <= 1 ? prev : rounded));
+  }, [activeClipId, joinState, stackTrans.windowEase, stillMode, selectedRole, stageDims.w, stageDims.h]);
+
   useEffect(() => {
     windowsRef.current = windows;
   }, [windows]);
@@ -734,9 +731,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   useEffect(() => {
     const bitmaps = bitmapCacheRef.current;
     return () => {
-      for (const entry of bitmaps.values()) {
-        closeDecodedFrame(entry);
-      }
+      for (const entry of bitmaps.values()) closeDecodedFrame(entry);
       bitmaps.clear();
     };
   }, []);
@@ -748,9 +743,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       (entries) => {
         const inView = entries.some((e) => e.isIntersecting);
         setFormInView(inView);
-        if (inView) {
-          setBookBgReady(true);
-        }
+        if (inView) setBookBgReady(true);
       },
       { threshold: 0.01 }
     );
@@ -760,9 +753,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
 
   useEffect(() => {
     document.body.classList.toggle('nv-mob-form-in-view', formInView);
-    return () => {
-      document.body.classList.remove('nv-mob-form-in-view');
-    };
+    return () => document.body.classList.remove('nv-mob-form-in-view');
   }, [formInView]);
 
   const lastRoleRef = useRef<VisitorRole | null>(selectedRole);
@@ -823,11 +814,8 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       })
         .then((entry) => {
           decodedCountRef.current += 1;
-          if (entry.decoder === 'bitmap') {
-            bitmapOkCountRef.current += 1;
-          } else {
-            imgFallbackCountRef.current += 1;
-          }
+          if (entry.decoder === 'bitmap') bitmapOkCountRef.current += 1;
+          else imgFallbackCountRef.current += 1;
           putBitmap(url, entry);
         })
         .catch((err) => {
@@ -891,7 +879,6 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const refreshPrefetchQueue = useCallback(
     (globalFrame: number) => {
       const ws = windowsRef.current;
-      const { winIdx, win, localFrame } = resolveWindowByGlobal(ws, globalFrame);
       const seen = new Set<string>();
       const queue: string[] = [];
       const push = (clipId: MobileClipId, frame: number) => {
@@ -902,6 +889,17 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         }
       };
 
+      if (stillMode) {
+        // Reduced motion still mode: fetch ONLY 1 still frame per scene in the active journey
+        for (const w of ws) {
+          push(w.spec.id, STILL_FRAME_BY_CLIP[w.spec.id]);
+        }
+        fetchQueueRef.current = queue;
+        pumpFetchQueue();
+        return;
+      }
+
+      const { winIdx, win, localFrame } = resolveWindowByGlobal(ws, globalFrame);
       push(win.spec.id, localFrame);
       for (let d = 1; d <= 12; d += 1) {
         if (localFrame + d <= win.spec.frameCount) push(win.spec.id, localFrame + d);
@@ -928,15 +926,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           localProg >= 0.55
             ? next.spec.frameCount
             : Math.min(NEXT_CLIP_PREFETCH_COUNT, next.spec.frameCount);
-        for (let f = 1; f <= cap; f += 1) {
-          push(next.spec.id, f);
-        }
+        for (let f = 1; f <= cap; f += 1) push(next.spec.id, f);
       }
 
       fetchQueueRef.current = queue;
       pumpFetchQueue();
     },
-    [baseUrl, pumpFetchQueue]
+    [baseUrl, pumpFetchQueue, stillMode]
   );
 
   // Scroll mapping uses locked svh height so showing/hiding the browser bar causes zero jumps
@@ -964,7 +960,12 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       }
       const win = ws[winIdx];
       const localT = clamp((rawProg - win.start) / Math.max(1e-5, win.end - win.start), 0, 1);
-      targetGlobalRef.current = win.globalStart + localT * Math.max(0, win.spec.frameCount - 1);
+      if (stillMode) {
+        // Snap target strictly to the scene's still frame (zero camera movement within a scene)
+        targetGlobalRef.current = win.globalStart + STILL_FRAME_BY_CLIP[win.spec.id] - 1;
+      } else {
+        targetGlobalRef.current = win.globalStart + localT * Math.max(0, win.spec.frameCount - 1);
+      }
 
       const formEl = formSectionRef.current;
       const reachedEnd = y >= trackTop + scrollable - 24;
@@ -974,16 +975,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         if (fr.top < svhH + 900) setBookBgReady(true);
         const headingEl = formEl.querySelector('.nv-book-heading') as HTMLElement | null;
         const anchorTop = headingEl ? headingEl.getBoundingClientRect().top : fr.top + 110;
-        // Fade form in cleanly once its heading enters on paper above the bottom 20%, reaching 1 well before rest
-        const fadeStartY = svhH * 0.80;
+        const fadeStartY = svhH * 0.8;
         const fadeSpan = Math.max(120, svhH * 0.22);
         const atRest = y >= trackTop + trackEl.offsetHeight - svhH - 8 || anchorTop <= svhH * 0.56;
         const nextOpacity = atRest ? 1 : clamp((fadeStartY - anchorTop) / fadeSpan, 0, 1);
         setFormFadeOpacity((prev) => (Math.abs(prev - nextOpacity) < 0.01 ? prev : nextOpacity));
       }
-      if (win.spec.id === '05' || win.spec.id === '06') {
-        setNearClosing(true);
-      }
+      if (win.spec.id === '05' || win.spec.id === '06') setNearClosing(true);
 
       refreshPrefetchQueue(Math.round(targetGlobalRef.current));
     };
@@ -995,7 +993,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('orientationchange', onScroll);
     };
-  }, [windows, refreshPrefetchQueue]);
+  }, [windows, refreshPrefetchQueue, stillMode]);
 
   const getBestCachedBitmap = useCallback(
     (
@@ -1007,6 +1005,8 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const exactEntry = bitmapCacheRef.current.get(exactUrl);
       if (exactEntry) return { url: exactUrl, bmp: exactEntry.source };
       ensureBitmap(exactUrl);
+
+      if (stillMode) return null;
 
       for (let d = 1; d <= 16; d += 1) {
         if (localFrame - d >= 1) {
@@ -1022,8 +1022,16 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       }
       return null;
     },
-    [baseUrl, ensureBitmap]
+    [baseUrl, ensureBitmap, stillMode]
   );
+
+  // When switching stillMode <-> film mode, force immediate redraw
+  useEffect(() => {
+    drawnUrlRef.current = '';
+    lastStackKeyRef.current = '';
+    lastJoinKeyRef.current = '';
+    refreshPrefetchQueue(Math.round(targetGlobalRef.current));
+  }, [stillMode, refreshPrefetchQueue]);
 
   useEffect(() => {
     let rafId = 0;
@@ -1034,7 +1042,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const current = smoothedGlobalRef.current;
       const diff = target - current;
 
-      if (reducedMotion || Math.abs(diff) < 0.04) {
+      if (stillMode || Math.abs(diff) < 0.04) {
         smoothedGlobalRef.current = target;
       } else {
         smoothedGlobalRef.current = current + diff * LERP_FACTOR;
@@ -1043,13 +1051,20 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const displayGlobal = clamp(Math.round(smoothedGlobalRef.current), 1, totalFrames);
       const ws = windowsRef.current;
       const { winIdx, win, localFrame } = resolveWindowByGlobal(ws, displayGlobal);
-      const localT = (localFrame - 1) / Math.max(1, win.spec.frameCount - 1);
+      const effectiveLocalFrame = stillMode ? STILL_FRAME_BY_CLIP[win.spec.id] : localFrame;
+      const localT = (effectiveLocalFrame - 1) / Math.max(1, win.spec.frameCount - 1);
       const prevId = winIdx > 0 ? ws[winIdx - 1].spec.id : null;
 
-      const overlap = win.spec.overlapPrevFrames;
+      const overlap = stillMode ? 0 : win.spec.overlapPrevFrames;
       const isStackedScene = win.spec.id === '01' || win.spec.id === '04';
       const nextStack = isStackedScene
-        ? computeStackTransition(localFrame, win.spec.frameCount, prevId, overlap, reducedMotion)
+        ? computeStackTransition(
+            effectiveLocalFrame,
+            win.spec.frameCount,
+            prevId,
+            overlap,
+            stillMode
+          )
         : {
             fadeAlpha: 1,
             windowEase: 1,
@@ -1058,7 +1073,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             showFullBleedCrossfade: false,
           };
 
-      const isInJoin = winIdx > 0 && overlap > 0 && localFrame <= overlap;
+      const isInJoin = !stillMode && winIdx > 0 && overlap > 0 && localFrame <= overlap;
       const blendAlpha = isStackedScene
         ? nextStack.fadeAlpha
         : isInJoin
@@ -1086,13 +1101,9 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         setActiveClipId(win.spec.id);
         setClipProgress(localT);
         setJoinState(
-          isInJoin && prevId
-            ? { prevId, currId: win.spec.id, alpha: blendAlpha }
-            : null
+          isInJoin && prevId ? { prevId, currId: win.spec.id, alpha: blendAlpha } : null
         );
-        if (isStackedScene) {
-          setStackTrans(nextStack);
-        }
+        if (isStackedScene) setStackTrans(nextStack);
       }
 
       const canvas = canvasRef.current;
@@ -1103,56 +1114,38 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const cw = canvas.width;
       const ch = canvas.height;
       const geom = lockedGeomRef.current;
-      const currHit = getBestCachedBitmap(win.spec.id, localFrame, win.spec.frameCount);
+      const currHit = getBestCachedBitmap(win.spec.id, effectiveLocalFrame, win.spec.frameCount);
       if (!currHit) return;
 
-      const drawKey = isInJoin || (isStackedScene && nextStack.windowEase < 1)
-        ? `${winIdx}:${localFrame}:${blendAlpha.toFixed(2)}:${nextStack.windowEase.toFixed(3)}:${cw}x${ch}`
-        : `${currHit.url}:${win.spec.id}:${cw}x${ch}`;
+      const drawKey =
+        isInJoin || (isStackedScene && nextStack.windowEase < 1)
+          ? `${winIdx}:${effectiveLocalFrame}:${blendAlpha.toFixed(2)}:${nextStack.windowEase.toFixed(3)}:${cw}x${ch}`
+          : `${currHit.url}:${win.spec.id}:${stillMode ? 'still' : 'film'}:${cw}x${ch}`;
       if (drawKey === drawnUrlRef.current) return;
 
       try {
         let activeScale = geom.coverScale;
-        if (isStackedScene && !isLandscapeRef.current) {
-          // Use offsetHeight (transform-invariant) so sliding bands never feedback-loop into canvas crop
-          const topEl = win.spec.id === '01' ? scene01TopRef.current : scene04TopRef.current;
-          const botEl = win.spec.id === '01' ? scene01BottomRef.current : scene04BottomRef.current;
-          const topRestingH = topEl?.offsetHeight ?? (win.spec.id === '01' ? 160 : 150);
-          const botRestingH = botEl?.offsetHeight ?? (win.spec.id === '01' ? 210 : 330);
-          const boxY = Math.max(0, topRestingH * geom.dpr);
-          const boxH = Math.max(140, (geom.svhH - topRestingH - botRestingH) * geom.dpr);
-          const subjectCenterY = win.spec.id === '01' ? 0.515 : 0.56;
+        ctx.fillStyle = '#08111f';
+        ctx.fillRect(0, 0, cw, ch);
 
-          ctx.fillStyle = '#08111f';
-          ctx.fillRect(0, 0, cw, ch);
+        if (isStackedScene && !isLandscapeRef.current) {
+          const botCapH =
+            captionHeightMapRef.current[win.spec.id] ?? DEFAULT_CAPTION_HEIGHT[win.spec.id];
+          // For 01 keep all 4 arches above the fade; for 04 keep the open book cleanly above the solid caption text
+          const extraClearPx = win.spec.id === '01' ? 54 : 18;
+          const safeBotPx = geom.svhH - (botCapH + CTA_HEIGHT_PX + CAPTION_CTA_GAP_PX + extraClearPx);
+          const safeBotY = safeBotPx * geom.dpr;
+          const subjectBottomRatio = win.spec.id === '01' ? 0.785 : 0.78;
 
           if (isInJoin && winIdx > 0 && nextStack.showFullBleedCrossfade) {
             const prev = ws[winIdx - 1];
-            const prevHit = getBestCachedBitmap(prev.spec.id, prev.spec.frameCount, prev.spec.frameCount);
-            if (prevHit) {
-              drawBitmapCover(ctx, prevHit.bmp, cw, ch, geom.coverScale, prev.spec.focalX, prev.spec.focalY, 1);
-            }
-            activeScale = drawFrameCoverBandEased(
-              ctx,
-              currHit.bmp,
-              cw,
-              ch,
-              geom.coverScale,
-              win.spec.focalX,
-              win.spec.focalY,
-              boxY,
-              boxH,
-              subjectCenterY,
-              nextStack.windowEase,
-              nextStack.fadeAlpha,
-              false
+            const prevHit = getBestCachedBitmap(
+              prev.spec.id,
+              prev.spec.frameCount,
+              prev.spec.frameCount
             );
-          } else if (isInJoin && winIdx > 0 && prevId === '01') {
-            // Neutral 01 -> 04 already-stacked cross-fade
-            const prev = ws[winIdx - 1];
-            const prevHit = getBestCachedBitmap(prev.spec.id, prev.spec.frameCount, prev.spec.frameCount);
             if (prevHit) {
-              drawFrameCoverBandEased(
+              drawBitmapCover(
                 ctx,
                 prevHit.bmp,
                 cw,
@@ -1160,15 +1153,10 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
                 geom.coverScale,
                 prev.spec.focalX,
                 prev.spec.focalY,
-                boxY,
-                boxH,
-                0.515,
-                1,
-                1,
-                false
+                1
               );
             }
-            activeScale = drawFrameCoverBandEased(
+            activeScale = drawFrameSoftFramed(
               ctx,
               currHit.bmp,
               cw,
@@ -1176,15 +1164,48 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               geom.coverScale,
               win.spec.focalX,
               win.spec.focalY,
-              boxY,
-              boxH,
-              subjectCenterY,
+              safeBotY,
+              subjectBottomRatio,
+              nextStack.windowEase,
+              nextStack.fadeAlpha
+            );
+          } else if (isInJoin && winIdx > 0 && prevId === '01') {
+            const prev = ws[winIdx - 1];
+            const prevHit = getBestCachedBitmap(
+              prev.spec.id,
+              prev.spec.frameCount,
+              prev.spec.frameCount
+            );
+            if (prevHit) {
+              drawFrameSoftFramed(
+                ctx,
+                prevHit.bmp,
+                cw,
+                ch,
+                geom.coverScale,
+                prev.spec.focalX,
+                prev.spec.focalY,
+                safeBotY,
+                0.785,
+                1,
+                1
+              );
+            }
+            activeScale = drawFrameSoftFramed(
+              ctx,
+              currHit.bmp,
+              cw,
+              ch,
+              geom.coverScale,
+              win.spec.focalX,
+              win.spec.focalY,
+              safeBotY,
+              subjectBottomRatio,
               1,
-              nextStack.fadeAlpha,
-              false
+              nextStack.fadeAlpha
             );
           } else {
-            activeScale = drawFrameCoverBandEased(
+            activeScale = drawFrameSoftFramed(
               ctx,
               currHit.bmp,
               cw,
@@ -1192,30 +1213,54 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               geom.coverScale,
               win.spec.focalX,
               win.spec.focalY,
-              boxY,
-              boxH,
-              subjectCenterY,
+              safeBotY,
+              subjectBottomRatio,
               nextStack.windowEase,
-              1,
-              false
+              1
             );
           }
         } else if (isLandscapeRef.current) {
-          ctx.fillStyle = '#08111f';
-          ctx.fillRect(0, 0, cw, ch);
           activeScale = drawBitmapContain(ctx, currHit.bmp, cw, ch, 0, 0, cw * 0.44, ch, 1);
         } else if (isInJoin && winIdx > 0) {
           const prev = ws[winIdx - 1];
-          const prevHit = getBestCachedBitmap(prev.spec.id, prev.spec.frameCount, prev.spec.frameCount);
+          const prevHit = getBestCachedBitmap(
+            prev.spec.id,
+            prev.spec.frameCount,
+            prev.spec.frameCount
+          );
           if (prevHit) {
-            drawBitmapCover(ctx, prevHit.bmp, cw, ch, geom.coverScale, prev.spec.focalX, prev.spec.focalY, 1);
-          } else {
-            ctx.fillStyle = '#08111f';
-            ctx.fillRect(0, 0, cw, ch);
+            drawBitmapCover(
+              ctx,
+              prevHit.bmp,
+              cw,
+              ch,
+              geom.coverScale,
+              prev.spec.focalX,
+              prev.spec.focalY,
+              1
+            );
           }
-          drawBitmapCover(ctx, currHit.bmp, cw, ch, geom.coverScale, win.spec.focalX, win.spec.focalY, blendAlpha);
+          drawBitmapCover(
+            ctx,
+            currHit.bmp,
+            cw,
+            ch,
+            geom.coverScale,
+            win.spec.focalX,
+            win.spec.focalY,
+            blendAlpha
+          );
         } else {
-          drawBitmapCover(ctx, currHit.bmp, cw, ch, geom.coverScale, win.spec.focalX, win.spec.focalY, 1);
+          drawBitmapCover(
+            ctx,
+            currHit.bmp,
+            cw,
+            ch,
+            geom.coverScale,
+            win.spec.focalX,
+            win.spec.focalY,
+            1
+          );
         }
 
         drawnUrlRef.current = drawKey;
@@ -1242,7 +1287,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [reducedMotion, totalFrames, getBestCachedBitmap, hasDrawnFrame, pushDebugError]);
+  }, [stillMode, totalFrames, getBestCachedBitmap, hasDrawnFrame, pushDebugError]);
 
   useEffect(() => {
     refreshPrefetchQueue(1);
@@ -1254,10 +1299,11 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         const formEl = formSectionRef.current;
         if (formEl) {
           setBookBgReady(true);
-          formEl.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
-          window.setTimeout(() => {
-            closingHeadingRef.current?.focus({ preventScroll: true });
-          }, reducedMotion ? 20 : 480);
+          formEl.scrollIntoView({ behavior: stillMode ? 'auto' : 'smooth', block: 'start' });
+          window.setTimeout(
+            () => closingHeadingRef.current?.focus({ preventScroll: true }),
+            stillMode ? 20 : 480
+          );
         }
         return;
       }
@@ -1279,7 +1325,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         if (idx >= 0) {
           targetProg =
             windows[idx].start +
-            (windows[idx].end - windows[idx].start) * (targetId === 'industries' ? 0.42 : 0.2);
+            (windows[idx].end - windows[idx].start) * (targetId === 'industries' ? 0.55 : 0.3);
         }
       } else if (targetId === 'how-it-works') {
         const idx = windows.findIndex((w) => w.spec.id === '02A' || w.spec.id === '02B');
@@ -1289,7 +1335,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           const oneIdx = windows.findIndex((w) => w.spec.id === '01');
           targetProg =
             oneIdx >= 0
-              ? windows[oneIdx].start + (windows[oneIdx].end - windows[oneIdx].start) * 0.2
+              ? windows[oneIdx].start + (windows[oneIdx].end - windows[oneIdx].start) * 0.3
               : 0;
         }
       } else if (targetId === 'confidentiality') {
@@ -1301,10 +1347,10 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
 
       window.scrollTo({
         top: Math.max(0, Math.round(trackTop + scrollable * clamp(targetProg, 0, 1))),
-        behavior: reducedMotion ? 'auto' : 'smooth',
+        behavior: stillMode ? 'auto' : 'smooth',
       });
     },
-    [windows, reducedMotion, closingHeadingRef]
+    [windows, stillMode, closingHeadingRef]
   );
 
   useEffect(() => {
@@ -1313,21 +1359,18 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
 
   const activeIndustryObj =
     LANDING_INDUSTRIES.items.find((i) => i.key === selectedIndustry) || LANDING_INDUSTRIES.items[0];
-
   const howRoleCopy =
     selectedRole === 'FOUNDER'
       ? LANDING_HOW_IT_WORKS.founder
       : selectedRole === 'INVESTOR'
         ? LANDING_HOW_IT_WORKS.investor
         : null;
-
   const disclosureCopy =
     selectedRole === 'FOUNDER'
       ? LANDING_DISCLOSURE_COPY.founder
       : selectedRole === 'INVESTOR'
         ? LANDING_DISCLOSURE_COPY.investor
         : LANDING_DISCLOSURE_COPY.neutral;
-
   const openingRoleCopy =
     selectedRole === 'FOUNDER'
       ? LANDING_OPENING_COPY.founder
@@ -1335,12 +1378,20 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         ? LANDING_OPENING_COPY.investor
         : null;
 
-  // Seamless swap to 06-last.png inside the EXACT SAME pinned 100lvh layer (left top, cover)
   const showClosingFinalStill =
-    (activeClipId === '06' && clipProgress >= 0.94) || pastTrackEnd || formInView;
+    (activeClipId === '06' && (stillMode || clipProgress >= 0.94)) || pastTrackEnd || formInView;
   const showRoleBarPadding = selectedRole !== null;
   const showSplitBands = activeClipId === '01' || activeClipId === '04';
   const effectiveFormOpacity = showClosingFinalStill ? formFadeOpacity : 0;
+
+  // Shared bottom blend opacity: persistent across 00..05, fades smoothly out in Scene 06 before paper arrives
+  const sharedBlendOpacity =
+    formInView || pastTrackEnd
+      ? 0
+      : activeClipId === '06'
+        ? clamp(1 - clipProgress / 0.28, 0, 1)
+        : 1;
+
   const topScrimOpacity =
     activeClipId === '06' || formInView
       ? 0
@@ -1364,7 +1415,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     }
   };
 
-  // Renders any scene's locked TOP caption/stack overlay at fixed coordinates
+  // Top locked caption overlay (per scene)
   const renderSceneOverlay = (clipId: MobileClipId, opacity: number, isExiting: boolean) => {
     const pointerStyle: React.CSSProperties = {
       opacity,
@@ -1373,9 +1424,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     const key = isExiting ? `exit-${clipId}` : `curr-${clipId}`;
 
     if (clipId === '00') {
-      // Hero grouped cleanly in the midnight navy sky area (like desktop); no bottom text scrim
       return (
-        <div key={key} id={isExiting ? undefined : 'hero-scene'} className="nv-mob-scene-hero" style={pointerStyle}>
+        <div
+          key={key}
+          id={isExiting ? undefined : 'hero-scene'}
+          className="nv-mob-scene-hero"
+          style={pointerStyle}
+        >
           <div className="nv-mob-hero-top">
             <h1 className="nv-mob-hero-headline">
               <span className="nv-mob-hero-lead">{LANDING_HERO_COPY.headlineLead}</span>
@@ -1389,32 +1444,19 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     }
 
     if (clipId === '01') {
-      const we = isExiting || isCompactLandscape ? 1 : stackTrans.windowEase;
-      const tce = isExiting || isCompactLandscape ? 1 : stackTrans.topContentEase;
-      const bce = isExiting || isCompactLandscape ? 1 : stackTrans.botContentEase;
+      const we = isExiting || isCompactLandscape || stillMode ? 1 : stackTrans.windowEase;
+      const tce = isExiting || isCompactLandscape || stillMode ? 1 : stackTrans.topContentEase;
       const topBandStyle: React.CSSProperties = isCompactLandscape
         ? {}
         : {
-            transform: `translate3d(0, ${(-(1 - we) * 100).toFixed(2)}%, 0)`,
+            transform: stillMode ? undefined : `translate3d(0, ${(-(1 - we) * 100).toFixed(2)}%, 0)`,
             opacity: we <= 0.01 ? 0 : 1,
             pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
           };
-      const botBandStyle: React.CSSProperties = isCompactLandscape
-        ? {}
-        : {
-            transform: `translate3d(0, calc(${((1 - we) * 100).toFixed(2)}% + ${((1 - we) * 120).toFixed(1)}px), 0)`,
-            opacity: we <= 0.01 ? 0 : 1,
-            pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
-          };
       const topContentStyle: React.CSSProperties = {
         opacity: tce,
-        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - tce) * 8).toFixed(2)}px, 0)`,
+        transform: stillMode ? undefined : `translate3d(0, ${((1 - tce) * 8).toFixed(2)}px, 0)`,
         pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
-      };
-      const botContentStyle: React.CSSProperties = {
-        opacity: bce,
-        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - bce) * 8).toFixed(2)}px, 0)`,
-        pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
       };
 
       return (
@@ -1472,60 +1514,18 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               )}
             </div>
           </div>
-
-          <div className="nv-mob-stack-film-gap" aria-hidden="true" />
-
-          <div
-            ref={isExiting ? undefined : scene01BottomRef}
-            id={isExiting ? undefined : 'industries'}
-            className="nv-mob-stack-bottom"
-            style={botBandStyle}
-          >
-            <div className="nv-mob-bottom-band nv-mob-industries" style={botContentStyle}>
-              <div
-                className="nv-mob-arch-tabs"
-                role="tablist"
-                aria-label={LANDING_INDUSTRIES.tablistLabel}
-              >
-                {LANDING_INDUSTRIES.items.map((item, idx) => {
-                  const active = selectedIndustry === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      className={`nv-mob-arch-tab ${active ? 'is-selected' : ''}`}
-                      onClick={() => onSelectIndustry(item.key)}
-                      onKeyDown={(e) => handleIndustryKeyDown(e, idx)}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <div
-                className="nv-mob-arch-detail"
-                role="tabpanel"
-                aria-label={activeIndustryObj.label}
-              >
-                <p className="nv-mob-arch-example">{activeIndustryObj.example}</p>
-                <p className="nv-mob-arch-q">
-                  {selectedRole === 'INVESTOR'
-                    ? activeIndustryObj.investorQuestion
-                    : activeIndustryObj.founderQuestion}
-                </p>
-                <p className="nv-mob-arch-note">{LANDING_INDUSTRIES.disclaimer}</p>
-              </div>
-            </div>
-          </div>
         </div>
       );
     }
 
     if ((clipId === '02A' || clipId === '02B') && howRoleCopy) {
       return (
-        <div key={key} id={isExiting ? undefined : 'how-it-works'} className="nv-mob-scene-steps" style={pointerStyle}>
+        <div
+          key={key}
+          id={isExiting ? undefined : 'how-it-works'}
+          className="nv-mob-scene-steps"
+          style={pointerStyle}
+        >
           <div className="nv-mob-top-band">
             <span className="nv-mob-eyebrow">{howRoleCopy.label ?? howRoleCopy.eyebrow}</span>
             <h2 className="nv-mob-heading-sm">{howRoleCopy.heading}</h2>
@@ -1551,32 +1551,19 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     }
 
     if (clipId === '04') {
-      const we = isExiting || isCompactLandscape ? 1 : stackTrans.windowEase;
-      const tce = isExiting || isCompactLandscape ? 1 : stackTrans.topContentEase;
-      const bce = isExiting || isCompactLandscape ? 1 : stackTrans.botContentEase;
+      const we = isExiting || isCompactLandscape || stillMode ? 1 : stackTrans.windowEase;
+      const tce = isExiting || isCompactLandscape || stillMode ? 1 : stackTrans.topContentEase;
       const topBandStyle: React.CSSProperties = isCompactLandscape
         ? {}
         : {
-            transform: `translate3d(0, ${(-(1 - we) * 100).toFixed(2)}%, 0)`,
+            transform: stillMode ? undefined : `translate3d(0, ${(-(1 - we) * 100).toFixed(2)}%, 0)`,
             opacity: we <= 0.01 ? 0 : 1,
             pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
           };
-      const botBandStyle: React.CSSProperties = isCompactLandscape
-        ? {}
-        : {
-            transform: `translate3d(0, calc(${((1 - we) * 100).toFixed(2)}% + ${((1 - we) * 120).toFixed(1)}px), 0)`,
-            opacity: we <= 0.01 ? 0 : 1,
-            pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
-          };
       const topContentStyle: React.CSSProperties = {
         opacity: tce,
-        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - tce) * 8).toFixed(2)}px, 0)`,
+        transform: stillMode ? undefined : `translate3d(0, ${((1 - tce) * 8).toFixed(2)}px, 0)`,
         pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
-      };
-      const botContentStyle: React.CSSProperties = {
-        opacity: bce,
-        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - bce) * 8).toFixed(2)}px, 0)`,
-        pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
       };
 
       return (
@@ -1596,41 +1583,18 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               <h2 className="nv-mob-heading-sm">{disclosureCopy.heading}</h2>
             </div>
           </div>
-
-          <div className="nv-mob-stack-film-gap is-book-window" aria-hidden="true" />
-
-          <div
-            ref={isExiting ? undefined : scene04BottomRef}
-            className="nv-mob-stack-bottom is-stages-band"
-            style={botBandStyle}
-          >
-            <div className="nv-mob-bottom-band" style={botContentStyle}>
-              <ol className="nv-mob-stages">
-                {disclosureCopy.stages.map((stage) => (
-                  <li key={stage.number} className="nv-mob-stage-item">
-                    <span className="nv-mob-step-num" aria-hidden="true">
-                      {stage.number}
-                    </span>
-                    <div>
-                      <h3 className="nv-mob-stage-title">{stage.title}</h3>
-                      <p className="nv-mob-stage-body">{stage.body}</p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-              <p className="nv-mob-trust">{disclosureCopy.trustStatement}</p>
-              {disclosureCopy.trustNote && (
-                <p className="nv-mob-trust-note">{disclosureCopy.trustNote}</p>
-              )}
-            </div>
-          </div>
         </div>
       );
     }
 
     if (clipId === '05') {
       return (
-        <div key={key} id={isExiting ? undefined : 'mutual-interest'} className="nv-mob-scene-mutual" style={pointerStyle}>
+        <div
+          key={key}
+          id={isExiting ? undefined : 'mutual-interest'}
+          className="nv-mob-scene-mutual"
+          style={pointerStyle}
+        >
           <div className="nv-mob-top-band">
             <span className="nv-mob-eyebrow">{LANDING_HERO_COPY.brand}</span>
             <h2 className="nv-mob-heading-sm">{disclosureCopy.stages[2].title}</h2>
@@ -1642,24 +1606,100 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     return null;
   };
 
-  // Fixed viewport-bottom caption blocks (anchored directly above the sticky CTA bar with attached scrim)
+  // ALL bottom blocks (00, 01, 02A/02B, 03A/03B, 04, 05) share the single persistent bottom blend layer (z-index: 60)
   const renderFixedBottomCaption = (clipId: MobileClipId, opacity: number, isExiting: boolean) => {
-    const style: React.CSSProperties = {
-      opacity,
-      pointerEvents: isExiting ? 'none' : undefined,
-    };
     const key = isExiting ? `exit-bot-${clipId}` : `curr-bot-${clipId}`;
 
     if (clipId === '00') {
+      const cueHidden = isScrollCueHidden && !stillMode;
       return (
         <div
           key={key}
-          className={`nv-mob-hero-scroll-cue ${isScrollCueHidden ? 'is-hidden' : ''}`}
-          style={style}
-          aria-hidden={isScrollCueHidden || isExiting}
+          ref={isExiting ? undefined : activeBottomCaptionRef}
+          className={`nv-mob-fixed-bottom-caption is-hero-bottom ${cueHidden && !stillMode ? 'is-hidden' : ''}`}
+          data-caption-clip="00"
+          style={{
+            opacity: isExiting ? opacity : 1,
+            pointerEvents: isExiting ? 'none' : undefined,
+          }}
         >
-          <span>{LANDING_HERO_COPY.scrollCue}</span>
-          <span aria-hidden="true">&darr;</span>
+          <div className="nv-mob-hero-bottom-inner">
+            {stillMode && onRequestPlayFilm && (
+              <button
+                type="button"
+                className="nv-mob-play-film-btn"
+                onClick={onRequestPlayFilm}
+              >
+                Play the film
+              </button>
+            )}
+            <div
+              className={`nv-mob-hero-scroll-cue-inline ${cueHidden ? 'is-hidden' : ''}`}
+              aria-hidden={cueHidden || isExiting}
+            >
+              <span>{LANDING_HERO_COPY.scrollCue}</span>
+              <span aria-hidden="true">&darr;</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (clipId === '01') {
+      const bce = isExiting || isCompactLandscape || stillMode ? opacity : stackTrans.botContentEase;
+      return (
+        <div
+          key={key}
+          ref={isExiting ? undefined : activeBottomCaptionRef}
+          id={isExiting ? undefined : 'industries'}
+          className="nv-mob-fixed-bottom-caption is-industries-caption"
+          data-caption-clip="01"
+          style={{
+            opacity: bce,
+            transform:
+              stillMode || isExiting
+                ? undefined
+                : `translate3d(0, ${((1 - bce) * 8).toFixed(2)}px, 0)`,
+            pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
+          }}
+        >
+          <div className="nv-mob-bottom-band nv-mob-industries">
+            <div
+              className="nv-mob-arch-tabs"
+              role="tablist"
+              aria-label={LANDING_INDUSTRIES.tablistLabel}
+            >
+              {LANDING_INDUSTRIES.items.map((item, idx) => {
+                const active = selectedIndustry === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`nv-mob-arch-tab ${active ? 'is-selected' : ''}`}
+                    onClick={() => onSelectIndustry(item.key)}
+                    onKeyDown={(e) => handleIndustryKeyDown(e, idx)}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              className="nv-mob-arch-detail"
+              role="tabpanel"
+              aria-label={activeIndustryObj.label}
+            >
+              <p className="nv-mob-arch-example">{activeIndustryObj.example}</p>
+              <p className="nv-mob-arch-q">
+                {selectedRole === 'INVESTOR'
+                  ? activeIndustryObj.investorQuestion
+                  : activeIndustryObj.founderQuestion}
+              </p>
+              <p className="nv-mob-arch-note">{LANDING_INDUSTRIES.disclaimer}</p>
+            </div>
+          </div>
         </div>
       );
     }
@@ -1668,9 +1708,10 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       return (
         <div
           key={key}
+          ref={isExiting ? undefined : activeBottomCaptionRef}
           className="nv-mob-fixed-bottom-caption"
           data-caption-clip={clipId}
-          style={style}
+          style={{ opacity, pointerEvents: 'none' }}
         >
           <div className="nv-mob-bottom-band">
             <ol className="nv-mob-steps">
@@ -1695,9 +1736,10 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       return (
         <div
           key={key}
+          ref={isExiting ? undefined : activeBottomCaptionRef}
           className="nv-mob-fixed-bottom-caption"
           data-caption-clip={clipId}
-          style={style}
+          style={{ opacity, pointerEvents: 'none' }}
         >
           <div className="nv-mob-bottom-band">
             <ol className="nv-mob-steps">
@@ -1718,13 +1760,54 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       );
     }
 
+    if (clipId === '04') {
+      const bce = isExiting || isCompactLandscape || stillMode ? opacity : stackTrans.botContentEase;
+      return (
+        <div
+          key={key}
+          ref={isExiting ? undefined : activeBottomCaptionRef}
+          className="nv-mob-fixed-bottom-caption is-stages-caption"
+          data-caption-clip="04"
+          style={{
+            opacity: bce,
+            transform:
+              stillMode || isExiting
+                ? undefined
+                : `translate3d(0, ${((1 - bce) * 8).toFixed(2)}px, 0)`,
+            pointerEvents: 'none',
+          }}
+        >
+          <div className="nv-mob-bottom-band">
+            <ol className="nv-mob-stages">
+              {disclosureCopy.stages.map((stage) => (
+                <li key={stage.number} className="nv-mob-stage-item">
+                  <span className="nv-mob-step-num" aria-hidden="true">
+                    {stage.number}
+                  </span>
+                  <div>
+                    <h3 className="nv-mob-stage-title">{stage.title}</h3>
+                    <p className="nv-mob-stage-body">{stage.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <p className="nv-mob-trust">{disclosureCopy.trustStatement}</p>
+            {disclosureCopy.trustNote && (
+              <p className="nv-mob-trust-note">{disclosureCopy.trustNote}</p>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     if (clipId === '05') {
       return (
         <div
           key={key}
+          ref={isExiting ? undefined : activeBottomCaptionRef}
           className="nv-mob-fixed-bottom-caption"
-          data-caption-clip={clipId}
-          style={style}
+          data-caption-clip="05"
+          style={{ opacity, pointerEvents: 'none' }}
         >
           <div className="nv-mob-bottom-band">
             <p className="nv-mob-mutual-body">{LANDING_DISCLOSURE_COPY.serviceStatement}</p>
@@ -1740,11 +1823,12 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   return (
     <div
       ref={rootRef}
-      className={`nv-mob-root ${showRoleBarPadding ? 'has-role-bar' : ''} ${isCompactLandscape ? 'is-landscape' : ''}`.trim()}
+      className={`nv-mob-root ${showRoleBarPadding ? 'has-role-bar' : ''} ${isCompactLandscape ? 'is-landscape' : ''} ${stillMode ? 'is-still-mode' : ''}`.trim()}
       style={
         {
           '--nv-mob-ribbon-right': `${bookMetrics.ribbonRightPx}px`,
           '--nv-mob-book-left-inset': `${bookMetrics.leftInsetPx}px`,
+          '--nv-mob-blend-h': `${blendHeightPx}px`,
         } as React.CSSProperties
       }
     >
@@ -1787,7 +1871,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           )}
         </div>
 
-        {/* Locked top-anchored 100svh caption layer — zero movement while scrolling or on address-bar resize */}
+        {/* Locked top-anchored 100svh caption layer */}
         <div ref={overlayLayerRef} className="nv-mob-overlay-layer">
           {!formInView && (
             <>
@@ -1813,6 +1897,8 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         data-drawn-frame-idx={drawnFrameIdx}
         data-drawn-frames={0}
         data-draw-scale="0"
+        data-stack-ease="na"
+        data-still-mode={stillMode ? 'true' : 'false'}
         data-role={selectedRole ?? 'NEUTRAL'}
       />
 
@@ -1840,7 +1926,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             baseUrl={baseUrl}
             isInteractive={true}
             isSettled={true}
-            reducedMotion={reducedMotion}
+            reducedMotion={stillMode}
             hideBookBanner={true}
             headingRef={closingHeadingRef}
             founderRoleRef={formFounderBtnRef}
@@ -1848,6 +1934,14 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           />
         </div>
       </section>
+
+      {/* ONE PERSISTENT SHARED BOTTOM BLEND across scenes 00–05; fades smoothly out in Scene 06 */}
+      <div
+        className="nv-mob-shared-bottom-blend"
+        data-testid="shared-bottom-blend"
+        style={{ opacity: Number(sharedBlendOpacity.toFixed(3)) }}
+        aria-hidden="true"
+      />
 
       {!formInView && !pastTrackEnd && (
         <>
@@ -1866,39 +1960,6 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             </button>
           </div>
         </>
-      )}
-
-      {mobDebugEnabled && debugSnapshot && (
-        <aside className="nv-mob-debug-panel" data-testid="mob-debug-panel" aria-label="Mobile debug overlay">
-          <div>
-            <strong>MOB DEBUG</strong> · {debugSnapshot.iosSafari}
-          </div>
-          <div>
-            UA: {debugSnapshot.ua}
-          </div>
-          <div>
-            VP: {debugSnapshot.innerW}x{debugSnapshot.innerH} · DPR: {debugSnapshot.rawDpr} · Canvas: {debugSnapshot.canvasW}x{debugSnapshot.canvasH} ({(debugSnapshot.canvasPx / 1e6).toFixed(2)}MP)
-          </div>
-          <div>
-            Mode: {debugSnapshot.mode} ({debugSnapshot.reason})
-          </div>
-          <div>
-            Clip: {debugSnapshot.clip} · Frame: {debugSnapshot.frame} · Poster: {debugSnapshot.posterReason}
-          </div>
-          <div>
-            Frames req/dec/fail: {debugSnapshot.requested}/{debugSnapshot.decoded}/{debugSnapshot.failed} (bmp:{debugSnapshot.bitmapOk} img:{debugSnapshot.imgFallback})
-          </div>
-          <div>
-            Errors ({debugSnapshot.errors.length}/5):
-            {debugSnapshot.errors.length === 0 ? ' none' : (
-              <ul className="nv-mob-debug-errors">
-                {debugSnapshot.errors.map((e, i) => (
-                  <li key={`${i}-${e.slice(0, 12)}`}>{e}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </aside>
       )}
     </div>
   );

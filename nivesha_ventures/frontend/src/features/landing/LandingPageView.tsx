@@ -3,14 +3,14 @@ import type { User, VentureCard } from '../../shared/types';
 import './landingFonts';
 import { CinematicFrameSequence } from './CinematicFrameSequence';
 import { ClosingEnquirySection } from './ClosingEnquirySection';
-import { MobileCinematicStory } from './MobileCinematicStory';
+import { MobileCinematicStory, type MobileDebugTelemetry } from './MobileCinematicStory';
 import { ChapterRail, type ChapterId } from './components/ChapterRail';
 import { EditorialHeading, RoleFlipBlock } from './components/MotionText';
 import { StarBorder } from './components/StarBorder';
 import { EMPTY_CONTACT_DRAFT, type ContactDraft } from './contactRequest';
 import {
   clamp,
-  detectScrubMode,
+  detectScrubModeDiagnostic,
   findProgressForGlobalFrame,
   type ScrubMode,
   type SequenceSegment,
@@ -26,7 +26,15 @@ import {
   type IndustryKey,
   type VisitorRole,
 } from './landingContent';
-import { publishLandingRole, subscribeLandingRoleRequest } from './landingRoleBus';
+import {
+  getStoredMotionOverride,
+  publishLandingRole,
+  publishMobileMotionState,
+  setStoredMotionOverride,
+  subscribeLandingRoleRequest,
+  subscribeMobileMotionToggle,
+  type MobileMotionOverride,
+} from './landingRoleBus';
 import './LandingPageView.css';
 
 interface LandingPageViewProps {
@@ -115,6 +123,28 @@ const CLOSING_BLEND_RANGES = [
   },
 ];
 
+declare const __NV_BUILD_TIME__: string;
+
+function parseBrowserSummary(ua: string): string {
+  const ios = ua.match(/OS (\d+[_\d]*) like Mac OS X/i);
+  const safari = ua.match(/Version\/(\d+(?:\.\d+)*)/i);
+  const chrome = ua.match(/Chrome\/(\d+(?:\.\d+)*)/i);
+  const parts: string[] = [];
+  if (ios) parts.push(`iOS ${ios[1].replace(/_/g, '.')}`);
+  if (safari) parts.push(`Safari ${safari[1]}`);
+  else if (chrome) parts.push(`Chrome ${chrome[1]}`);
+  return parts.length > 0 ? parts.join(' / ') : 'unknown';
+}
+
+function isDesktopLandscapeFinePointer(): boolean {
+  if (typeof window === 'undefined') return false;
+  const fine =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: fine)').matches
+      : false;
+  return window.innerWidth >= 1024 && window.innerWidth > window.innerHeight && fine;
+}
+
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -160,9 +190,26 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const [mobileBandReleased, setMobileBandReleased] = useState<boolean>(false);
   const [isPointerNav, setIsPointerNav] = useState<boolean>(false);
   const [idleHintVisible, setIdleHintVisible] = useState<boolean>(false);
-  const [detectedScrubMode, setDetectedScrubMode] = useState<ScrubMode>(() => detectScrubMode());
-  const [mobileVideoFailed, setMobileVideoFailed] = useState<boolean>(false);
+  const [motionOverride, setMotionOverride] = useState<MobileMotionOverride>(() =>
+    getStoredMotionOverride()
+  );
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    isDesktopLandscapeFinePointer()
+  );
+  const [isSaveData, setIsSaveData] = useState<boolean>(
+    () => detectScrubModeDiagnostic().saveData === true
+  );
+  const [mobDebugTelemetry, setMobDebugTelemetry] = useState<MobileDebugTelemetry | null>(null);
+  const [globalDebugErrors, setGlobalDebugErrors] = useState<string[]>([]);
   const mobileJumpRef = useRef<((targetId: string) => void) | null>(null);
+  const mobDebugEnabled = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('mobdebug') === '1';
+    } catch {
+      return false;
+    }
+  }, []);
   const [enteredPanels, setEnteredPanels] = useState<{
     open: boolean;
     how: boolean;
@@ -764,8 +811,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   // Sync scrub mode across viewport resize, orientation changes, and reduced-motion toggles
   useEffect(() => {
     const syncMode = () => {
-      const next = detectScrubMode();
-      setDetectedScrubMode((prev) => (prev === next ? prev : next));
+      const diag = detectScrubModeDiagnostic();
+      setReducedMotion((prev) => (prev === diag.reducedMotion ? prev : diag.reducedMotion));
+      setIsSaveData((prev) => (prev === (diag.saveData === true) ? prev : diag.saveData === true));
+      const desk = isDesktopLandscapeFinePointer();
+      setIsDesktopViewport((prev) => (prev === desk ? prev : desk));
     };
     syncMode();
     window.addEventListener('resize', syncMode, { passive: true });
@@ -783,11 +833,50 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     mobileJumpRef.current = fn;
   }, []);
 
-  const handleMobileFallback = useCallback(() => {
-    setMobileVideoFailed(true);
+  const handleMotionToggle = useCallback((next: 'play' | 'reduce') => {
+    setStoredMotionOverride(next);
+    setMotionOverride(next);
   }, []);
 
-  const useMobilePortraitCinema = detectedScrubMode === 'mobile-band' && !mobileVideoFailed;
+  useEffect(() => {
+    return subscribeMobileMotionToggle((next) => {
+      handleMotionToggle(next);
+    });
+  }, [handleMotionToggle]);
+
+  // Capture global errors + unhandled rejections for ?mobdebug=1 across ALL modes
+  useEffect(() => {
+    if (!mobDebugEnabled) return;
+    const appendErr = (msg: string) => {
+      const clean = msg.slice(0, 140);
+      setGlobalDebugErrors((prev) => [...prev, clean].slice(-5));
+    };
+    const onErr = (ev: ErrorEvent) => appendErr(`err: ${ev.message || 'unknown'}`);
+    const onRej = (ev: PromiseRejectionEvent) => {
+      const r = ev.reason;
+      appendErr(`rej: ${r instanceof Error ? r.message : String(r ?? 'rejected')}`);
+    };
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    return () => {
+      window.removeEventListener('error', onErr);
+      window.removeEventListener('unhandledrejection', onRej);
+    };
+  }, [mobDebugEnabled]);
+
+  // Desktop reduced-motion unchanged. Mobile keeps old stacked page ONLY for saveData === true.
+  const useMobilePortraitCinema = !isDesktopViewport && !isSaveData;
+  // Never turn film on automatically when OS reduced motion is set unless user explicitly chose 'play'.
+  const mobileStillMode =
+    motionOverride === 'reduce' ? true : motionOverride === 'play' ? false : reducedMotion;
+
+  useEffect(() => {
+    publishMobileMotionState({
+      showMenuToggle: useMobilePortraitCinema,
+      isStillMode: mobileStillMode,
+    });
+    return () => publishMobileMotionState({ showMenuToggle: false, isStillMode: false });
+  }, [useMobilePortraitCinema, mobileStillMode]);
 
   // Publish selected role to LandingHeader and reset on unmount
   useEffect(() => {
@@ -1988,12 +2077,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           onSelectIndustry={setSelectedIndustry}
           formDraft={formDraft}
           onChangeDraft={(patch) => setFormDraft((prev) => ({ ...prev, ...patch }))}
-          reducedMotion={reducedMotion}
+          stillMode={mobileStillMode}
+          onRequestPlayFilm={() => handleMotionToggle('play')}
+          onJumpReady={handleMobileJumpReady}
+          onDebugTelemetry={mobDebugEnabled ? setMobDebugTelemetry : undefined}
           closingHeadingRef={closingHeadingRef}
           formFounderBtnRef={formFounderBtnRef}
           formInvestorBtnRef={formInvestorBtnRef}
-          onJumpReady={handleMobileJumpReady}
-          onFallbackToStatic={handleMobileFallback}
         />
       ) : (
         <>
@@ -2311,6 +2401,66 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           </nav>
         </div>
       </footer>
+
+      {mobDebugEnabled && (() => {
+        const diag = detectScrubModeDiagnostic();
+        const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+        const browserSummary = parseBrowserSummary(ua);
+        const effMode = useMobilePortraitCinema
+          ? mobileStillMode
+            ? 'mobile-still'
+            : 'mobile-film'
+          : isDesktopViewport
+            ? diag.mode
+            : 'static';
+        const effReason = useMobilePortraitCinema
+          ? motionOverride === 'play'
+            ? 'override:play'
+            : motionOverride === 'reduce'
+              ? 'override:reduce'
+              : diag.reducedMotion
+                ? 'reduced-motion'
+                : 'capable'
+          : diag.reason;
+        const mergedErrors = [...globalDebugErrors, ...(mobDebugTelemetry?.errors ?? [])].slice(-5);
+        const scrW = typeof window !== 'undefined' ? window.innerWidth : 0;
+        const scrH = typeof window !== 'undefined' ? window.innerHeight : 0;
+        const dpr = typeof window !== 'undefined' ? Number((window.devicePixelRatio || 1).toFixed(2)) : 1;
+        return (
+          <aside className="nv-mob-debug-panel" data-testid="mob-debug-panel" aria-label="Debug overlay">
+            <div>
+              <strong>DEBUG</strong> · {browserSummary} · build {typeof __NV_BUILD_TIME__ === 'string' ? __NV_BUILD_TIME__ : 'dev'}
+            </div>
+            <div>
+              Mode: {effMode} ({effReason}) · raw: {diag.mode}/{diag.reason}
+            </div>
+            <div>
+              reducedMotion: {String(diag.reducedMotion)} (override: {motionOverride ?? 'none'}) · saveData: {String(diag.saveData)}
+            </div>
+            <div>
+              Screen: {scrW}x{scrH} · DPR: {dpr}
+              {mobDebugTelemetry
+                ? ` · Canvas: ${mobDebugTelemetry.canvasW}x${mobDebugTelemetry.canvasH} (${(mobDebugTelemetry.canvasPx / 1e6).toFixed(2)}MP)`
+                : ' · Canvas: none'}
+            </div>
+            {mobDebugTelemetry && (
+              <div>
+                Clip: {mobDebugTelemetry.clip} · Frame: {mobDebugTelemetry.frame} · req/dec/fail: {mobDebugTelemetry.requested}/{mobDebugTelemetry.decoded}/{mobDebugTelemetry.failed} (bmp:{mobDebugTelemetry.bitmapOk} img:{mobDebugTelemetry.imgFallback})
+              </div>
+            )}
+            <div>
+              Errors ({mergedErrors.length}/5):
+              {mergedErrors.length === 0 ? ' none' : (
+                <ul className="nv-mob-debug-errors">
+                  {mergedErrors.map((e, i) => (
+                    <li key={`${i}-${e.slice(0, 12)}`}>{e}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </aside>
+        );
+      })()}
     </div>
   );
 };
