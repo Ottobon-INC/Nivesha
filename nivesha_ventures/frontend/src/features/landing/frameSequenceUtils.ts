@@ -286,11 +286,12 @@ export function detectScrubMode(): ScrubMode {
     connection?: NetworkConnectionLike;
     deviceMemory?: number;
   };
+  // Safari/iOS leaves navigator.connection and navigator.deviceMemory undefined; treat unknown as capable.
   const conn = nav.connection;
   if (conn) {
-    if (conn.saveData) return 'static';
+    if (conn.saveData === true) return 'static';
     const eff = String(conn.effectiveType || '').toLowerCase();
-    if (eff === 'slow-2g' || eff === '2g' || eff === '3g') return 'static';
+    if (eff === 'slow-2g' || eff === '2g') return 'static';
   }
 
   const isDesktopLandscape =
@@ -301,7 +302,7 @@ export function detectScrubMode(): ScrubMode {
     return 'desktop';
   }
 
-  // Portrait / narrow / touch screens require >= 3 GB deviceMemory (when reported)
+  // Only downgrade when deviceMemory is explicitly reported below 3 GB.
   if (typeof nav.deviceMemory === 'number' && nav.deviceMemory < 3) {
     return 'static';
   }

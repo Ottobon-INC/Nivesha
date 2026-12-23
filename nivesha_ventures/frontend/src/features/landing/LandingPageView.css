@@ -2473,7 +2473,7 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
   }
 
   .nv-landing-footer {
-    padding: 36px 20px 88px;
+    padding: 36px 80px 88px 20px;
   }
 }
 

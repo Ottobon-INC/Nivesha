@@ -3,12 +3,14 @@ import type { User, VentureCard } from '../../shared/types';
 import './landingFonts';
 import { CinematicFrameSequence } from './CinematicFrameSequence';
 import { ClosingEnquirySection } from './ClosingEnquirySection';
+import { MobileCinematicStory } from './MobileCinematicStory';
 import { ChapterRail, type ChapterId } from './components/ChapterRail';
 import { EditorialHeading, RoleFlipBlock } from './components/MotionText';
 import { StarBorder } from './components/StarBorder';
 import { EMPTY_CONTACT_DRAFT, type ContactDraft } from './contactRequest';
 import {
   clamp,
+  detectScrubMode,
   findProgressForGlobalFrame,
   type ScrubMode,
   type SequenceSegment,
@@ -158,6 +160,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const [mobileBandReleased, setMobileBandReleased] = useState<boolean>(false);
   const [isPointerNav, setIsPointerNav] = useState<boolean>(false);
   const [idleHintVisible, setIdleHintVisible] = useState<boolean>(false);
+  const [detectedScrubMode, setDetectedScrubMode] = useState<ScrubMode>(() => detectScrubMode());
+  const [mobileVideoFailed, setMobileVideoFailed] = useState<boolean>(false);
+  const mobileJumpRef = useRef<((targetId: string) => void) | null>(null);
   const [enteredPanels, setEnteredPanels] = useState<{
     open: boolean;
     how: boolean;
@@ -756,6 +761,34 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     return () => window.removeEventListener('scroll', onScrollCue);
   }, []);
 
+  // Sync scrub mode across viewport resize, orientation changes, and reduced-motion toggles
+  useEffect(() => {
+    const syncMode = () => {
+      const next = detectScrubMode();
+      setDetectedScrubMode((prev) => (prev === next ? prev : next));
+    };
+    syncMode();
+    window.addEventListener('resize', syncMode, { passive: true });
+    window.addEventListener('orientationchange', syncMode, { passive: true });
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    mq?.addEventListener?.('change', syncMode);
+    return () => {
+      window.removeEventListener('resize', syncMode);
+      window.removeEventListener('orientationchange', syncMode);
+      mq?.removeEventListener?.('change', syncMode);
+    };
+  }, []);
+
+  const handleMobileJumpReady = useCallback((fn: (targetId: string) => void) => {
+    mobileJumpRef.current = fn;
+  }, []);
+
+  const handleMobileFallback = useCallback(() => {
+    setMobileVideoFailed(true);
+  }, []);
+
+  const useMobilePortraitCinema = detectedScrubMode === 'mobile-band' && !mobileVideoFailed;
+
   // Publish selected role to LandingHeader and reset on unmount
   useEffect(() => {
     publishLandingRole(selectedRole);
@@ -1105,6 +1138,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     (id: string) => {
       glideCancelRef.current?.();
       pendingClosingFocusRef.current = false;
+      if (useMobilePortraitCinema && mobileJumpRef.current) {
+        mobileJumpRef.current(id);
+        return;
+      }
       if (isDesktopScrub) {
         const useGlide = true;
         if (id === 'hero-scene' || id === 'entrance') {
@@ -1157,14 +1194,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         }
       }
       scrollToElement(document.getElementById(id));
-      if (id === 'request-conversation') {
+        if (id === 'request-conversation') {
         const delay = prefersReducedMotion() ? 20 : 480;
         window.setTimeout(() => {
           closingHeadingRef.current?.focus({ preventScroll: true });
         }, delay);
       }
     },
-    [isDesktopScrub, selectedRole, useBookStageOverlay, closingBookVisible, jumpToTarget]
+    [useMobilePortraitCinema, isDesktopScrub, selectedRole, useBookStageOverlay, closingBookVisible, jumpToTarget]
   );
 
   const handleSelectChapter = useCallback(
@@ -1914,12 +1951,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   return (
     <div
       ref={landingRootRef}
-      className={`nv-landing-cinematic ${isMobileBand ? 'is-mobile-band' : ''} ${mobileBandReleased ? 'is-mobile-band-released' : ''} ${isPointerNav ? 'is-pointer-nav' : ''} ${selectedRole ? 'has-role-bar' : ''}`.trim()}
+      className={`nv-landing-cinematic ${!useMobilePortraitCinema && isMobileBand ? 'is-mobile-band' : ''} ${!useMobilePortraitCinema && mobileBandReleased ? 'is-mobile-band-released' : ''} ${useMobilePortraitCinema ? 'is-mobile-portrait-cinema' : ''} ${isPointerNav ? 'is-pointer-nav' : ''} ${selectedRole ? 'has-role-bar' : ''}`.trim()}
     >
-      {/* Narrow-screen (< 1180px) fixed gold scroll progress line */}
-      <div className="nv-scroll-progress-track" aria-hidden="true">
-        <div ref={progressFillRef} className="nv-scroll-progress-fill" />
-      </div>
+      {/* Narrow-screen (< 1180px) fixed gold scroll progress line (hidden when portrait cinema provides its own) */}
+      {!useMobilePortraitCinema && (
+        <div className="nv-scroll-progress-track" aria-hidden="true">
+          <div ref={progressFillRef} className="nv-scroll-progress-fill" />
+        </div>
+      )}
 
       {currentUser && onNavigateToDashboard && (
         <div className="nv-signedin-bar">
@@ -1940,8 +1979,26 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
         </div>
       )}
 
-      {/* ── CONTINUOUS SINGLE-CAMERA STAGE (Desktop fullscreen OR Mobile 4:3 Cinema Band) ── */}
-      <section id="story-stage" aria-label="Ottobon Ventures walkthrough">
+      {useMobilePortraitCinema ? (
+        <MobileCinematicStory
+          baseUrl={baseUrl}
+          selectedRole={selectedRole}
+          onSelectRole={(role, origin) => handleSelectRole(role, origin)}
+          selectedIndustry={selectedIndustry}
+          onSelectIndustry={setSelectedIndustry}
+          formDraft={formDraft}
+          onChangeDraft={(patch) => setFormDraft((prev) => ({ ...prev, ...patch }))}
+          reducedMotion={reducedMotion}
+          closingHeadingRef={closingHeadingRef}
+          formFounderBtnRef={formFounderBtnRef}
+          formInvestorBtnRef={formInvestorBtnRef}
+          onJumpReady={handleMobileJumpReady}
+          onFallbackToStatic={handleMobileFallback}
+        />
+      ) : (
+        <>
+          {/* ── CONTINUOUS SINGLE-CAMERA STAGE (Desktop fullscreen OR Mobile 4:3 Cinema Band) ── */}
+          <section id="story-stage" aria-label="Ottobon Ventures walkthrough">
         <CinematicFrameSequence
           segments={storySegments}
           sourceWidth={1920}
@@ -2233,6 +2290,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             </svg>
           </span>
         </div>
+      )}
+        </>
       )}
 
       <footer className="nv-landing-footer">
