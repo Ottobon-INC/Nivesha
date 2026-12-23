@@ -71,6 +71,83 @@ const CLIP_CATALOG: Record<MobileClipId, Omit<MobileClipSpec, 'overlapPrevFrames
   '06': { id: '06', frameCount: 122, scrollSvh: 90, focalX: 0, focalY: 0 },
 };
 
+// Baked-in horizontal navy-to-picture edge Y in 540x960 source pixels (0 = no edge).
+// Verified against public/scene-mobile-frames: all keyframes & midpoints within <= 5px.
+const CLIP_TOP_EDGE_TABLE: Partial<Record<MobileClipId, ReadonlyArray<[number, number]>>> = {
+  '01': [
+    [1, 249],
+    [45, 194],
+    [48, 188],
+  ],
+  '02A': [
+    [1, 222],
+    [24, 210],
+    [36, 172],
+    [46, 122],
+    [57, 37],
+    [61, 0],
+    [72, 0],
+  ],
+  '02B': [
+    [1, 227],
+    [14, 202],
+    [25, 148],
+    [32, 89],
+    [38, 18],
+    [39, 0],
+    [72, 0],
+  ],
+  '03A': [
+    [1, 226],
+    [78, 213],
+    [84, 210],
+  ],
+  '03B': [
+    [1, 225],
+    [26, 210],
+    [46, 173],
+    [54, 145],
+  ],
+  '04': [
+    [1, 250],
+    [72, 224],
+  ],
+  '05': [
+    [1, 223],
+    [72, 215],
+  ],
+  '06': [
+    [1, 211],
+    [9, 199],
+    [17, 160],
+    [25, 92],
+    [31, 19],
+    [32, 0],
+    [122, 0],
+  ],
+};
+
+function getClipTopEdgeSrcY(clipId: MobileClipId, localFrame: number): number {
+  const pts = CLIP_TOP_EDGE_TABLE[clipId];
+  if (!pts || pts.length === 0) return 0;
+  if (localFrame <= pts[0][0]) return pts[0][1];
+  const last = pts[pts.length - 1];
+  if (localFrame >= last[0]) return last[1];
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const [f0, y0] = pts[i];
+    const [f1, y1] = pts[i + 1];
+    if (localFrame >= f0 && localFrame <= f1) {
+      const t = (localFrame - f0) / Math.max(1, f1 - f0);
+      return y0 + (y1 - y0) * t;
+    }
+  }
+  return 0;
+}
+
+function getClipTopFeatherSrcPx(clipId: MobileClipId): number {
+  return clipId === '03B' ? 90 : 150;
+}
+
 // One representative still frame per scene when reduced motion is active
 const STILL_FRAME_BY_CLIP: Record<MobileClipId, number> = {
   '00': 1,
@@ -347,6 +424,58 @@ function computeStackTransition(
   };
 }
 
+/**
+ * Edge-attached top fade drawn straight onto the canvas using the exact draw transform (dy, scale):
+ * - Fills everything above the baked picture edge with solid #08111f (matching the heading band)
+ * - Draws a smoothstep gradient (7 stops) from the edge downward (150 src px; 90 src px for 03B)
+ * - Shortens & fades out smoothly as the edge approaches 0 so it never pops
+ */
+function drawEdgeAttachedTopFade(
+  ctx: CanvasRenderingContext2D,
+  clipId: MobileClipId,
+  localFrame: number,
+  cw: number,
+  dy: number,
+  scale: number,
+  alpha: number,
+  gradientScale = 1
+) {
+  if (alpha <= 0.001) return;
+  const edgeSrcY = getClipTopEdgeSrcY(clipId, localFrame);
+  if (edgeSrcY <= 0.1) return;
+
+  const edgeFade = smoothstep(clamp(edgeSrcY / 50, 0, 1));
+  const featherSrcPx = getClipTopFeatherSrcPx(clipId) * (0.35 + 0.65 * edgeFade);
+  const edgeY = dy + edgeSrcY * scale;
+  const featherCanvasPx = Math.max(1, featherSrcPx * scale);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Solid #08111f fill above the baked seam (exact match to heading band navy)
+  if (edgeY > 0) {
+    ctx.fillStyle = '#08111f';
+    ctx.fillRect(0, 0, cw, Math.ceil(edgeY) + 1);
+  }
+
+  // Smoothstep gradient (7 colour stops) scaled by (1 - underFadeOpacity) to avoid doubled darkening behind the heading band
+  const peakAlpha = edgeFade * clamp(gradientScale, 0, 1);
+  const gradStartY = edgeY;
+  const gradEndY = edgeY + featherCanvasPx;
+  if (peakAlpha > 0.002 && gradEndY > 0) {
+    const grad = ctx.createLinearGradient(0, gradStartY, 0, gradEndY);
+    const stops = [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1];
+    for (const s of stops) {
+      const a = Number(((1 - smoothstep(s)) * peakAlpha).toFixed(4));
+      grad.addColorStop(s, `rgba(8, 17, 31, ${a})`);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, Math.max(0, gradStartY), cw, gradEndY - Math.max(0, gradStartY));
+  }
+
+  ctx.restore();
+}
+
 function drawBitmapCover(
   ctx: CanvasRenderingContext2D,
   bmp: FrameSource,
@@ -355,16 +484,46 @@ function drawBitmapCover(
   scale: number,
   focalX: number,
   focalY: number,
-  alpha: number
+  alpha: number,
+  clipId?: MobileClipId,
+  localFrame?: number,
+  gradientScale = 1,
+  scratchCanvas?: HTMLCanvasElement | null
 ) {
   const drawW = FRAME_SRC_W * scale;
   const drawH = FRAME_SRC_H * scale;
   const dx = (cw - drawW) * focalX;
   const dy = (ch - drawH) * focalY;
+
+  // During cross-fades, seal frame + edge-attached fade at alpha=1 on a plain scratch 2D canvas
+  // before compositing so (1-alpha)*alpha*(picture-navy) never leaks a seam line.
+  if (alpha < 0.999 && clipId && typeof localFrame === 'number' && scratchCanvas) {
+    if (scratchCanvas.width !== cw || scratchCanvas.height !== ch) {
+      scratchCanvas.width = cw;
+      scratchCanvas.height = ch;
+    }
+    const sctx = scratchCanvas.getContext('2d');
+    if (sctx) {
+      sctx.clearRect(0, 0, cw, ch);
+      sctx.globalAlpha = 1;
+      sctx.drawImage(bmp, dx, dy, drawW, drawH);
+      drawEdgeAttachedTopFade(sctx, clipId, localFrame, cw, dy, scale, 1, gradientScale);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(scratchCanvas, 0, 0);
+      ctx.restore();
+      return dy;
+    }
+  }
+
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.drawImage(bmp, dx, dy, drawW, drawH);
   ctx.restore();
+  if (clipId && typeof localFrame === 'number') {
+    drawEdgeAttachedTopFade(ctx, clipId, localFrame, cw, dy, scale, alpha, gradientScale);
+  }
+  return dy;
 }
 
 /**
@@ -384,8 +543,12 @@ function drawFrameSoftFramed(
   safeBotY: number,
   subjectBottomRatio: number,
   windowEase: number,
-  alpha: number
-) {
+  alpha: number,
+  clipId?: MobileClipId,
+  localFrame?: number,
+  gradientScale = 1,
+  scratchCanvas?: HTMLCanvasElement | null
+): { scale: number; dy: number } {
   const fullDrawW = FRAME_SRC_W * fullScale;
   const fullDrawH = FRAME_SRC_H * fullScale;
   const fullDx = (cw - fullDrawW) * fullFocalX;
@@ -395,9 +558,10 @@ function drawFrameSoftFramed(
   const targetDrawW = FRAME_SRC_W * targetScale;
   const targetDrawH = FRAME_SRC_H * targetScale;
   const targetDx = (cw - targetDrawW) * 0.5;
-  // Place subject bottom cleanly at safeBotY; clamp to <= 0 so the image always reaches the top edge
+  // Place subject bottom cleanly at safeBotY; allow lifting past bottom edge into solid navy blend on short screens (e.g. 360x640)
   const idealDy = safeBotY - subjectBottomRatio * targetDrawH;
-  const targetDy = clamp(idealDy, Math.min(0, ch - targetDrawH), 0);
+  const maxLiftPx = Math.round(targetDrawH * (subjectBottomRatio >= 0.782 ? 0.08 : 0.27));
+  const targetDy = clamp(idealDy, -maxLiftPx, 0);
 
   const currScale = lerp(fullScale, targetScale, windowEase);
   const currDrawW = FRAME_SRC_W * currScale;
@@ -405,11 +569,63 @@ function drawFrameSoftFramed(
   const currDx = lerp(fullDx, targetDx, windowEase);
   const currDy = lerp(fullDy, targetDy, windowEase);
 
+  if (alpha < 0.999 && clipId && typeof localFrame === 'number' && scratchCanvas) {
+    if (scratchCanvas.width !== cw || scratchCanvas.height !== ch) {
+      scratchCanvas.width = cw;
+      scratchCanvas.height = ch;
+    }
+    const sctx = scratchCanvas.getContext('2d');
+    if (sctx) {
+      sctx.clearRect(0, 0, cw, ch);
+      sctx.globalAlpha = 1;
+      sctx.drawImage(bmp, currDx, currDy, currDrawW, currDrawH);
+      drawEdgeAttachedTopFade(sctx, clipId, localFrame, cw, currDy, currScale, 1, gradientScale);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(scratchCanvas, 0, 0);
+      ctx.restore();
+      return { scale: currScale, dy: currDy };
+    }
+  }
+
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.drawImage(bmp, currDx, currDy, currDrawW, currDrawH);
   ctx.restore();
-  return currScale;
+  if (clipId && typeof localFrame === 'number') {
+    drawEdgeAttachedTopFade(ctx, clipId, localFrame, cw, currDy, currScale, alpha, gradientScale);
+  }
+  return { scale: currScale, dy: currDy };
+}
+
+/**
+ * Computes heading band under-fade opacity and canvas gradient strength from delta = edgeScreenY - bandBottomPx:
+ * - delta >= 0 (edge visible): canvas gradient ALWAYS at full strength (1); heading under-fade eases 0 -> 1 over 40px -> 0.
+ * - delta in [0 .. -40px] (edge hidden behind band): heading under-fade stays 1; canvas gradient eases 1 -> 0.
+ * - no edge (edgeSrcY <= 0.1): heading under-fade stays 1; canvas gradient 0.
+ */
+function computeTopFadeHandoff(
+  clipId: MobileClipId,
+  localFrame: number,
+  dy: number,
+  scale: number,
+  dpr: number,
+  bandBottomPx: number
+): { underFade: number; canvasGradScale: number } {
+  const edgeSrcY = getClipTopEdgeSrcY(clipId, localFrame);
+  if (edgeSrcY <= 0.1) return { underFade: 1, canvasGradScale: 0 };
+  const edgeScreenY = (dy + edgeSrcY * scale) / dpr;
+  const delta = edgeScreenY - bandBottomPx;
+  if (delta >= 0) {
+    return {
+      underFade: smoothstep(clamp(1 - delta / 40, 0, 1)),
+      canvasGradScale: 1,
+    };
+  }
+  return {
+    underFade: 1,
+    canvasGradScale: smoothstep(clamp(1 + delta / 40, 0, 1)),
+  };
 }
 
 function drawBitmapContain(
@@ -510,9 +726,10 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const overlayLayerRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const blendScratchRef = useRef<HTMLCanvasElement | null>(null);
   const formSectionRef = useRef<HTMLElement | null>(null);
   const scene01TopRef = useRef<HTMLDivElement | null>(null);
-  const scene04TopRef = useRef<HTMLDivElement | null>(null);
+  const activeTopBandRef = useRef<HTMLDivElement | null>(null);
   const activeBottomCaptionRef = useRef<HTMLDivElement | null>(null);
 
   const captionHeightMapRef = useRef<Record<MobileClipId, number>>({ ...DEFAULT_CAPTION_HEIGHT });
@@ -564,6 +781,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const [trackProgress, setTrackProgress] = useState<number>(0);
   const [hasDrawnFrame, setHasDrawnFrame] = useState<boolean>(false);
   const [drawnFrameIdx, setDrawnFrameIdx] = useState<number>(1);
+  const [headingUnderFade, setHeadingUnderFade] = useState<number>(0);
   const [formInView, setFormInView] = useState<boolean>(false);
   const [formFadeOpacity, setFormFadeOpacity] = useState<number>(0);
   const [pastTrackEnd, setPastTrackEnd] = useState<boolean>(false);
@@ -1110,6 +1328,10 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+      if (!blendScratchRef.current && typeof document !== 'undefined') {
+        blendScratchRef.current = document.createElement('canvas');
+      }
+      const scratchCanvas = blendScratchRef.current;
 
       const cw = canvas.width;
       const ch = canvas.height;
@@ -1125,17 +1347,60 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
 
       try {
         let activeScale = geom.coverScale;
+        let nextUnderFade = 0;
+        const bandBottomPx =
+          (activeTopBandRef.current ?? scene01TopRef.current)?.offsetHeight ?? 149;
+
+        const predictSoftFramedPose = (
+          fullScale: number,
+          fullFocalY: number,
+          safeBotY: number,
+          subjectBottomRatio: number,
+          windowEase: number
+        ) => {
+          const fullDy = (ch - FRAME_SRC_H * fullScale) * fullFocalY;
+          const targetScale = cw / FRAME_SRC_W;
+          const targetDrawH = FRAME_SRC_H * targetScale;
+          const idealDy = safeBotY - subjectBottomRatio * targetDrawH;
+          const maxLiftPx = Math.round(targetDrawH * (subjectBottomRatio >= 0.782 ? 0.08 : 0.27));
+          const targetDy = clamp(idealDy, -maxLiftPx, 0);
+          return {
+            scale: lerp(fullScale, targetScale, windowEase),
+            dy: lerp(fullDy, targetDy, windowEase),
+          };
+        };
+
         ctx.fillStyle = '#08111f';
         ctx.fillRect(0, 0, cw, ch);
 
         if (isStackedScene && !isLandscapeRef.current) {
           const botCapH =
             captionHeightMapRef.current[win.spec.id] ?? DEFAULT_CAPTION_HEIGHT[win.spec.id];
-          // For 01 keep all 4 arches above the fade; for 04 keep the open book cleanly above the solid caption text
-          const extraClearPx = win.spec.id === '01' ? 54 : 18;
+          // For 01 keep all 4 arches above the fade; for 04 keep the open book cleanly above the caption text
+          const isShortPhone = geom.svhH <= 700;
+          const extraClearPx =
+            win.spec.id === '01' ? (isShortPhone ? 24 : 54) : isShortPhone ? 6 : 18;
           const safeBotPx = geom.svhH - (botCapH + CTA_HEIGHT_PX + CAPTION_CTA_GAP_PX + extraClearPx);
           const safeBotY = safeBotPx * geom.dpr;
           const subjectBottomRatio = win.spec.id === '01' ? 0.785 : 0.78;
+
+          const currPose = predictSoftFramedPose(
+            geom.coverScale,
+            win.spec.focalY,
+            safeBotY,
+            subjectBottomRatio,
+            isInJoin && prevId === '01' ? 1 : nextStack.windowEase
+          );
+          const currHandoff = computeTopFadeHandoff(
+            win.spec.id,
+            effectiveLocalFrame,
+            currPose.dy,
+            currPose.scale,
+            geom.dpr,
+            bandBottomPx
+          );
+          nextUnderFade = currHandoff.underFade;
+          const currGradScale = currHandoff.canvasGradScale;
 
           if (isInJoin && winIdx > 0 && nextStack.showFullBleedCrossfade) {
             const prev = ws[winIdx - 1];
@@ -1145,6 +1410,15 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               prev.spec.frameCount
             );
             if (prevHit) {
+              const prevDy = (ch - FRAME_SRC_H * geom.coverScale) * prev.spec.focalY;
+              const prevHandoff = computeTopFadeHandoff(
+                prev.spec.id,
+                prev.spec.frameCount,
+                prevDy,
+                geom.coverScale,
+                geom.dpr,
+                bandBottomPx
+              );
               drawBitmapCover(
                 ctx,
                 prevHit.bmp,
@@ -1153,10 +1427,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
                 geom.coverScale,
                 prev.spec.focalX,
                 prev.spec.focalY,
-                1
+                1,
+                prev.spec.id,
+                prev.spec.frameCount,
+                prevHandoff.canvasGradScale
               );
             }
-            activeScale = drawFrameSoftFramed(
+            const res = drawFrameSoftFramed(
               ctx,
               currHit.bmp,
               cw,
@@ -1167,8 +1444,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               safeBotY,
               subjectBottomRatio,
               nextStack.windowEase,
-              nextStack.fadeAlpha
+              nextStack.fadeAlpha,
+              win.spec.id,
+              effectiveLocalFrame,
+              currGradScale,
+              scratchCanvas
             );
+            activeScale = res.scale;
           } else if (isInJoin && winIdx > 0 && prevId === '01') {
             const prev = ws[winIdx - 1];
             const prevHit = getBestCachedBitmap(
@@ -1177,6 +1459,15 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               prev.spec.frameCount
             );
             if (prevHit) {
+              const prevPose = predictSoftFramedPose(geom.coverScale, prev.spec.focalY, safeBotY, 0.785, 1);
+              const prevHandoff = computeTopFadeHandoff(
+                prev.spec.id,
+                prev.spec.frameCount,
+                prevPose.dy,
+                prevPose.scale,
+                geom.dpr,
+                bandBottomPx
+              );
               drawFrameSoftFramed(
                 ctx,
                 prevHit.bmp,
@@ -1188,10 +1479,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
                 safeBotY,
                 0.785,
                 1,
-                1
+                1,
+                prev.spec.id,
+                prev.spec.frameCount,
+                prevHandoff.canvasGradScale
               );
             }
-            activeScale = drawFrameSoftFramed(
+            const res = drawFrameSoftFramed(
               ctx,
               currHit.bmp,
               cw,
@@ -1202,10 +1496,15 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               safeBotY,
               subjectBottomRatio,
               1,
-              nextStack.fadeAlpha
+              nextStack.fadeAlpha,
+              win.spec.id,
+              effectiveLocalFrame,
+              currGradScale,
+              scratchCanvas
             );
+            activeScale = res.scale;
           } else {
-            activeScale = drawFrameSoftFramed(
+            const res = drawFrameSoftFramed(
               ctx,
               currHit.bmp,
               cw,
@@ -1216,8 +1515,12 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               safeBotY,
               subjectBottomRatio,
               nextStack.windowEase,
-              1
+              1,
+              win.spec.id,
+              effectiveLocalFrame,
+              currGradScale
             );
+            activeScale = res.scale;
           }
         } else if (isLandscapeRef.current) {
           activeScale = drawBitmapContain(ctx, currHit.bmp, cw, ch, 0, 0, cw * 0.44, ch, 1);
@@ -1229,6 +1532,15 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             prev.spec.frameCount
           );
           if (prevHit) {
+            const prevDy = (ch - FRAME_SRC_H * geom.coverScale) * prev.spec.focalY;
+            const prevHandoff = computeTopFadeHandoff(
+              prev.spec.id,
+              prev.spec.frameCount,
+              prevDy,
+              geom.coverScale,
+              geom.dpr,
+              bandBottomPx
+            );
             drawBitmapCover(
               ctx,
               prevHit.bmp,
@@ -1237,9 +1549,22 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
               geom.coverScale,
               prev.spec.focalX,
               prev.spec.focalY,
-              1
+              1,
+              prev.spec.id,
+              prev.spec.frameCount,
+              prevHandoff.canvasGradScale
             );
           }
+          const currDy = (ch - FRAME_SRC_H * geom.coverScale) * win.spec.focalY;
+          const currHandoff = computeTopFadeHandoff(
+            win.spec.id,
+            effectiveLocalFrame,
+            currDy,
+            geom.coverScale,
+            geom.dpr,
+            bandBottomPx
+          );
+          nextUnderFade = currHandoff.underFade;
           drawBitmapCover(
             ctx,
             currHit.bmp,
@@ -1248,9 +1573,23 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             geom.coverScale,
             win.spec.focalX,
             win.spec.focalY,
-            blendAlpha
+            blendAlpha,
+            win.spec.id,
+            effectiveLocalFrame,
+            currHandoff.canvasGradScale,
+            scratchCanvas
           );
         } else {
+          const currDy = (ch - FRAME_SRC_H * geom.coverScale) * win.spec.focalY;
+          const currHandoff = computeTopFadeHandoff(
+            win.spec.id,
+            effectiveLocalFrame,
+            currDy,
+            geom.coverScale,
+            geom.dpr,
+            bandBottomPx
+          );
+          nextUnderFade = currHandoff.underFade;
           drawBitmapCover(
             ctx,
             currHit.bmp,
@@ -1259,9 +1598,15 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             geom.coverScale,
             win.spec.focalX,
             win.spec.focalY,
-            1
+            1,
+            win.spec.id,
+            effectiveLocalFrame,
+            currHandoff.canvasGradScale
           );
         }
+
+        const ufRounded = win.spec.id === '00' || win.spec.id === '06' ? 0 : Number(nextUnderFade.toFixed(3));
+        setHeadingUnderFade((prev) => (Math.abs(prev - ufRounded) < 0.01 ? prev : ufRounded));
 
         drawnUrlRef.current = drawKey;
         drawnCountRef.current += 1;
@@ -1271,6 +1616,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         if (trackEl) {
           trackEl.setAttribute('data-drawn-frames', String(drawnCountRef.current));
           trackEl.setAttribute('data-draw-scale', (activeScale / geom.dpr).toFixed(6));
+          trackEl.setAttribute('data-under-fade', ufRounded.toFixed(3));
           trackEl.setAttribute(
             'data-stack-ease',
             isStackedScene ? nextStack.windowEase.toFixed(3) : 'na'
@@ -1381,7 +1727,6 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const showClosingFinalStill =
     (activeClipId === '06' && (stillMode || clipProgress >= 0.94)) || pastTrackEnd || formInView;
   const showRoleBarPadding = selectedRole !== null;
-  const showSplitBands = activeClipId === '01' || activeClipId === '04';
   const effectiveFormOpacity = showClosingFinalStill ? formFadeOpacity : 0;
 
   // Shared bottom blend opacity: persistent across 00..05, fades smoothly out in Scene 06 before paper arrives
@@ -1392,12 +1737,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         ? clamp(1 - clipProgress / 0.28, 0, 1)
         : 1;
 
-  const topScrimOpacity =
-    activeClipId === '06' || formInView
-      ? 0
-      : showSplitBands
-        ? Math.max(0, 1 - stackTrans.windowEase)
-        : 1;
+  const topScrimOpacity = activeClipId === '00' && !formInView ? 1 : 0;
   const showFallbackPoster = !hasDrawnFrame && activeClipId !== '06';
   const posterSrc =
     activeClipId === '06'
@@ -1467,9 +1807,15 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           style={isExiting ? pointerStyle : { opacity: 1, pointerEvents: 'none' }}
         >
           <div
-            ref={isExiting ? undefined : scene01TopRef}
-            className="nv-mob-stack-top"
-            style={topBandStyle}
+            ref={isExiting ? undefined : (el) => {
+              scene01TopRef.current = el;
+              activeTopBandRef.current = el;
+            }}
+            className={`nv-mob-stack-top ${headingUnderFade > 0.01 ? 'has-under-fade' : ''}`}
+            style={{
+              ...topBandStyle,
+              '--nv-mob-under-fade-opacity': String(isExiting ? 0 : headingUnderFade),
+            } as React.CSSProperties}
           >
             <div className="nv-mob-top-band" style={topContentStyle}>
               <span className="nv-mob-eyebrow">
@@ -1523,12 +1869,18 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         <div
           key={key}
           id={isExiting ? undefined : 'how-it-works'}
-          className="nv-mob-scene-steps"
+          className="nv-mob-scene-stack"
           style={pointerStyle}
         >
-          <div className="nv-mob-top-band">
-            <span className="nv-mob-eyebrow">{howRoleCopy.label ?? howRoleCopy.eyebrow}</span>
-            <h2 className="nv-mob-heading-sm">{howRoleCopy.heading}</h2>
+          <div
+            ref={isExiting ? undefined : activeTopBandRef}
+            className={`nv-mob-stack-top ${headingUnderFade > 0.01 ? 'has-under-fade' : ''}`}
+            style={{ '--nv-mob-under-fade-opacity': String(isExiting ? 0 : headingUnderFade) } as React.CSSProperties}
+          >
+            <div className="nv-mob-top-band">
+              <span className="nv-mob-eyebrow">{howRoleCopy.label ?? howRoleCopy.eyebrow}</span>
+              <h2 className="nv-mob-heading-sm">{howRoleCopy.heading}</h2>
+            </div>
           </div>
         </div>
       );
@@ -1539,12 +1891,18 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         <div
           key={key}
           id={isExiting ? undefined : 'how-it-works-detail'}
-          className="nv-mob-scene-steps"
+          className="nv-mob-scene-stack"
           style={pointerStyle}
         >
-          <div className="nv-mob-top-band">
-            <span className="nv-mob-eyebrow">{howRoleCopy.eyebrow}</span>
-            <h2 className="nv-mob-heading-sm">{howRoleCopy.heading}</h2>
+          <div
+            ref={isExiting ? undefined : activeTopBandRef}
+            className={`nv-mob-stack-top ${headingUnderFade > 0.01 ? 'has-under-fade' : ''}`}
+            style={{ '--nv-mob-under-fade-opacity': String(isExiting ? 0 : headingUnderFade) } as React.CSSProperties}
+          >
+            <div className="nv-mob-top-band">
+              <span className="nv-mob-eyebrow">{howRoleCopy.eyebrow}</span>
+              <h2 className="nv-mob-heading-sm">{howRoleCopy.heading}</h2>
+            </div>
           </div>
         </div>
       );
@@ -1574,9 +1932,12 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           style={isExiting ? pointerStyle : { opacity: 1, pointerEvents: 'none' }}
         >
           <div
-            ref={isExiting ? undefined : scene04TopRef}
-            className="nv-mob-stack-top"
-            style={topBandStyle}
+            ref={isExiting ? undefined : activeTopBandRef}
+            className={`nv-mob-stack-top ${headingUnderFade > 0.01 ? 'has-under-fade' : ''}`}
+            style={{
+              ...topBandStyle,
+              '--nv-mob-under-fade-opacity': String(isExiting ? 0 : headingUnderFade),
+            } as React.CSSProperties}
           >
             <div className="nv-mob-top-band" style={topContentStyle}>
               <span className="nv-mob-eyebrow">{disclosureCopy.eyebrow}</span>
@@ -1592,12 +1953,18 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         <div
           key={key}
           id={isExiting ? undefined : 'mutual-interest'}
-          className="nv-mob-scene-mutual"
+          className="nv-mob-scene-stack"
           style={pointerStyle}
         >
-          <div className="nv-mob-top-band">
-            <span className="nv-mob-eyebrow">{LANDING_HERO_COPY.brand}</span>
-            <h2 className="nv-mob-heading-sm">{disclosureCopy.stages[2].title}</h2>
+          <div
+            ref={isExiting ? undefined : activeTopBandRef}
+            className={`nv-mob-stack-top ${headingUnderFade > 0.01 ? 'has-under-fade' : ''}`}
+            style={{ '--nv-mob-under-fade-opacity': String(isExiting ? 0 : headingUnderFade) } as React.CSSProperties}
+          >
+            <div className="nv-mob-top-band">
+              <span className="nv-mob-eyebrow">{LANDING_HERO_COPY.brand}</span>
+              <h2 className="nv-mob-heading-sm">{disclosureCopy.stages[2].title}</h2>
+            </div>
           </div>
         </div>
       );

@@ -166,13 +166,13 @@
 
 .nv-mob-stack-top {
   position: relative;
-  background-color: rgba(8, 17, 31, 0.96);
+  background-color: var(--nv-mob-navy);
   padding: calc(var(--nv-mob-top) + 6px) 16px 8px;
   pointer-events: auto;
   flex-shrink: 0;
 }
 
-/* Soft fade at lower edge of top navy band — zero hard border line */
+/* Soft fade at lower edge driven continuously by edgeY vs heading band bottom (eased over 40px). */
 .nv-mob-stack-top::after {
   content: '';
   position: absolute;
@@ -181,11 +181,16 @@
   right: 0;
   height: 44px;
   pointer-events: none;
+  opacity: 0;
   background: linear-gradient(
     to bottom,
-    rgba(8, 17, 31, 0.96) 0%,
+    rgba(8, 17, 31, 1) 0%,
     rgba(8, 17, 31, 0) 100%
   );
+}
+
+.nv-mob-stack-top.has-under-fade::after {
+  opacity: var(--nv-mob-under-fade-opacity, 1);
 }
 
 .nv-mob-top-band,
@@ -489,28 +494,54 @@
     display: none;
   }
 
+  .nv-mob-stack-top::after {
+    height: 30px;
+  }
+
+  .nv-mob-shared-bottom-blend {
+    background: linear-gradient(
+      to bottom,
+      rgba(8, 17, 31, 0) 0px,
+      rgba(8, 17, 31, 0.96) 52px,
+      rgba(8, 17, 31, 0.96) 100%
+    );
+  }
+
+  .nv-mob-heading-sm {
+    font-size: 18px;
+    line-height: 1.12;
+  }
+
+  .nv-mob-stage-title {
+    font-size: 13.5px !important;
+    line-height: 1.14 !important;
+  }
+
   .nv-mob-stage-body {
-    font-size: 11.5px !important;
-    line-height: 1.3 !important;
+    font-size: 12px !important;
+    line-height: 1.2 !important;
+    margin-top: 1px !important;
   }
 
   .nv-mob-stages {
-    gap: 5px !important;
+    gap: 2px !important;
   }
 
   .nv-mob-stage-item {
-    padding-top: 5px !important;
+    padding-top: 3px !important;
+    gap: 6px !important;
   }
 
   .nv-mob-trust {
-    margin-top: 5px !important;
-    padding-top: 5px !important;
-    font-size: 12.5px !important;
+    margin-top: 3px !important;
+    padding-top: 3px !important;
+    font-size: 12px !important;
+    line-height: 1.18 !important;
   }
 
   .nv-mob-trust-note {
-    font-size: 10.5px !important;
-    line-height: 1.25 !important;
+    font-size: 12px !important;
+    line-height: 1.18 !important;
   }
 }
 
