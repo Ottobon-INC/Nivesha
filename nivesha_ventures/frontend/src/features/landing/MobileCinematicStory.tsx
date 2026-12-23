@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClosingEnquirySection } from './ClosingEnquirySection';
 import type { ContactDraft } from './contactRequest';
-import { clamp } from './frameSequenceUtils';
+import { clamp, detectScrubModeDiagnostic } from './frameSequenceUtils';
 import {
   LANDING_DISCLOSURE_COPY,
   LANDING_FOOTER_COPY,
@@ -32,21 +32,22 @@ const BOOK_SRC_W = 720;
 const BOOK_SRC_H = 1280;
 const BOOK_RIBBON_RIGHT_RATIO = 0.112; // 76/720 = 10.56% dark edge + shadow buffer
 
+const MAX_CANVAS_AREA_PX = 4_000_000;
 const MOBILE_MAX_DECODED_BITMAPS = 8;
 const MOBILE_MAX_CONCURRENT_FETCHES = 4;
 const NEXT_CLIP_PREFETCH_COUNT = 16;
-const PREV_CLIP_TAIL_KEEP = 12;
+const PREV_CLIP_TAIL_KEEP = 16;
 const LERP_FACTOR = 0.18;
 const HEIGHT_CHANGE_THRESHOLD_PX = 150;
 
 const CLIP_CATALOG: Record<MobileClipId, Omit<MobileClipSpec, 'overlapPrevFrames'>> = {
   '00': { id: '00', frameCount: 122, scrollSvh: 145, focalX: 0.5, focalY: 0.48 },
-  '01': { id: '01', frameCount: 48, scrollSvh: 155, focalX: 0.5, focalY: 0.53 },
+  '01': { id: '01', frameCount: 48, scrollSvh: 185, focalX: 0.5, focalY: 0.53 },
   '02A': { id: '02A', frameCount: 72, scrollSvh: 115, focalX: 0.46, focalY: 0.48 },
   '02B': { id: '02B', frameCount: 72, scrollSvh: 115, focalX: 0.54, focalY: 0.48 },
   '03A': { id: '03A', frameCount: 84, scrollSvh: 125, focalX: 0.44, focalY: 0.44 },
   '03B': { id: '03B', frameCount: 54, scrollSvh: 115, focalX: 0.56, focalY: 0.42 },
-  '04': { id: '04', frameCount: 72, scrollSvh: 145, focalX: 0.5, focalY: 0.58 },
+  '04': { id: '04', frameCount: 72, scrollSvh: 165, focalX: 0.5, focalY: 0.58 },
   '05': { id: '05', frameCount: 72, scrollSvh: 115, focalX: 0.5, focalY: 0.54 },
   // Exact 0, 0 (left top) matches 06-last.png object-position: left top for zero-seam hand-off
   '06': { id: '06', frameCount: 122, scrollSvh: 90, focalX: 0, focalY: 0 },
@@ -54,15 +55,190 @@ const CLIP_CATALOG: Record<MobileClipId, Omit<MobileClipSpec, 'overlapPrevFrames
 
 function getJoinOverlapFrames(prev: MobileClipId | null, curr: MobileClipId): number {
   if (!prev) return 0;
-  if (prev === '00' && curr === '01') return 8;
+  if (prev === '00' && curr === '01') return 16;
   if (prev === '01' && (curr === '02A' || curr === '02B')) return 6;
-  if (prev === '01' && curr === '04') return 6;
+  if (prev === '01' && curr === '04') return 8;
   if ((prev === '02A' && curr === '03A') || (prev === '02B' && curr === '03B')) return 7;
-  if (prev === '03A' && curr === '04') return 7;
-  if (prev === '03B' && curr === '04') return 6;
+  if (prev === '03A' && curr === '04') return 12;
+  if (prev === '03B' && curr === '04') return 12;
   if (prev === '04' && curr === '05') return 4;
   if (prev === '05' && curr === '06') return 2;
   return 4;
+}
+
+function smoothstep(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+type FrameSource = ImageBitmap | HTMLImageElement;
+
+interface DecodedFrame {
+  source: FrameSource;
+  objUrl?: string;
+  decoder: 'bitmap' | 'img';
+}
+
+function closeDecodedFrame(entry: DecodedFrame) {
+  if (entry.decoder === 'bitmap' && 'close' in entry.source && typeof entry.source.close === 'function') {
+    try {
+      entry.source.close();
+    } catch {
+      // ignore
+    }
+  }
+  if (entry.objUrl) {
+    try {
+      URL.revokeObjectURL(entry.objUrl);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function decodeBlobViaImage(blob: Blob): Promise<DecodedFrame> {
+  return new Promise((resolve, reject) => {
+    const objUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .then(() => resolve({ source: img, objUrl, decoder: 'img' }))
+          .catch(() => resolve({ source: img, objUrl, decoder: 'img' }));
+      } else {
+        resolve({ source: img, objUrl, decoder: 'img' });
+      }
+    };
+    img.onerror = () => {
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // ignore
+      }
+      reject(new Error('HTMLImageElement decode failed'));
+    };
+    img.src = objUrl;
+  });
+}
+
+async function decodeBlobSafe(
+  blob: Blob,
+  onBitmapFallback?: (msg: string) => void
+): Promise<DecodedFrame> {
+  if (typeof window.createImageBitmap === 'function') {
+    try {
+      // Call WITHOUT resize options for maximum iOS 17/18 WebKit compatibility.
+      const bmp = await window.createImageBitmap(blob);
+      if (bmp && bmp.width > 0 && bmp.height > 0) {
+        return { source: bmp, decoder: 'bitmap' };
+      }
+      try {
+        bmp?.close();
+      } catch {
+        // ignore
+      }
+      onBitmapFallback?.('createImageBitmap returned empty dimensions; using <img>');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onBitmapFallback?.(`createImageBitmap failed (${msg}); using <img>`);
+    }
+  }
+  return decodeBlobViaImage(blob);
+}
+
+function parseIosSafariVersion(ua: string): string {
+  const iosMatch = ua.match(/OS (\d+[_\d]*) like Mac OS X/i);
+  const safariMatch = ua.match(/Version\/(\d+(?:\.\d+)*)/i);
+  const parts: string[] = [];
+  if (iosMatch) parts.push(`iOS ${iosMatch[1].replace(/_/g, '.')}`);
+  if (safariMatch) parts.push(`Safari ${safariMatch[1]}`);
+  if (parts.length === 0) {
+    const chromeMatch = ua.match(/Chrome\/(\d+(?:\.\d+)*)/i);
+    if (chromeMatch) parts.push(`Chrome ${chromeMatch[1]}`);
+  }
+  return parts.length > 0 ? parts.join(' / ') : 'unknown';
+}
+
+interface StackTransition {
+  fadeAlpha: number;
+  windowEase: number;
+  topContentEase: number;
+  botContentEase: number;
+  showFullBleedCrossfade: boolean;
+}
+
+/**
+ * Pure function driving continuous entry into stacked scenes (01 & 04):
+ * 1) Full-bleed cross-fade over overlap frames (prev → curr, both full-bleed)
+ * 2) Film window eases smoothly from full-bleed into the band while navy bars slide in from edges
+ * 3) Heading & role buttons fade in (opacity + max 8px rise)
+ * 4) Chips / stages & example text fade in (opacity + max 8px rise)
+ * Scrubbing backward reverses every phase identically.
+ */
+function computeStackTransition(
+  localFrame: number,
+  frameCount: number,
+  prevId: MobileClipId | null,
+  overlap: number,
+  reducedMotion: boolean
+): StackTransition {
+  const localT = clamp((localFrame - 1) / Math.max(1, frameCount - 1), 0, 1);
+  if (reducedMotion) {
+    const fadeAlpha = overlap > 0 && localFrame <= overlap ? clamp((localFrame - 1) / Math.max(1, overlap - 1), 0, 1) : 1;
+    return {
+      fadeAlpha,
+      windowEase: 1,
+      topContentEase: fadeAlpha,
+      botContentEase: fadeAlpha,
+      showFullBleedCrossfade: false,
+    };
+  }
+
+  // Neutral 01 -> 04 is already stacked; do a gentle cross-fade inside the band.
+  if (prevId === '01') {
+    const fadeAlpha = overlap > 0 && localFrame <= overlap ? smoothstep((localFrame - 1) / Math.max(1, overlap - 1)) : 1;
+    const contentEase = smoothstep(clamp((localT - 0.14) / 0.2, 0, 1));
+    return {
+      fadeAlpha,
+      windowEase: 1,
+      topContentEase: contentEase,
+      botContentEase: smoothstep(clamp((localT - 0.26) / 0.2, 0, 1)),
+      showFullBleedCrossfade: false,
+    };
+  }
+
+  const overlapEndT = clamp((Math.max(1, overlap) - 1) / Math.max(1, frameCount - 1), 0, 0.45);
+  const fadeAlpha =
+    overlap > 0 && localFrame <= overlap
+      ? smoothstep((localFrame - 1) / Math.max(1, overlap - 1))
+      : 1;
+
+  // Phase 2: ease full-bleed -> window right as cross-fade completes (tiny overlap for silky motion)
+  const winStart = Math.max(0.08, overlapEndT - 0.04);
+  const winSpan = 0.21;
+  const windowEase = smoothstep(clamp((localT - winStart) / winSpan, 0, 1));
+
+  // Phase 3: heading + role buttons fade in with max 8px rise
+  const topStart = winStart + 0.16;
+  const topContentEase = smoothstep(clamp((localT - topStart) / 0.14, 0, 1));
+
+  // Phase 4: chips / stages + example text fade in with max 8px rise
+  const botStart = topStart + 0.10;
+  const botContentEase = smoothstep(clamp((localT - botStart) / 0.14, 0, 1));
+
+  return {
+    fadeAlpha,
+    windowEase,
+    topContentEase,
+    botContentEase,
+    showFullBleedCrossfade: overlap > 0 && localFrame <= overlap,
+  };
 }
 
 function buildMobileJourney(role: VisitorRole | null): MobileClipSpec[] {
@@ -140,7 +316,7 @@ function computeBookMetrics(vw: number, vh: number, isLandscape: boolean) {
 
 function drawBitmapCover(
   ctx: CanvasRenderingContext2D,
-  bmp: ImageBitmap,
+  bmp: FrameSource,
   cw: number,
   ch: number,
   scale: number,
@@ -159,44 +335,64 @@ function drawBitmapCover(
 }
 
 /**
- * Full-width COVER draw inside a horizontal viewport band [boxY .. boxY + boxH]
- * with zero letterboxing, centering the key subject band vertically and clamping to image edges.
+ * Eased full-bleed → horizontal window draw (used for continuous 00→01 and 03→04 entries).
+ * windowEase === 0 matches full-bleed cover exactly; windowEase === 1 matches the stacked band exactly.
  */
-function drawBitmapCoverBand(
+function drawFrameCoverBandEased(
   ctx: CanvasRenderingContext2D,
-  bmp: ImageBitmap,
+  bmp: FrameSource,
   cw: number,
   ch: number,
+  fullScale: number,
+  fullFocalX: number,
+  fullFocalY: number,
   boxY: number,
   boxH: number,
   subjectCenterY: number,
-  alpha: number
+  windowEase: number,
+  alpha: number,
+  clearBg: boolean
 ) {
   const safeH = Math.max(1, boxH);
-  const scale = Math.max(cw / FRAME_SRC_W, safeH / FRAME_SRC_H);
-  const drawW = FRAME_SRC_W * scale;
-  const drawH = FRAME_SRC_H * scale;
-  const dx = (cw - drawW) * 0.5;
-  const idealDy = boxY + safeH * 0.5 - subjectCenterY * drawH;
-  const minDy = boxY + safeH - drawH;
-  const maxDy = boxY;
-  const dy = clamp(idealDy, minDy, maxDy);
+  const fullDrawW = FRAME_SRC_W * fullScale;
+  const fullDrawH = FRAME_SRC_H * fullScale;
+  const fullDx = (cw - fullDrawW) * fullFocalX;
+  const fullDy = (ch - fullDrawH) * fullFocalY;
+
+  const bandScale = Math.max(cw / FRAME_SRC_W, safeH / FRAME_SRC_H);
+  const bandDrawW = FRAME_SRC_W * bandScale;
+  const bandDrawH = FRAME_SRC_H * bandScale;
+  const bandDx = (cw - bandDrawW) * 0.5;
+  const idealDy = boxY + safeH * 0.5 - subjectCenterY * bandDrawH;
+  const bandDy = clamp(idealDy, boxY + safeH - bandDrawH, boxY);
+
+  const currBoxY = lerp(0, boxY, windowEase);
+  const currBoxH = lerp(ch, safeH, windowEase);
+  const currScale = lerp(fullScale, bandScale, windowEase);
+  const currDrawW = FRAME_SRC_W * currScale;
+  const currDrawH = FRAME_SRC_H * currScale;
+  const currDx = lerp(fullDx, bandDx, windowEase);
+  const currDy = lerp(fullDy, bandDy, windowEase);
 
   ctx.save();
-  ctx.fillStyle = '#08111f';
-  ctx.fillRect(0, 0, cw, ch);
-  ctx.beginPath();
-  ctx.rect(0, boxY, cw, safeH);
-  ctx.clip();
+  if (clearBg) {
+    ctx.fillStyle = '#08111f';
+    ctx.fillRect(0, 0, cw, ch);
+  }
+  if (windowEase > 0.002) {
+    ctx.beginPath();
+    ctx.rect(0, currBoxY, cw, currBoxH);
+    ctx.clip();
+  }
   ctx.globalAlpha = alpha;
-  ctx.drawImage(bmp, dx, dy, drawW, drawH);
+  ctx.drawImage(bmp, currDx, currDy, currDrawW, currDrawH);
   ctx.restore();
-  return scale;
+  return currScale;
 }
 
 function drawBitmapContain(
   ctx: CanvasRenderingContext2D,
-  bmp: ImageBitmap,
+  bmp: FrameSource,
   cw: number,
   ch: number,
   boxX: number,
@@ -292,12 +488,19 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const scene04BottomRef = useRef<HTMLDivElement | null>(null);
 
   const blobCacheRef = useRef<Map<string, Blob>>(new Map());
-  const bitmapCacheRef = useRef<Map<string, ImageBitmap>>(new Map());
+  const bitmapCacheRef = useRef<Map<string, DecodedFrame>>(new Map());
   const inflightRef = useRef<Set<string>>(new Set());
   const decodingRef = useRef<Set<string>>(new Set());
   const fetchQueueRef = useRef<string[]>([]);
   const activeFetchesRef = useRef<number>(0);
   const failedUrlsRef = useRef<Set<string>>(new Set());
+  const requestedCountRef = useRef<number>(0);
+  const decodedCountRef = useRef<number>(0);
+  const failedCountRef = useRef<number>(0);
+  const bitmapOkCountRef = useRef<number>(0);
+  const imgFallbackCountRef = useRef<number>(0);
+  const debugErrorsRef = useRef<string[]>([]);
+  const lastPosterReasonRef = useRef<string>('none');
   const drawnUrlRef = useRef<string>('');
   const drawnCountRef = useRef<number>(0);
 
@@ -307,7 +510,29 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const windowsRef = useRef<ClipWindow[]>(windows);
   const activeClipRef = useRef<MobileClipId>('00');
   const lastJoinKeyRef = useRef<string>('');
+  const lastStackKeyRef = useRef<string>('');
   const isLandscapeRef = useRef<boolean>(false);
+
+  const mobDebugEnabled = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('mobdebug') === '1';
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const pushDebugError = useCallback((msg: string) => {
+    const clean = msg.slice(0, 140);
+    const arr = debugErrorsRef.current;
+    arr.push(clean);
+    if (arr.length > 5) {
+      arr.splice(0, arr.length - 5);
+    }
+  }, []);
+
+  // Silence unused prop while preserving LandingPageView compatibility (never tear down to static after mount)
+  void onFallbackToStatic;
 
   // Locked viewport geometry: computed ONCE per width/orientation/large-height change (>= 150px).
   // Height-only changes under 150px (Android Chrome address bar show/hide) NEVER rescale canvas or move text.
@@ -321,6 +546,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
 
   const [activeClipId, setActiveClipId] = useState<MobileClipId>('00');
   const [joinState, setJoinState] = useState<JoinState | null>(null);
+  const [stackTrans, setStackTrans] = useState<StackTransition>({
+    fadeAlpha: 1,
+    windowEase: 1,
+    topContentEase: 1,
+    botContentEase: 1,
+    showFullBleedCrossfade: false,
+  });
   const [clipProgress, setClipProgress] = useState<number>(0);
   const [trackProgress, setTrackProgress] = useState<number>(0);
   const [hasDrawnFrame, setHasDrawnFrame] = useState<boolean>(false);
@@ -338,6 +570,81 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       ? { w: window.innerWidth, h: window.innerHeight }
       : { w: 390, h: 844 }
   );
+  const [debugSnapshot, setDebugSnapshot] = useState<{
+    ua: string;
+    iosSafari: string;
+    rawDpr: number;
+    innerW: number;
+    innerH: number;
+    mode: string;
+    reason: string;
+    canvasW: number;
+    canvasH: number;
+    canvasPx: number;
+    requested: number;
+    decoded: number;
+    failed: number;
+    bitmapOk: number;
+    imgFallback: number;
+    clip: string;
+    frame: number;
+    posterReason: string;
+    errors: string[];
+  } | null>(null);
+
+  // Capture global errors + unhandled rejections for ?mobdebug=1 panel
+  useEffect(() => {
+    if (!mobDebugEnabled) return;
+    const onError = (ev: ErrorEvent) => {
+      pushDebugError(`err: ${ev.message || 'unknown'}`);
+    };
+    const onRejection = (ev: PromiseRejectionEvent) => {
+      const r = ev.reason;
+      const msg = r instanceof Error ? r.message : String(r ?? 'rejected');
+      pushDebugError(`rej: ${msg}`);
+    };
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, [mobDebugEnabled, pushDebugError]);
+
+  useEffect(() => {
+    if (!mobDebugEnabled) return;
+    const update = () => {
+      const diag = detectScrubModeDiagnostic();
+      const canvas = canvasRef.current;
+      const cw = canvas?.width ?? 0;
+      const ch = canvas?.height ?? 0;
+      const ua = navigator.userAgent || '';
+      setDebugSnapshot({
+        ua: ua.slice(0, 120),
+        iosSafari: parseIosSafariVersion(ua),
+        rawDpr: Number((window.devicePixelRatio || 1).toFixed(2)),
+        innerW: window.innerWidth,
+        innerH: window.innerHeight,
+        mode: diag.mode,
+        reason: diag.reason,
+        canvasW: cw,
+        canvasH: ch,
+        canvasPx: cw * ch,
+        requested: requestedCountRef.current,
+        decoded: decodedCountRef.current,
+        failed: failedCountRef.current,
+        bitmapOk: bitmapOkCountRef.current,
+        imgFallback: imgFallbackCountRef.current,
+        clip: activeClipRef.current,
+        frame: lastUiGlobalRef.current,
+        posterReason: lastPosterReasonRef.current,
+        errors: [...debugErrorsRef.current],
+      });
+    };
+    update();
+    const id = window.setInterval(update, 220);
+    return () => window.clearInterval(id);
+  }, [mobDebugEnabled]);
 
   // Apply locked geometry once per width/orientation change (or height delta >= 150px).
   // Never rescales canvas, cover crop, or overlay height on address-bar hide/show (< 150px).
@@ -361,15 +668,21 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         return;
       }
 
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const rawDpr = Math.min(2, window.devicePixelRatio || 1);
       const lvhH = Math.max(measuredStageH, nextWinH);
       const svhH = Math.min(measuredStageH, nextWinH);
       const landscape = nextW > svhH && svhH <= 560;
-      const cw = Math.max(1, Math.round(nextW * dpr));
-      const ch = Math.max(1, Math.round(lvhH * dpr));
+      let cw = Math.max(1, Math.round(nextW * rawDpr));
+      let ch = Math.max(1, Math.round(lvhH * rawDpr));
+      if (cw * ch > MAX_CANVAS_AREA_PX) {
+        const areaScale = Math.sqrt(MAX_CANVAS_AREA_PX / (cw * ch));
+        cw = Math.max(1, Math.floor(cw * areaScale));
+        ch = Math.max(1, Math.floor(ch * areaScale));
+      }
+      const effDpr = cw / nextW;
       const coverScale = Math.max(cw / FRAME_SRC_W, ch / FRAME_SRC_H);
 
-      lockedGeomRef.current = { w: nextW, lvhH, svhH, dpr, coverScale };
+      lockedGeomRef.current = { w: nextW, lvhH, svhH, dpr: effDpr, coverScale };
       isLandscapeRef.current = landscape;
 
       const canvas = canvasRef.current;
@@ -385,7 +698,8 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       rootEl.style.setProperty('--nv-mob-book-left-inset', `${metrics.leftInsetPx}px`);
 
       // Publish locked CSS cover scale (independent of DPR) for deterministic inspection
-      trackRef.current?.setAttribute('data-draw-scale', (coverScale / dpr).toFixed(6));
+      trackRef.current?.setAttribute('data-draw-scale', (coverScale / effDpr).toFixed(6));
+      trackRef.current?.setAttribute('data-canvas-size', `${cw}x${ch}`);
 
       setStageDims((p) => (p.w === nextW && p.h === svhH ? p : { w: nextW, h: svhH }));
       // Trigger single redraw at the new locked geometry
@@ -420,12 +734,8 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   useEffect(() => {
     const bitmaps = bitmapCacheRef.current;
     return () => {
-      for (const bmp of bitmaps.values()) {
-        try {
-          bmp.close();
-        } catch {
-          // ignore
-        }
+      for (const entry of bitmaps.values()) {
+        closeDecodedFrame(entry);
       }
       bitmaps.clear();
     };
@@ -485,20 +795,20 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, [selectedRole, windows]);
 
-  const putBitmap = useCallback((url: string, bmp: ImageBitmap) => {
+  const putBitmap = useCallback((url: string, entry: DecodedFrame) => {
     const cache = bitmapCacheRef.current;
-    if (cache.has(url)) cache.delete(url);
-    cache.set(url, bmp);
+    if (cache.has(url)) {
+      const prev = cache.get(url);
+      cache.delete(url);
+      if (prev && prev !== entry) closeDecodedFrame(prev);
+    }
+    cache.set(url, entry);
     while (cache.size > MOBILE_MAX_DECODED_BITMAPS) {
       const oldestKey = cache.keys().next().value;
       if (!oldestKey || oldestKey === url) break;
-      const oldBmp = cache.get(oldestKey);
+      const oldEntry = cache.get(oldestKey);
       cache.delete(oldestKey);
-      try {
-        oldBmp?.close();
-      } catch {
-        // ignore
-      }
+      if (oldEntry) closeDecodedFrame(oldEntry);
     }
   }, []);
 
@@ -508,14 +818,29 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const blob = blobCacheRef.current.get(url);
       if (!blob || decodingRef.current.has(url)) return;
       decodingRef.current.add(url);
-      createImageBitmap(blob)
-        .then((bmp) => putBitmap(url, bmp))
-        .catch(() => {
-          // ignore transient decode error
+      decodeBlobSafe(blob, (fallbackMsg) => {
+        pushDebugError(fallbackMsg);
+      })
+        .then((entry) => {
+          decodedCountRef.current += 1;
+          if (entry.decoder === 'bitmap') {
+            bitmapOkCountRef.current += 1;
+          } else {
+            imgFallbackCountRef.current += 1;
+          }
+          putBitmap(url, entry);
+        })
+        .catch((err) => {
+          failedCountRef.current += 1;
+          const msg = err instanceof Error ? err.message : String(err);
+          pushDebugError(`dec ${url.slice(-16)}: ${msg}`);
+          if (drawnCountRef.current === 0) {
+            lastPosterReasonRef.current = `decode-error:${msg.slice(0, 40)}`;
+          }
         })
         .finally(() => decodingRef.current.delete(url));
     },
-    [putBitmap]
+    [putBitmap, pushDebugError]
   );
 
   const pumpFetchQueue = useCallback(() => {
@@ -534,6 +859,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
         }
         inflightRef.current.add(url);
         activeFetchesRef.current += 1;
+        requestedCountRef.current += 1;
         fetch(url)
           .then((res) => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -543,10 +869,13 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             blobCacheRef.current.set(url, blob);
             ensureBitmap(url);
           })
-          .catch(() => {
+          .catch((err) => {
             failedUrlsRef.current.add(url);
-            if (url.includes('/00/f_0001.webp')) {
-              onFallbackToStatic?.();
+            failedCountRef.current += 1;
+            const msg = err instanceof Error ? err.message : String(err);
+            pushDebugError(`fetch ${url.slice(-16)}: ${msg}`);
+            if (drawnCountRef.current === 0) {
+              lastPosterReasonRef.current = `fetch-error:${msg.slice(0, 40)}`;
             }
           })
           .finally(() => {
@@ -557,7 +886,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       }
     };
     pump();
-  }, [ensureBitmap, onFallbackToStatic]);
+  }, [ensureBitmap, pushDebugError]);
 
   const refreshPrefetchQueue = useCallback(
     (globalFrame: number) => {
@@ -673,22 +1002,22 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       clipId: MobileClipId,
       localFrame: number,
       frameCount: number
-    ): { url: string; bmp: ImageBitmap } | null => {
+    ): { url: string; bmp: FrameSource } | null => {
       const exactUrl = formatMobileFrameUrl(baseUrl, clipId, localFrame);
-      const exactBmp = bitmapCacheRef.current.get(exactUrl);
-      if (exactBmp) return { url: exactUrl, bmp: exactBmp };
+      const exactEntry = bitmapCacheRef.current.get(exactUrl);
+      if (exactEntry) return { url: exactUrl, bmp: exactEntry.source };
       ensureBitmap(exactUrl);
 
       for (let d = 1; d <= 16; d += 1) {
         if (localFrame - d >= 1) {
           const u = formatMobileFrameUrl(baseUrl, clipId, localFrame - d);
           const b = bitmapCacheRef.current.get(u);
-          if (b) return { url: u, bmp: b };
+          if (b) return { url: u, bmp: b.source };
         }
         if (localFrame + d <= frameCount) {
           const u = formatMobileFrameUrl(baseUrl, clipId, localFrame + d);
           const b = bitmapCacheRef.current.get(u);
-          if (b) return { url: u, bmp: b };
+          if (b) return { url: u, bmp: b.source };
         }
       }
       return null;
@@ -715,31 +1044,55 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const ws = windowsRef.current;
       const { winIdx, win, localFrame } = resolveWindowByGlobal(ws, displayGlobal);
       const localT = (localFrame - 1) / Math.max(1, win.spec.frameCount - 1);
+      const prevId = winIdx > 0 ? ws[winIdx - 1].spec.id : null;
 
       const overlap = win.spec.overlapPrevFrames;
-      const isInJoin = winIdx > 0 && overlap > 0 && localFrame < overlap;
-      const blendAlpha = isInJoin ? clamp(localFrame / overlap, 0, 1) : 1;
+      const isStackedScene = win.spec.id === '01' || win.spec.id === '04';
+      const nextStack = isStackedScene
+        ? computeStackTransition(localFrame, win.spec.frameCount, prevId, overlap, reducedMotion)
+        : {
+            fadeAlpha: 1,
+            windowEase: 1,
+            topContentEase: 1,
+            botContentEase: 1,
+            showFullBleedCrossfade: false,
+          };
+
+      const isInJoin = winIdx > 0 && overlap > 0 && localFrame <= overlap;
+      const blendAlpha = isStackedScene
+        ? nextStack.fadeAlpha
+        : isInJoin
+          ? clamp((localFrame - 1) / Math.max(1, overlap - 1), 0, 1)
+          : 1;
       const nextJoinKey = isInJoin
         ? `${ws[winIdx - 1].spec.id}:${win.spec.id}:${blendAlpha.toFixed(2)}`
+        : '';
+      const nextStackKey = isStackedScene
+        ? `${win.spec.id}:${nextStack.windowEase.toFixed(3)}:${nextStack.topContentEase.toFixed(2)}:${nextStack.botContentEase.toFixed(2)}:${nextStack.fadeAlpha.toFixed(2)}`
         : '';
 
       if (
         win.spec.id !== activeClipRef.current ||
         Math.abs(displayGlobal - lastUiGlobalRef.current) >= 1 ||
-        nextJoinKey !== lastJoinKeyRef.current
+        nextJoinKey !== lastJoinKeyRef.current ||
+        nextStackKey !== lastStackKeyRef.current
       ) {
         activeClipRef.current = win.spec.id;
         lastClipRef.current = win.spec.id;
         lastLocalProgressRef.current = localT;
         lastUiGlobalRef.current = displayGlobal;
         lastJoinKeyRef.current = nextJoinKey;
+        lastStackKeyRef.current = nextStackKey;
         setActiveClipId(win.spec.id);
         setClipProgress(localT);
         setJoinState(
-          isInJoin
-            ? { prevId: ws[winIdx - 1].spec.id, currId: win.spec.id, alpha: blendAlpha }
+          isInJoin && prevId
+            ? { prevId, currId: win.spec.id, alpha: blendAlpha }
             : null
         );
+        if (isStackedScene) {
+          setStackTrans(nextStack);
+        }
       }
 
       const canvas = canvasRef.current;
@@ -753,56 +1106,143 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       const currHit = getBestCachedBitmap(win.spec.id, localFrame, win.spec.frameCount);
       if (!currHit) return;
 
-      const drawKey = isInJoin
-        ? `${winIdx}:${localFrame}:${blendAlpha.toFixed(2)}:${cw}x${ch}`
+      const drawKey = isInJoin || (isStackedScene && nextStack.windowEase < 1)
+        ? `${winIdx}:${localFrame}:${blendAlpha.toFixed(2)}:${nextStack.windowEase.toFixed(3)}:${cw}x${ch}`
         : `${currHit.url}:${win.spec.id}:${cw}x${ch}`;
       if (drawKey === drawnUrlRef.current) return;
 
-      let activeScale = geom.coverScale;
-      if (win.spec.id === '01' && !isLandscapeRef.current) {
-        const topBottomPx = scene01TopRef.current?.getBoundingClientRect().bottom ?? 160;
-        const botTopPx = scene01BottomRef.current?.getBoundingClientRect().top ?? (geom.svhH - 210);
-        const boxY = Math.max(0, topBottomPx * geom.dpr);
-        const boxH = Math.max(140, (botTopPx - topBottomPx) * geom.dpr);
-        activeScale = drawBitmapCoverBand(ctx, currHit.bmp, cw, ch, boxY, boxH, 0.515, 1);
-      } else if (win.spec.id === '04' && !isLandscapeRef.current) {
-        const topBottomPx = scene04TopRef.current?.getBoundingClientRect().bottom ?? 150;
-        const botTopPx = scene04BottomRef.current?.getBoundingClientRect().top ?? (geom.svhH - 330);
-        const boxY = Math.max(0, topBottomPx * geom.dpr);
-        const boxH = Math.max(160, (botTopPx - topBottomPx) * geom.dpr);
-        activeScale = drawBitmapCoverBand(ctx, currHit.bmp, cw, ch, boxY, boxH, 0.56, 1);
-      } else if (isLandscapeRef.current) {
-        ctx.fillStyle = '#08111f';
-        ctx.fillRect(0, 0, cw, ch);
-        activeScale = drawBitmapContain(ctx, currHit.bmp, cw, ch, 0, 0, cw * 0.44, ch, 1);
-      } else if (isInJoin && winIdx > 0) {
-        const prev = ws[winIdx - 1];
-        const prevHit = getBestCachedBitmap(prev.spec.id, prev.spec.frameCount, prev.spec.frameCount);
-        if (prevHit) {
-          drawBitmapCover(ctx, prevHit.bmp, cw, ch, geom.coverScale, prev.spec.focalX, prev.spec.focalY, 1);
-        } else {
+      try {
+        let activeScale = geom.coverScale;
+        if (isStackedScene && !isLandscapeRef.current) {
+          // Use offsetHeight (transform-invariant) so sliding bands never feedback-loop into canvas crop
+          const topEl = win.spec.id === '01' ? scene01TopRef.current : scene04TopRef.current;
+          const botEl = win.spec.id === '01' ? scene01BottomRef.current : scene04BottomRef.current;
+          const topRestingH = topEl?.offsetHeight ?? (win.spec.id === '01' ? 160 : 150);
+          const botRestingH = botEl?.offsetHeight ?? (win.spec.id === '01' ? 210 : 330);
+          const boxY = Math.max(0, topRestingH * geom.dpr);
+          const boxH = Math.max(140, (geom.svhH - topRestingH - botRestingH) * geom.dpr);
+          const subjectCenterY = win.spec.id === '01' ? 0.515 : 0.56;
+
           ctx.fillStyle = '#08111f';
           ctx.fillRect(0, 0, cw, ch);
-        }
-        drawBitmapCover(ctx, currHit.bmp, cw, ch, geom.coverScale, win.spec.focalX, win.spec.focalY, blendAlpha);
-      } else {
-        drawBitmapCover(ctx, currHit.bmp, cw, ch, geom.coverScale, win.spec.focalX, win.spec.focalY, 1);
-      }
 
-      drawnUrlRef.current = drawKey;
-      drawnCountRef.current += 1;
-      setDrawnFrameIdx(displayGlobal);
-      if (!hasDrawnFrame) setHasDrawnFrame(true);
-      const trackEl = trackRef.current;
-      if (trackEl) {
-        trackEl.setAttribute('data-drawn-frames', String(drawnCountRef.current));
-        trackEl.setAttribute('data-draw-scale', (activeScale / geom.dpr).toFixed(6));
+          if (isInJoin && winIdx > 0 && nextStack.showFullBleedCrossfade) {
+            const prev = ws[winIdx - 1];
+            const prevHit = getBestCachedBitmap(prev.spec.id, prev.spec.frameCount, prev.spec.frameCount);
+            if (prevHit) {
+              drawBitmapCover(ctx, prevHit.bmp, cw, ch, geom.coverScale, prev.spec.focalX, prev.spec.focalY, 1);
+            }
+            activeScale = drawFrameCoverBandEased(
+              ctx,
+              currHit.bmp,
+              cw,
+              ch,
+              geom.coverScale,
+              win.spec.focalX,
+              win.spec.focalY,
+              boxY,
+              boxH,
+              subjectCenterY,
+              nextStack.windowEase,
+              nextStack.fadeAlpha,
+              false
+            );
+          } else if (isInJoin && winIdx > 0 && prevId === '01') {
+            // Neutral 01 -> 04 already-stacked cross-fade
+            const prev = ws[winIdx - 1];
+            const prevHit = getBestCachedBitmap(prev.spec.id, prev.spec.frameCount, prev.spec.frameCount);
+            if (prevHit) {
+              drawFrameCoverBandEased(
+                ctx,
+                prevHit.bmp,
+                cw,
+                ch,
+                geom.coverScale,
+                prev.spec.focalX,
+                prev.spec.focalY,
+                boxY,
+                boxH,
+                0.515,
+                1,
+                1,
+                false
+              );
+            }
+            activeScale = drawFrameCoverBandEased(
+              ctx,
+              currHit.bmp,
+              cw,
+              ch,
+              geom.coverScale,
+              win.spec.focalX,
+              win.spec.focalY,
+              boxY,
+              boxH,
+              subjectCenterY,
+              1,
+              nextStack.fadeAlpha,
+              false
+            );
+          } else {
+            activeScale = drawFrameCoverBandEased(
+              ctx,
+              currHit.bmp,
+              cw,
+              ch,
+              geom.coverScale,
+              win.spec.focalX,
+              win.spec.focalY,
+              boxY,
+              boxH,
+              subjectCenterY,
+              nextStack.windowEase,
+              1,
+              false
+            );
+          }
+        } else if (isLandscapeRef.current) {
+          ctx.fillStyle = '#08111f';
+          ctx.fillRect(0, 0, cw, ch);
+          activeScale = drawBitmapContain(ctx, currHit.bmp, cw, ch, 0, 0, cw * 0.44, ch, 1);
+        } else if (isInJoin && winIdx > 0) {
+          const prev = ws[winIdx - 1];
+          const prevHit = getBestCachedBitmap(prev.spec.id, prev.spec.frameCount, prev.spec.frameCount);
+          if (prevHit) {
+            drawBitmapCover(ctx, prevHit.bmp, cw, ch, geom.coverScale, prev.spec.focalX, prev.spec.focalY, 1);
+          } else {
+            ctx.fillStyle = '#08111f';
+            ctx.fillRect(0, 0, cw, ch);
+          }
+          drawBitmapCover(ctx, currHit.bmp, cw, ch, geom.coverScale, win.spec.focalX, win.spec.focalY, blendAlpha);
+        } else {
+          drawBitmapCover(ctx, currHit.bmp, cw, ch, geom.coverScale, win.spec.focalX, win.spec.focalY, 1);
+        }
+
+        drawnUrlRef.current = drawKey;
+        drawnCountRef.current += 1;
+        setDrawnFrameIdx(displayGlobal);
+        if (!hasDrawnFrame) setHasDrawnFrame(true);
+        const trackEl = trackRef.current;
+        if (trackEl) {
+          trackEl.setAttribute('data-drawn-frames', String(drawnCountRef.current));
+          trackEl.setAttribute('data-draw-scale', (activeScale / geom.dpr).toFixed(6));
+          trackEl.setAttribute(
+            'data-stack-ease',
+            isStackedScene ? nextStack.windowEase.toFixed(3) : 'na'
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        pushDebugError(`draw: ${msg}`);
+        if (drawnCountRef.current === 0) {
+          lastPosterReasonRef.current = `draw-error:${msg.slice(0, 40)}`;
+        }
       }
     };
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [reducedMotion, totalFrames, getBestCachedBitmap, hasDrawnFrame]);
+  }, [reducedMotion, totalFrames, getBestCachedBitmap, hasDrawnFrame, pushDebugError]);
 
   useEffect(() => {
     refreshPrefetchQueue(1);
@@ -901,6 +1341,17 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
   const showRoleBarPadding = selectedRole !== null;
   const showSplitBands = activeClipId === '01' || activeClipId === '04';
   const effectiveFormOpacity = showClosingFinalStill ? formFadeOpacity : 0;
+  const topScrimOpacity =
+    activeClipId === '06' || formInView
+      ? 0
+      : showSplitBands
+        ? Math.max(0, 1 - stackTrans.windowEase)
+        : 1;
+  const showFallbackPoster = !hasDrawnFrame && activeClipId !== '06';
+  const posterSrc =
+    activeClipId === '06'
+      ? `${baseUrl}/scene-mobile/06-last.png`
+      : `${baseUrl}/scene-mobile/00-first.png`;
 
   const handleIndustryKeyDown = (e: React.KeyboardEvent, idx: number) => {
     const items = LANDING_INDUSTRIES.items;
@@ -938,15 +1389,47 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     }
 
     if (clipId === '01') {
+      const we = isExiting || isCompactLandscape ? 1 : stackTrans.windowEase;
+      const tce = isExiting || isCompactLandscape ? 1 : stackTrans.topContentEase;
+      const bce = isExiting || isCompactLandscape ? 1 : stackTrans.botContentEase;
+      const topBandStyle: React.CSSProperties = isCompactLandscape
+        ? {}
+        : {
+            transform: `translate3d(0, ${(-(1 - we) * 100).toFixed(2)}%, 0)`,
+            opacity: we <= 0.01 ? 0 : 1,
+            pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
+          };
+      const botBandStyle: React.CSSProperties = isCompactLandscape
+        ? {}
+        : {
+            transform: `translate3d(0, calc(${((1 - we) * 100).toFixed(2)}% + ${((1 - we) * 120).toFixed(1)}px), 0)`,
+            opacity: we <= 0.01 ? 0 : 1,
+            pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
+          };
+      const topContentStyle: React.CSSProperties = {
+        opacity: tce,
+        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - tce) * 8).toFixed(2)}px, 0)`,
+        pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
+      };
+      const botContentStyle: React.CSSProperties = {
+        opacity: bce,
+        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - bce) * 8).toFixed(2)}px, 0)`,
+        pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
+      };
+
       return (
         <div
           key={key}
           id={isExiting ? undefined : 'opening-question'}
           className="nv-mob-scene-stack"
-          style={pointerStyle}
+          style={isExiting ? pointerStyle : { opacity: 1, pointerEvents: 'none' }}
         >
-          <div ref={isExiting ? undefined : scene01TopRef} className="nv-mob-stack-top">
-            <div className="nv-mob-top-band">
+          <div
+            ref={isExiting ? undefined : scene01TopRef}
+            className="nv-mob-stack-top"
+            style={topBandStyle}
+          >
+            <div className="nv-mob-top-band" style={topContentStyle}>
               <span className="nv-mob-eyebrow">
                 {openingRoleCopy ? openingRoleCopy.eyebrow : LANDING_OPENING_COPY.chooseViewLabel}
               </span>
@@ -996,8 +1479,9 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             ref={isExiting ? undefined : scene01BottomRef}
             id={isExiting ? undefined : 'industries'}
             className="nv-mob-stack-bottom"
+            style={botBandStyle}
           >
-            <div className="nv-mob-bottom-band nv-mob-industries">
+            <div className="nv-mob-bottom-band nv-mob-industries" style={botContentStyle}>
               <div
                 className="nv-mob-arch-tabs"
                 role="tablist"
@@ -1067,15 +1551,47 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
     }
 
     if (clipId === '04') {
+      const we = isExiting || isCompactLandscape ? 1 : stackTrans.windowEase;
+      const tce = isExiting || isCompactLandscape ? 1 : stackTrans.topContentEase;
+      const bce = isExiting || isCompactLandscape ? 1 : stackTrans.botContentEase;
+      const topBandStyle: React.CSSProperties = isCompactLandscape
+        ? {}
+        : {
+            transform: `translate3d(0, ${(-(1 - we) * 100).toFixed(2)}%, 0)`,
+            opacity: we <= 0.01 ? 0 : 1,
+            pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
+          };
+      const botBandStyle: React.CSSProperties = isCompactLandscape
+        ? {}
+        : {
+            transform: `translate3d(0, calc(${((1 - we) * 100).toFixed(2)}% + ${((1 - we) * 120).toFixed(1)}px), 0)`,
+            opacity: we <= 0.01 ? 0 : 1,
+            pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
+          };
+      const topContentStyle: React.CSSProperties = {
+        opacity: tce,
+        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - tce) * 8).toFixed(2)}px, 0)`,
+        pointerEvents: tce > 0.5 && !isExiting ? 'auto' : 'none',
+      };
+      const botContentStyle: React.CSSProperties = {
+        opacity: bce,
+        transform: reducedMotion ? undefined : `translate3d(0, ${((1 - bce) * 8).toFixed(2)}px, 0)`,
+        pointerEvents: bce > 0.5 && !isExiting ? 'auto' : 'none',
+      };
+
       return (
         <div
           key={key}
           id={isExiting ? undefined : 'confidentiality'}
           className="nv-mob-scene-stack"
-          style={pointerStyle}
+          style={isExiting ? pointerStyle : { opacity: 1, pointerEvents: 'none' }}
         >
-          <div ref={isExiting ? undefined : scene04TopRef} className="nv-mob-stack-top">
-            <div className="nv-mob-top-band">
+          <div
+            ref={isExiting ? undefined : scene04TopRef}
+            className="nv-mob-stack-top"
+            style={topBandStyle}
+          >
+            <div className="nv-mob-top-band" style={topContentStyle}>
               <span className="nv-mob-eyebrow">{disclosureCopy.eyebrow}</span>
               <h2 className="nv-mob-heading-sm">{disclosureCopy.heading}</h2>
             </div>
@@ -1083,8 +1599,12 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
 
           <div className="nv-mob-stack-film-gap is-book-window" aria-hidden="true" />
 
-          <div ref={isExiting ? undefined : scene04BottomRef} className="nv-mob-stack-bottom is-stages-band">
-            <div className="nv-mob-bottom-band">
+          <div
+            ref={isExiting ? undefined : scene04BottomRef}
+            className="nv-mob-stack-bottom is-stages-band"
+            style={botBandStyle}
+          >
+            <div className="nv-mob-bottom-band" style={botContentStyle}>
               <ol className="nv-mob-stages">
                 {disclosureCopy.stages.map((stage) => (
                   <li key={stage.number} className="nv-mob-stage-item">
@@ -1231,9 +1751,9 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
       {/* SINGLE pinned 100lvh visual layer — bottom sliver sits under browser bar when shown */}
       <div ref={pinnedStageRef} className="nv-mob-stage-pinned" aria-hidden="true">
         <div className="nv-mob-media-layer">
-          {activeClipId === '00' && (
+          {(activeClipId === '00' || showFallbackPoster) && (
             <img
-              src={`${baseUrl}/scene-mobile/00-first.png`}
+              src={posterSrc}
               alt=""
               className={`nv-mob-poster ${hasDrawnFrame ? 'is-under' : ''}`}
               loading="eager"
@@ -1259,8 +1779,11 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             </>
           )}
 
-          {!showSplitBands && activeClipId !== '06' && !formInView && (
-            <div className="nv-mob-scrim-top" />
+          {topScrimOpacity > 0.01 && (
+            <div
+              className="nv-mob-scrim-top"
+              style={{ opacity: Number(topScrimOpacity.toFixed(3)) }}
+            />
           )}
         </div>
 
@@ -1343,6 +1866,39 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
             </button>
           </div>
         </>
+      )}
+
+      {mobDebugEnabled && debugSnapshot && (
+        <aside className="nv-mob-debug-panel" data-testid="mob-debug-panel" aria-label="Mobile debug overlay">
+          <div>
+            <strong>MOB DEBUG</strong> · {debugSnapshot.iosSafari}
+          </div>
+          <div>
+            UA: {debugSnapshot.ua}
+          </div>
+          <div>
+            VP: {debugSnapshot.innerW}x{debugSnapshot.innerH} · DPR: {debugSnapshot.rawDpr} · Canvas: {debugSnapshot.canvasW}x{debugSnapshot.canvasH} ({(debugSnapshot.canvasPx / 1e6).toFixed(2)}MP)
+          </div>
+          <div>
+            Mode: {debugSnapshot.mode} ({debugSnapshot.reason})
+          </div>
+          <div>
+            Clip: {debugSnapshot.clip} · Frame: {debugSnapshot.frame} · Poster: {debugSnapshot.posterReason}
+          </div>
+          <div>
+            Frames req/dec/fail: {debugSnapshot.requested}/{debugSnapshot.decoded}/{debugSnapshot.failed} (bmp:{debugSnapshot.bitmapOk} img:{debugSnapshot.imgFallback})
+          </div>
+          <div>
+            Errors ({debugSnapshot.errors.length}/5):
+            {debugSnapshot.errors.length === 0 ? ' none' : (
+              <ul className="nv-mob-debug-errors">
+                {debugSnapshot.errors.map((e, i) => (
+                  <li key={`${i}-${e.slice(0, 12)}`}>{e}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </aside>
       )}
     </div>
   );

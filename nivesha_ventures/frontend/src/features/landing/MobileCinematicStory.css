@@ -852,6 +852,31 @@ body.nv-mob-form-in-view button[aria-label='Open Nivesha Assistant'] {
   visibility: hidden !important;
 }
 
+/* Optional debug overlay shown strictly when ?mobdebug=1 is present */
+.nv-mob-debug-panel {
+  position: fixed;
+  top: calc(var(--nv-mob-top, 56px) + 4px);
+  left: 8px;
+  right: 8px;
+  z-index: 200;
+  padding: 6px 8px;
+  border: 1px solid rgba(223, 190, 130, 0.55);
+  border-radius: 4px;
+  background: rgba(8, 17, 31, 0.9);
+  color: #f3f0e9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  line-height: 1.32;
+  word-break: break-word;
+  pointer-events: none;
+}
+
+.nv-mob-debug-errors {
+  margin: 2px 0 0;
+  padding-left: 14px;
+  color: #f7b8a8;
+}
+
 @media (min-width: 700px) and (orientation: portrait) {
   .nv-mob-book-inner {
     padding-right: 48px;

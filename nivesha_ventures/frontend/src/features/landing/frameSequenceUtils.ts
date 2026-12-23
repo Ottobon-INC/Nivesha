@@ -275,39 +275,105 @@ export function buildPrefetchQueue(
   return queue;
 }
 
-export function detectScrubMode(): ScrubMode {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return 'static';
-  if (typeof window.matchMedia !== 'function') return 'static';
-  if (typeof window.createImageBitmap !== 'function') return 'static';
+export interface ScrubModeDiagnostic {
+  mode: ScrubMode;
+  reason: string;
+  reducedMotion: boolean;
+  saveData: boolean | null;
+  deviceMemory: number | null;
+  effectiveType: string | null;
+  hasCreateImageBitmap: boolean;
+}
 
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'static';
+export function detectScrubModeDiagnostic(): ScrubModeDiagnostic {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return {
+      mode: 'static',
+      reason: 'ssr-no-window',
+      reducedMotion: false,
+      saveData: null,
+      deviceMemory: null,
+      effectiveType: null,
+      hasCreateImageBitmap: false,
+    };
+  }
 
+  const reducedMotion =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
   const nav = navigator as Navigator & {
     connection?: NetworkConnectionLike;
     deviceMemory?: number;
   };
-  // Safari/iOS leaves navigator.connection and navigator.deviceMemory undefined; treat unknown as capable.
   const conn = nav.connection;
-  if (conn) {
-    if (conn.saveData === true) return 'static';
-    const eff = String(conn.effectiveType || '').toLowerCase();
-    if (eff === 'slow-2g' || eff === '2g') return 'static';
+  const saveData = conn && typeof conn.saveData === 'boolean' ? conn.saveData : null;
+  const effectiveType =
+    conn && typeof conn.effectiveType === 'string'
+      ? conn.effectiveType.toLowerCase()
+      : null;
+  const deviceMemory = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
+  const hasCreateImageBitmap = typeof window.createImageBitmap === 'function';
+
+  // Static mode is ONLY for explicit reduced-motion preference or explicit saveData === true.
+  // Never downgrade iOS/Safari for undefined connection/deviceMemory or missing createImageBitmap
+  // (MobileCinematicStory falls back to HTMLImageElement + img.decode()).
+  if (reducedMotion) {
+    return {
+      mode: 'static',
+      reason: 'reduced-motion',
+      reducedMotion,
+      saveData,
+      deviceMemory,
+      effectiveType,
+      hasCreateImageBitmap,
+    };
+  }
+
+  if (saveData === true) {
+    return {
+      mode: 'static',
+      reason: 'saveData',
+      reducedMotion,
+      saveData,
+      deviceMemory,
+      effectiveType,
+      hasCreateImageBitmap,
+    };
   }
 
   const isDesktopLandscape =
     window.innerWidth >= 1024 && window.innerWidth > window.innerHeight;
-  const finePointer = window.matchMedia('(pointer: fine)').matches;
+  const finePointer =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: fine)').matches
+      : false;
 
   if (isDesktopLandscape && finePointer) {
-    return 'desktop';
+    return {
+      mode: 'desktop',
+      reason: 'desktop-landscape-fine-pointer',
+      reducedMotion,
+      saveData,
+      deviceMemory,
+      effectiveType,
+      hasCreateImageBitmap,
+    };
   }
 
-  // Only downgrade when deviceMemory is explicitly reported below 3 GB.
-  if (typeof nav.deviceMemory === 'number' && nav.deviceMemory < 3) {
-    return 'static';
-  }
+  return {
+    mode: 'mobile-band',
+    reason: 'capable',
+    reducedMotion,
+    saveData,
+    deviceMemory,
+    effectiveType,
+    hasCreateImageBitmap,
+  };
+}
 
-  return 'mobile-band';
+export function detectScrubMode(): ScrubMode {
+  return detectScrubModeDiagnostic().mode;
 }
 
 export function detectScrubEligibility(): boolean {
