@@ -1,0 +1,172 @@
+/* Motion graphics for the landing page.
+ * Loaded after landingPremium.css. Decorative only: no layout, copy or scroll behaviour.
+ * Remove this import to return to the premium look without the motion graphics.
+ */
+
+/* 1. ARCH SPOTLIGHT: the arches you have not chosen fall into soft shade, so the chosen one stands in the light.
+ * It darkens the others instead of brightening one: a glow on top of the picture looks like fog. */
+.nv-arch-light-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.nv-arch-light {
+  position: absolute;
+  bottom: 22vh;
+  width: 29vw;
+  height: 68vh;
+  opacity: 0;
+  transform: translate3d(-50%, 0, 0);
+  background: radial-gradient(
+    ellipse 50% 50% at 50% 50%,
+    rgba(7, 13, 25, 0.6) 0%,
+    rgba(7, 13, 25, 0.5) 48%,
+    rgba(7, 13, 25, 0) 100%
+  );
+  transition: opacity 800ms cubic-bezier(0.33, 0, 0.2, 1);
+}
+
+.nv-industries-overlay.is-visible .nv-arch-light:not(.is-lit) {
+  opacity: 1;
+}
+
+/* 2. STEP LINE: a gold thread draws from 01 to 04 as the steps arrive */
+.nv-story-stage.is-scrub .nv-step-item {
+  position: relative;
+}
+
+.nv-story-stage.is-scrub .nv-step-item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 27px;
+  bottom: -6px;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(236, 211, 160, 0.75), rgba(217, 181, 116, 0.18));
+  transform-origin: 50% 0;
+}
+
+.nv-story-stage.is-scrub .nv-howitworks-overlay.is-visible .nv-step-item:not(:last-child)::after {
+  animation: nv-thread-y 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(760ms + var(--nv-i, 0) * 240ms);
+}
+
+@keyframes nv-thread-y {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* 3. DISCLOSURE LINES: the same thread drops from 01, then 02, then 03 */
+.nv-story-stage.is-scrub .nv-disclosure-stages.is-compact {
+  align-items: stretch;
+}
+
+.nv-story-stage.is-scrub .nv-disclosure-stages.is-compact .nv-disclosure-stage-item {
+  position: relative;
+}
+
+.nv-story-stage.is-scrub .nv-disclosure-stages.is-compact .nv-disclosure-stage-item::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 24px;
+  bottom: 4px;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(236, 211, 160, 0.75), rgba(217, 181, 116, 0.18));
+  transform-origin: 50% 0;
+}
+
+.nv-story-stage.is-scrub .nv-confidentiality-overlay.is-visible .nv-disclosure-stages.is-compact .nv-disclosure-stage-item::before {
+  animation: nv-thread-y 800ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(620ms + var(--nv-i, 0) * 320ms);
+}
+
+/* 4. ROW HOVER: colour and light only, the text never moves */
+.nv-story-stage.is-scrub :is(.nv-step-num, .nv-step-title, .nv-disclosure-stage-num, .nv-disclosure-stage-title) {
+  transition:
+    color 260ms ease,
+    text-shadow 260ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nv-story-stage.is-scrub .nv-step-item:hover .nv-step-title,
+  .nv-story-stage.is-scrub .nv-disclosure-stage-item:hover .nv-disclosure-stage-title {
+    color: #f7e8c4;
+  }
+
+  .nv-story-stage.is-scrub .nv-step-item:hover .nv-step-num,
+  .nv-story-stage.is-scrub .nv-disclosure-stage-item:hover .nv-disclosure-stage-num {
+    color: #fff3d6;
+    text-shadow: 0 0 14px rgba(236, 200, 130, 0.9);
+  }
+}
+
+/* 5. INDUSTRY CARD: the new example arrives softly when the industry changes */
+.nv-story-stage.is-scrub :is(.nv-industry-example-col, .nv-industry-qa-col) {
+  animation: nv-lux-rise 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.nv-story-stage.is-scrub .nv-industry-qa-col {
+  animation-delay: 90ms;
+}
+
+/* 6. HERO DUST: a few specks in the sunlight */
+.nv-atmos-motes {
+  opacity: 0;
+  transition: opacity 900ms ease;
+}
+
+.nv-atmos[data-scene='entrance'] .nv-atmos-motes {
+  opacity: 1;
+}
+
+.nv-atmos-motes span {
+  position: absolute;
+  border-radius: 50%;
+  opacity: 0;
+  background: radial-gradient(circle, rgba(255, 240, 208, 0.95) 0%, rgba(255, 214, 150, 0) 70%);
+  animation: nv-mote 22s linear infinite;
+}
+
+.nv-atmos:not([data-scene='entrance']) .nv-atmos-motes,
+.nv-story-stage.is-frames-changing .nv-atmos-motes {
+  display: none;
+}
+
+@keyframes nv-mote {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  18%,
+  70% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(34px, -120px, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-atmos-motes {
+    display: none;
+  }
+
+  .nv-arch-light {
+    transition: none;
+  }
+
+  .nv-story-stage.is-scrub .nv-step-item::after,
+  .nv-story-stage.is-scrub .nv-disclosure-stage-item::before,
+  .nv-story-stage.is-scrub :is(.nv-industry-example-col, .nv-industry-qa-col) {
+    animation: none !important;
+  }
+}

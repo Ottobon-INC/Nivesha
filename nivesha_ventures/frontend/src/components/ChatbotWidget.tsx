@@ -8,6 +8,7 @@ interface ChatbotWidgetProps {
   currentUser: User | null;
   selectedVentureId?: string | null;
   onSelectVenture?: (ventureId: string) => void;
+  compactOnLanding?: boolean;
 }
 
 const getInitialGreeting = (user: User | null): string => {
@@ -58,7 +59,12 @@ const renderFormattedMessage = (text: string) => {
   });
 };
 
-export const ChatbotWidget: React.FC<ChatbotWidgetProps> = ({ currentUser, selectedVentureId, onSelectVenture }) => {
+export const ChatbotWidget: React.FC<ChatbotWidgetProps> = ({
+  currentUser,
+  selectedVentureId,
+  onSelectVenture,
+  compactOnLanding = false,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const [perspective, setPerspective] = useState<ChatPerspective>('AUTO');
   const [messages, setMessages] = useState<AIChatMessage[]>([
@@ -126,30 +132,52 @@ export const ChatbotWidget: React.FC<ChatbotWidgetProps> = ({ currentUser, selec
   };
 
   return (
-    <div style={{ position: 'fixed', bottom: '24px', right: '24px', zIndex: 900 }}>
+    <div style={{ position: 'fixed', bottom: compactOnLanding ? '16px' : '24px', right: compactOnLanding ? '16px' : '24px', zIndex: 900 }}>
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '9px',
-            padding: '12px 20px',
-            backgroundColor: '#0f172a',
-            color: '#ffffff',
-            border: '1px solid rgba(255, 255, 255, 0.14)',
-            borderRadius: '9999px',
-            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
-            cursor: 'pointer',
-            fontFamily: 'var(--font-sans)',
-            fontSize: '14px',
-            fontWeight: 600,
-          }}
+          data-assistant-launcher=""
+          aria-label={compactOnLanding ? 'Open Ottobon Assistant' : undefined}
+          title={compactOnLanding ? 'Nivesha Assistant' : undefined}
+          style={
+            compactOnLanding
+              ? {
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '44px',
+                  height: '44px',
+                  padding: 0,
+                  backgroundColor: '#0f172a',
+                  color: '#ffffff',
+                  border: '1px solid rgba(255, 255, 255, 0.16)',
+                  borderRadius: '9999px',
+                  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.24)',
+                  cursor: 'pointer',
+                }
+              : {
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '9px',
+                  padding: '12px 20px',
+                  backgroundColor: '#0f172a',
+                  color: '#ffffff',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  borderRadius: '9999px',
+                  boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
+                  cursor: 'pointer',
+                  fontFamily: 'var(--font-sans)',
+                  fontSize: '14px',
+                  fontWeight: 600,
+                }
+          }
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#d4af37" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg width={compactOnLanding ? '18' : '16'} height={compactOnLanding ? '18' : '16'} viewBox="0 0 24 24" fill="none" stroke="#d4af37" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
           </svg>
-          <span>{currentUser?.role === 'FOUNDER' ? 'Founder Co-pilot' : 'Nivesha Assistant'}</span>
+          {!compactOnLanding && (
+            <span>{currentUser?.role === 'FOUNDER' ? 'Founder Co-pilot' : 'Nivesha Assistant'}</span>
+          )}
         </button>
       )}
 

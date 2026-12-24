@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { User, UserRole } from '../shared/types';
 import { Api } from '../shared/api';
 import { DEMO_ACCOUNTS, DemoAccount } from '../shared/demoAccounts';
+import { LandingHeader } from '../features/landing/LandingHeader';
 import './Navbar.css';
 
 interface NavbarProps {
@@ -95,6 +96,20 @@ export const Navbar: React.FC<NavbarProps> = ({
       setSwitchingEmail(null);
     }
   };
+
+  const isLandingVisitor = !currentUser && activeTab === 'LANDING';
+  if (isLandingVisitor) {
+    return (
+      <LandingHeader
+        currentUser={currentUser}
+        activeTab={activeTab}
+        onNavigate={onNavigate}
+        onOpenLogin={onOpenLogin}
+        onUserChanged={onUserChanged}
+        unreadCount={unreadCount}
+      />
+    );
+  }
 
   const isInvestor = currentUser?.role === 'INVESTOR';
 

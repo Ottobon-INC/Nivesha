@@ -14,6 +14,8 @@
     "verify:universal-ui": "rolldown src/features/venture/universal/verifyUniversalUI.tsx --format esm --platform node --moduleTypes .css:empty --file node_modules/.cache/verify/verifyUniversalUI.mjs && node node_modules/.cache/verify/verifyUniversalUI.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource/newsreader": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

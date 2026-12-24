@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local landing page video masters & review artifacts
+source-video/
+review/
