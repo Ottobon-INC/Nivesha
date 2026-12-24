@@ -1895,7 +1895,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <section
         id="mutual-interest"
         className="nv-static-band nv-mobile-mutual nv-mobile-scroll-target"
-        aria-label="Mutual introduction"
+        aria-label="When both sides are ready."
       />
     </div>
   );
@@ -2024,7 +2024,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <section
         id="mutual-interest"
         className="nv-static-scene nv-scene6a-static"
-        aria-label="Mutual introduction"
+        aria-label="When both sides are ready."
       >
         <img
           src={`${baseUrl}/scene-closing/poster-handshake.webp`}
@@ -2292,9 +2292,6 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                         {confidentialityRoleCopy.trustNote}
                       </p>
                     )}
-                    <p className="nv-confidentiality-service">
-                      {LANDING_DISCLOSURE_COPY.serviceStatement}
-                    </p>
                   </div>
                 </div>
               </RoleFlipBlock>

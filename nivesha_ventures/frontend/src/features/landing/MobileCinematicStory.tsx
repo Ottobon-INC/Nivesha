@@ -1379,10 +1379,11 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           // For 01 keep all 4 arches above the fade; for 04 keep the open book cleanly above the caption text
           const isShortPhone = geom.svhH <= 700;
           const extraClearPx =
-            win.spec.id === '01' ? (isShortPhone ? 24 : 54) : isShortPhone ? 6 : 18;
+            win.spec.id === '01' ? (isShortPhone ? 4 : 54) : isShortPhone ? 6 : 18;
           const safeBotPx = geom.svhH - (botCapH + CTA_HEIGHT_PX + CAPTION_CTA_GAP_PX + extraClearPx);
           const safeBotY = safeBotPx * geom.dpr;
-          const subjectBottomRatio = win.spec.id === '01' ? 0.785 : 0.78;
+          const subjectBottomRatio =
+            win.spec.id === '01' ? (isShortPhone ? 0.768 : 0.785) : 0.78;
 
           const currPose = predictSoftFramedPose(
             geom.coverScale,
@@ -1826,6 +1827,9 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
                   ? openingRoleCopy.heading
                   : LANDING_OPENING_COPY.neutral.heading}
               </h2>
+              {openingRoleCopy && (
+                <p className="nv-mob-opening-body">{openingRoleCopy.paragraphs[0]}</p>
+              )}
               {selectedRole === null && (
                 <div
                   className="nv-mob-role-row"
@@ -1963,7 +1967,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           >
             <div className="nv-mob-top-band">
               <span className="nv-mob-eyebrow">{LANDING_HERO_COPY.brand}</span>
-              <h2 className="nv-mob-heading-sm">{disclosureCopy.stages[2].title}</h2>
+              <h2 className="nv-mob-heading-sm">When both sides are ready.</h2>
             </div>
           </div>
         </div>
@@ -2177,8 +2181,7 @@ export const MobileCinematicStory: React.FC<MobileCinematicStoryProps> = ({
           style={{ opacity, pointerEvents: 'none' }}
         >
           <div className="nv-mob-bottom-band">
-            <p className="nv-mob-mutual-body">{LANDING_DISCLOSURE_COPY.serviceStatement}</p>
-            <p className="nv-mob-mutual-caption">{LANDING_OPENING_COPY.illustrationCaption}</p>
+            <p className="nv-mob-mutual-body">You decide whether to continue the conversation.</p>
           </div>
         </div>
       );

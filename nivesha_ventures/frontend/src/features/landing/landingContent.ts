@@ -76,9 +76,9 @@ export const LANDING_HERO_COPY = {
   walkthroughAriaLabel: 'Ottobon Ventures walkthrough',
   headlineLead: 'Indian Capital',
   headlineItalic: 'for Indian Industries.',
-  subheadline: 'Where good businesses meet the right investors.',
+  subheadline: 'Where good businesses and the right investors understand each other.',
   methodLine:
-    'Before any introduction, we look closely at both sides: the business behind the plan, and the capital behind the interest.',
+    'Before anyone decides, we look closely at both sides: the business behind the plan, and the capital behind the interest.',
   scrollCue: 'Scroll down',
   idleScrollCue: 'Keep scrolling',
   fallbackLink: 'How it works',
@@ -104,7 +104,7 @@ export const LANDING_OPENING_COPY: {
   investorOption: 'Investor',
   notSureOption: 'Not sure yet',
   neutral: {
-    heading: 'What makes an introduction worth your time?',
+    heading: 'What makes a conversation worth your time?',
     body: "An investor's interest doesn't mean the money is ready, and a plan doesn't show everything behind it. Choose your view to see the questions we ask.",
     fallbackLink: 'How it works',
   },
@@ -112,19 +112,19 @@ export const LANDING_OPENING_COPY: {
     eyebrow: 'For Founders',
     heading: 'Is the investor ready when your business is?',
     paragraphs: [
-      'An investor may like your business, but can they invest the amount you need, within the time you have? We ask before you meet.',
+      'An investor may like your business, but do their plans, expectations and timing fit yours? We help you find out before you commit your time.',
     ],
-    ctaLabel: 'Discuss my funding needs',
+    ctaLabel: 'Tell us about your business',
   },
   investor: {
     eyebrow: 'For Investors',
     heading: 'What lies behind the proposal?',
     paragraphs: [
-      'A proposal says what a business plans to do. Whether you invest from India or abroad, we help you see what it can actually show, how it operates where it is, and what could go wrong.',
+      "A proposal says what a business plans to do. Whether you invest from India or abroad, we help you see what it can actually show, how it operates where it is, and what could go wrong. This includes proposals you've received elsewhere.",
     ],
-    ctaLabel: 'Discuss my investment preferences',
+    ctaLabel: "Tell us what you're evaluating",
   },
-  illustrationCaption: 'Illustrative conversation — introductions happen only when both sides agree.',
+  illustrationCaption: 'Illustrative scene. Conversations continue only when both sides agree.',
 };
 
 export const LANDING_HOW_IT_WORKS: {
@@ -138,23 +138,23 @@ export const LANDING_HOW_IT_WORKS: {
   exploreLink: string;
 } = {
   neutral: {
-    eyebrow: 'Overview · Neutral view',
+    eyebrow: 'Indian Localized Due Diligence',
     heading: 'How it works',
-    body: "Every founder and investor speaks with our team before any introduction. We look closely at the business, ask investors about their funds and timing, and share details only in stages, with the founder's approval.",
+    body: "Founders and investors speak with our team first. We look closely at the business, understand what each investor is looking for, and share details only in stages, with the founder's approval.",
   },
   founder: {
     eyebrow: 'For Founders · How it works',
-    heading: 'Meet investors who fit your funding needs.',
+    heading: 'Prepare your business for investor conversations.',
     steps: [
       {
         number: '01',
         title: "Tell us what you're building.",
-        body: "A short description, how much you're raising and by when. No long forms or new pitch deck needed.",
+        body: "What you're building, what you're planning next, and how much capital you need. No long forms or new pitch deck needed.",
       },
       {
         number: '02',
         title: 'Our team speaks with you.',
-        body: 'A call or a meeting to understand your business and check the basics.',
+        body: 'A conversation about your plans, the evidence behind them, and the questions investors are likely to ask.',
       },
       {
         number: '03',
@@ -163,8 +163,8 @@ export const LANDING_HOW_IT_WORKS: {
       },
       {
         number: '04',
-        title: 'We check the investors too.',
-        body: 'Before an introduction, we ask about the amount, timing and conditions of their funds. Then you decide whether to meet.',
+        title: 'Already have investors in mind?',
+        body: "Tell us who you're speaking with. We'll help you understand whether their interests, expectations and timelines fit your plans, and prepare you for the conversation.",
       },
     ],
   },
@@ -175,13 +175,13 @@ export const LANDING_HOW_IT_WORKS: {
     steps: [
       {
         number: '01',
-        title: 'Tell us what you look for.',
-        body: 'Sectors, investment range and timing, from India or abroad.',
+        title: "Tell us what you're evaluating.",
+        body: "A business proposal you've received, or the kind of business you're looking for, in film, manufacturing, construction or technology.",
       },
       {
         number: '02',
         title: 'Our team speaks with you.',
-        body: 'A call or a meeting to understand your preferences and readiness.',
+        body: 'A call or a meeting to understand your interests, expectations and timelines.',
       },
       {
         number: '03',
@@ -218,7 +218,7 @@ export const LANDING_INDUSTRIES: {
   founderHeading: 'What will investors want to understand about your business?',
   investorHeading: 'Different businesses need different questions.',
   disclaimer: 'Illustrative examples · not live investment opportunities.',
-  lookAtLabel: "What we'd look at:",
+  lookAtLabel: "Where we'd start:",
   forFoundersLabel: 'For founders',
   forInvestorsLabel: 'For investors',
   items: [
@@ -228,7 +228,7 @@ export const LANDING_INDUSTRIES: {
       example: 'A producer is raising the balance needed to finish a film.',
       founderQuestion: "What happens to your schedule if an actor's dates change?",
       investorQuestion: 'How would a delayed release affect costs and recovery?',
-      lookAt: 'Contracts, advances paid, the shooting schedule and distribution commitments.',
+      lookAt: 'Production plans, budget assumptions, agreements and how the film is expected to earn.',
     },
     {
       key: 'manufacturing',
@@ -236,7 +236,7 @@ export const LANDING_INDUSTRIES: {
       example: 'A footwear manufacturer wants to add a second production line.',
       founderQuestion: 'What orders would the new line help you fulfil?',
       investorQuestion: 'How much of the extra capacity is backed by confirmed orders?',
-      lookAt: 'Purchase orders, past sales, equipment costs and key suppliers.',
+      lookAt: 'Current operations, production capacity, customer orders and how new machinery would be used.',
     },
     {
       key: 'real_estate',
@@ -245,7 +245,7 @@ export const LANDING_INDUSTRIES: {
       founderQuestion: 'What gives you the right to build, and what could stop you?',
       investorQuestion: 'Who controls the land, and what could delay completion?',
       lookAt:
-        'Development agreements, approvals, site history and remaining costs. Legal questions go to a lawyer.',
+        'Project documents, ownership, permissions and what completion depends on. Legal questions go to a lawyer.',
     },
     {
       key: 'technology',
@@ -253,7 +253,7 @@ export const LANDING_INDUSTRIES: {
       example: 'A software company is growing after its first paying customers.',
       founderQuestion: 'What shows that customers will keep paying?',
       investorQuestion: 'How much of the revenue is likely to continue?',
-      lookAt: 'Paid contracts versus pilots, renewals and customer concentration.',
+      lookAt: 'The product, paying customers, the business model and revenue assumptions.',
     },
   ],
 };
@@ -272,18 +272,18 @@ const SHARED_FOUNDER_DISCLOSURE: DisclosureVariant = {
   stages: [
     {
       number: '01',
-      title: 'An anonymous overview',
-      body: 'Industry, broad region and an indicative capital requirement or price, approved by the founder. No names, exact location or identifying details.',
+      title: 'An approved overview',
+      body: 'A short anonymous summary of the business that you review and approve. No names, exact location or identifying details.',
     },
     {
       number: '02',
       title: 'A guided conversation',
-      body: 'Further details and clarifications, shared only with permission.',
+      body: 'Further details and documents, shared only with your permission.',
     },
     {
       number: '03',
-      title: 'A mutual introduction',
-      body: "When both sides want to proceed, our team arranges the meeting. An introduction doesn't open every document.",
+      title: 'When both sides are ready',
+      body: "You and the investor each decide whether to continue the conversation. Agreeing to talk doesn't open every document.",
     },
   ],
   trustStatement: 'Nothing is shared with investors until the founder approves it.',
@@ -303,8 +303,8 @@ export const LANDING_DISCLOSURE_COPY: {
     stages: [
       {
         number: '01',
-        title: 'Start with an anonymous overview',
-        body: 'Industry, broad region and an indicative capital requirement or price, approved by the founder. Enough to judge whether it fits your interests.',
+        title: 'Start with an approved overview',
+        body: 'A short anonymous summary the founder has approved. Enough to judge whether it fits your interests.',
       },
       {
         number: '02',
@@ -313,8 +313,8 @@ export const LANDING_DISCLOSURE_COPY: {
       },
       {
         number: '03',
-        title: 'Meet when both sides agree',
-        body: 'When you and the founder both want to proceed, our team arranges the meeting. Your own detailed review continues with your advisers.',
+        title: 'Continue when both sides are ready',
+        body: 'You and the founder each decide whether to continue. Your own detailed review continues with your advisers.',
       },
     ],
     trustStatement: 'Every summary you see is approved by the founder.',
@@ -322,7 +322,7 @@ export const LANDING_DISCLOSURE_COPY: {
       "Summaries reflect what the founder has shared and what we've discussed with them. They are not an audit or a certification.",
   },
   serviceStatement:
-    'Ottobon Ventures supports preparation, due diligence and introductions. We do not guarantee funding or returns, certify every claim, or collect or disburse investment funds.',
+    'Ottobon Ventures helps founders prepare and helps investors evaluate businesses through research and due diligence. We do not recommend investments, raise funds, collect investment money or guarantee returns. Funding discussions, agreements and payments happen directly between founders and investors.',
 };
 
 export const LANDING_CONTACT_COPY = {
@@ -335,14 +335,14 @@ export const LANDING_CONTACT_COPY = {
   founder: {
     label: 'FOR FOUNDERS',
     heading: "Tell us what you're building.",
-    body: 'Start with a few details. Our team will follow up to understand your business and what you need.',
+    body: "Tell us what you're building, what you're planning next and where you need support. Our team will follow up.",
     submitLabel: 'Start a conversation',
   },
   investor: {
     label: 'FOR INVESTORS',
-    heading: 'Tell us what you look for in a business.',
-    body: "Whether you invest from India or abroad, tell us where your interests lie. We'll talk through what you'd want to know before any introduction.",
-    submitLabel: 'Discuss my investment preferences',
+    heading: "Tell us what you're evaluating.",
+    body: "Whether you invest from India or abroad, tell us about a proposal you've received or the kind of business you're looking for. We'll talk through what you'd want to know.",
+    submitLabel: 'Start a conversation',
   },
   shared: {
     roleLabel: "I'm a",
@@ -351,13 +351,16 @@ export const LANDING_CONTACT_COPY = {
     nameLabel: 'Your name',
     contactLabel: 'Email address or phone number',
     founderDescriptionLabel: 'Briefly, what are you building?',
-    founderCapitalLabel: 'How much are you raising?',
+    founderCapitalLabel: 'How much capital do you need?',
+    founderCapitalHelper: 'Seen only by our team.',
     founderCapitalPlaceholder: 'Select an amount',
     founderTimelineLabel: 'By when do you need it?',
     founderTimelinePlaceholder: 'Select a timeline',
     investorIndustriesLabel: 'Which industries interest you?',
-    investorPreferencesLabel: 'Anything else about your preferences?',
-    helperText: 'Please leave out confidential figures, personal documents and bank details.',
+    investorPreferencesLabel:
+      "Is there a proposal you'd like us to look at? Describe it briefly. Please don't attach documents yet.",
+    helperText:
+      "Please leave out confidential figures, personal documents and bank details. Sending this request doesn't share anything with investors.",
     privacyPolicyLabel: 'Privacy policy',
     sending: 'Sending your request…',
     success: 'Thank you for your enquiry. Our team will review your request and get in touch.',
@@ -369,7 +372,7 @@ export const LANDING_CONTACT_COPY = {
     invalidContact: 'Enter a valid email address or phone number.',
     invalidDescription: 'Please describe what you are building in at least 10 characters.',
     descriptionTooLong: 'Please keep this under 500 characters.',
-    missingCapitalRange: 'Please choose how much you are raising.',
+    missingCapitalRange: 'Please choose how much capital you need.',
     missingTimeline: 'Please choose when you need the funds.',
     missingIndustries: 'Please choose at least one industry.',
     preferencesTooLong: 'Please keep this under 500 characters.',

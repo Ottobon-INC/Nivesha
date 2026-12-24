@@ -84,6 +84,7 @@ export const ClosingEnquirySection: React.FC<ClosingEnquirySectionProps> = ({
   const contactErrorId = useId();
   const founderDescErrorId = useId();
   const founderCapitalErrorId = useId();
+  const founderCapitalHelperId = useId();
   const founderTimelineErrorId = useId();
   const investorIndustriesErrorId = useId();
   const investorPrefsErrorId = useId();
@@ -379,7 +380,11 @@ export const ClosingEnquirySection: React.FC<ClosingEnquirySectionProps> = ({
                 tabIndex={tabVal}
                 value={draft.founderCapitalRange}
                 aria-invalid={Boolean(errors.founderCapitalRange)}
-                aria-describedby={errors.founderCapitalRange ? founderCapitalErrorId : undefined}
+                aria-describedby={
+                  errors.founderCapitalRange
+                    ? `${founderCapitalErrorId} ${founderCapitalHelperId}`
+                    : founderCapitalHelperId
+                }
                 className={`nv-book-select ${errors.founderCapitalRange ? 'has-error' : ''}`}
                 onChange={(e) => {
                   onChangeDraft({ founderCapitalRange: e.target.value });
@@ -395,6 +400,9 @@ export const ClosingEnquirySection: React.FC<ClosingEnquirySectionProps> = ({
                   </option>
                 ))}
               </select>
+              <p id={founderCapitalHelperId} className="nv-book-helper">
+                {LANDING_CONTACT_COPY.shared.founderCapitalHelper}
+              </p>
               {errors.founderCapitalRange && (
                 <p id={founderCapitalErrorId} className="nv-book-error" role="alert">
                   {errors.founderCapitalRange}
