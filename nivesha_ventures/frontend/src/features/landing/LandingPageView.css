@@ -793,6 +793,11 @@ html.nv-landing-no-scrollbar::-webkit-scrollbar {
   bottom: max(196px, calc(20vh + 24px));
 }
 
+/* Industries: sit on the centre pillar, above the arch labels, clear of the card */
+.nv-scroll-cue.nv-idle-scroll-cue.is-above-industries-card {
+  bottom: calc(28vh + 76px);
+}
+
 .nv-landing-cinematic.is-mobile-band .nv-scroll-cue.nv-idle-scroll-cue {
   top: calc(var(--nv-mobile-band-top) + 75vw - 42px);
   bottom: auto;

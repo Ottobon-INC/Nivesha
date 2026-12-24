@@ -5,6 +5,7 @@ import { CinematicFrameSequence } from './CinematicFrameSequence';
 import { ClosingEnquirySection } from './ClosingEnquirySection';
 import { MobileCinematicStory, type MobileDebugTelemetry } from './MobileCinematicStory';
 import { ChapterRail, type ChapterId } from './components/ChapterRail';
+import { CinematicAtmosphere } from './components/CinematicAtmosphere';
 import { EditorialHeading, RoleFlipBlock } from './components/MotionText';
 import { StarBorder } from './components/StarBorder';
 import { EMPTY_CONTACT_DRAFT, type ContactDraft } from './contactRequest';
@@ -36,6 +37,8 @@ import {
   type MobileMotionOverride,
 } from './landingRoleBus';
 import './LandingPageView.css';
+import './landingPremium.css';
+import './landingMotionGraphics.css';
 
 interface LandingPageViewProps {
   ventures: VentureCard[];
@@ -1500,13 +1503,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           className={`nv-industry-detail-grid ${revealBodyClass(enteredPanels.ind, animateMotion)}`.trim()}
           style={revealBodyStyle(enteredPanels.ind, industriesWordCount, animateMotion)}
         >
-          <div className="nv-industry-example-col">
+          <div key={`example-${activeIndustryObj.key}`} className="nv-industry-example-col">
             <span className="nv-industry-badge">{activeIndustryObj.label}</span>
             <p className="nv-industry-example-text">{activeIndustryObj.example}</p>
           </div>
 
           {selectedRole === 'FOUNDER' ? (
-            <div className="nv-industry-qa-col">
+            <div key={`qa-${activeIndustryObj.key}`} className="nv-industry-qa-col">
               <h3 className="nv-industry-question">{activeIndustryObj.founderQuestion}</h3>
               <p className="nv-industry-detail">
                 <span className="nv-industry-lookat-label">{LANDING_INDUSTRIES.lookAtLabel}</span>{' '}
@@ -1514,7 +1517,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               </p>
             </div>
           ) : selectedRole === 'INVESTOR' ? (
-            <div className="nv-industry-qa-col">
+            <div key={`qa-${activeIndustryObj.key}`} className="nv-industry-qa-col">
               <h3 className="nv-industry-question">{activeIndustryObj.investorQuestion}</h3>
               <p className="nv-industry-detail">
                 <span className="nv-industry-lookat-label">{LANDING_INDUSTRIES.lookAtLabel}</span>{' '}
@@ -2116,6 +2119,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           mobileBandChildren={mobileBandFlowContent}
           staticFallback={staticFallbackLayout}
         >
+          <CinematicAtmosphere
+            scene={closingBookVisible ? 'your-page' : activeChapter}
+            role={selectedRole}
+            isScrubbing={isFramesChanging}
+            reducedMotion={reducedMotion}
+          />
+
           {/* Quiet navy fade veil between neutral Scene 02 end and closing-master arches */}
           {neutralNavyVeilOpacity > 0 && (
             <div
@@ -2196,6 +2206,17 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             className={`nv-industries-overlay ${industriesVisible ? 'is-visible' : 'is-pending'}`}
             aria-hidden={!industriesVisible}
           >
+            <div className="nv-arch-light-layer" aria-hidden="true">
+              {LANDING_INDUSTRIES.items.map((item) => (
+                <span
+                  key={item.key}
+                  className={`nv-arch-light ${selectedIndustry === item.key ? 'is-lit' : ''}`}
+                  style={{
+                    left: `${computeArchLeftPercent(ARCH_CENTER_X[item.key], stageDims.w, stageDims.h).toFixed(2)}%`,
+                  }}
+                />
+              ))}
+            </div>
             <div className="nv-arch-hotspot-layer" role="tablist" aria-label="Industries">
               {LANDING_INDUSTRIES.items.map((item, idx) => {
                 const isSelected = selectedIndustry === item.key;
@@ -2361,7 +2382,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       {/* Idle scroll hint (never rendered in static mode, decorative only) */}
       {(isDesktopScrub || isMobileBand) && (
         <div
-          className={`nv-scroll-cue nv-idle-scroll-cue ${isDesktopScrub && confidentialityVisible ? 'is-above-lower-bar' : ''} ${idleHintVisible ? 'is-visible' : ''}`.trim()}
+          className={`nv-scroll-cue nv-idle-scroll-cue ${isDesktopScrub && confidentialityVisible ? 'is-above-lower-bar' : ''} ${isDesktopScrub && industriesVisible ? 'is-above-industries-card' : ''} ${idleHintVisible ? 'is-visible' : ''}`.trim()}
           aria-hidden="true"
         >
           <span className="nv-scroll-cue-caption">{LANDING_HERO_COPY.idleScrollCue}</span>

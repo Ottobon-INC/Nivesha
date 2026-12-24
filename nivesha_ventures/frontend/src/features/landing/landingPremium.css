@@ -1,0 +1,641 @@
+/* Premium finish for the landing page.
+ * Loaded after the base landing styles. Adds light, depth, motion and interaction polish only:
+ * no layout, copy, scroll or form behaviour lives here. Remove this import to return to the base look.
+ */
+
+.nv-landing-cinematic {
+  --nv-gold-light: #f3e0b5;
+  --nv-gold-rich: #d9b574;
+  --nv-gold-deep: #b98d48;
+  --nv-gold-metal: linear-gradient(100deg, #d2a55c 0%, #e2bd7c 22%, #f8e9c6 38%, #d9ae66 56%, #c99a50 74%, #edd29b 88%, #d2a55c 100%);
+  --nv-ease-lux: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ── 1. FILM: grade, light, vignette, grain ─────────────────────────────── */
+
+.nv-landing-cinematic .nv-story-stage.is-scrub > .nv-cine-canvas,
+.nv-landing-cinematic .nv-story-stage.is-scrub > .nv-cine-poster {
+  transform: translate3d(var(--nv-cam-x, 0), var(--nv-cam-y, 0), 0) scale(var(--nv-cam-zoom, 1));
+  transform-origin: 50% 56%;
+}
+
+.nv-atmos {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.nv-atmos > div {
+  position: absolute;
+  inset: 0;
+}
+
+/* Warm light that belongs to the doorway or window already in each picture */
+.nv-atmos-light {
+  background: radial-gradient(
+    ellipse 34vw 30vh at var(--nv-light-cx, 50%) var(--nv-light-cy, 62%),
+    rgba(255, 196, 142, 0.24) 0%,
+    rgba(255, 186, 132, 0.09) 44%,
+    rgba(255, 170, 116, 0) 100%
+  );
+  opacity: 0.8;
+  animation: nv-atmos-breathe 9s ease-in-out infinite;
+}
+
+.nv-atmos[data-scene='entrance'] .nv-atmos-light {
+  --nv-light-cy: 68%;
+  background: radial-gradient(
+    ellipse 30vw 24vh at var(--nv-light-cx, 50%) var(--nv-light-cy, 68%),
+    rgba(255, 196, 142, 0.22) 0%,
+    rgba(255, 186, 132, 0.08) 42%,
+    rgba(255, 170, 116, 0) 100%
+  );
+}
+
+.nv-atmos[data-scene='conversation'] {
+  --nv-light-cx: 67%;
+  --nv-light-cy: 34%;
+}
+
+.nv-atmos[data-scene='how-it-works'][data-role='FOUNDER'] {
+  --nv-light-cx: 47%;
+  --nv-light-cy: 38%;
+}
+
+.nv-atmos[data-scene='how-it-works'][data-role='INVESTOR'] {
+  --nv-light-cx: 68%;
+  --nv-light-cy: 34%;
+}
+
+.nv-atmos[data-scene='industries'] {
+  --nv-light-cx: 50%;
+  --nv-light-cy: 52%;
+}
+
+.nv-atmos[data-scene='confidentiality'] {
+  --nv-light-cx: 50%;
+  --nv-light-cy: 60%;
+}
+
+/* While the film is moving, every frame goes to the film */
+.nv-story-stage.is-frames-changing .nv-atmos-light {
+  animation-play-state: paused;
+}
+
+.nv-story-stage.is-frames-changing .nv-atmos-grain {
+  display: none;
+}
+
+@keyframes nv-atmos-breathe {
+  0%,
+  100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Cool navy edges against the warm centre: this is what gives the picture depth */
+.nv-atmos-vignette {
+  background:
+    radial-gradient(ellipse 78% 82% at 50% 52%, rgba(6, 12, 24, 0) 52%, rgba(6, 12, 24, 0.38) 82%, rgba(5, 10, 21, 0.74) 100%),
+    linear-gradient(180deg, rgba(6, 12, 24, 0.34) 0%, rgba(6, 12, 24, 0) 26%, rgba(6, 12, 24, 0) 62%, rgba(6, 12, 24, 0.5) 100%);
+  transition: opacity 700ms ease;
+}
+
+.nv-atmos[data-scene='entrance'] .nv-atmos-vignette {
+  opacity: 0.72;
+}
+
+.nv-atmos[data-scene='your-page'] .nv-atmos-light {
+  animation: none;
+  opacity: 0;
+}
+
+.nv-atmos[data-scene='your-page'] .nv-atmos-vignette {
+  opacity: 0.8;
+}
+
+/* Fine film grain: stops the large navy areas looking like flat fills */
+.nv-atmos-grain {
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.86' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .96 0 0 0 0 .93 0 0 0 0 .87 0 0 0 1.5 -.42'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ── 2. TYPE: metallic gold, tighter editorial headlines ────────────────── */
+
+.nv-landing-cinematic .nv-hero-headline {
+  letter-spacing: -0.028em;
+  text-shadow:
+    0 1px 1px rgba(4, 9, 18, 0.5),
+    0 10px 44px rgba(4, 9, 18, 0.6);
+}
+
+.nv-landing-cinematic .nv-hero-headline-italic,
+.nv-landing-cinematic .nv-mob-hero-italic {
+  color: transparent;
+  background-image: var(--nv-gold-metal);
+  background-size: 220% 100%;
+  background-position: 0% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  text-shadow: none;
+  padding-inline: 0.06em;
+}
+
+/* One slow pass of light on load, then a very slow drift */
+.nv-landing-cinematic .nv-hero-headline-italic.is-dia-sweep,
+.nv-landing-cinematic .nv-mob-hero-italic {
+  animation: nv-gold-drift 6s ease-in-out 0.6s both;
+}
+
+@keyframes nv-gold-drift {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+.nv-landing-cinematic .nv-hero-subhead {
+  letter-spacing: -0.012em;
+}
+
+.nv-landing-cinematic .nv-opening-heading,
+.nv-landing-cinematic .nv-howitworks-heading,
+.nv-landing-cinematic .nv-confidentiality-heading,
+.nv-landing-cinematic .nv-book-heading {
+  letter-spacing: -0.022em;
+}
+
+.nv-story-stage.is-scrub .nv-section-eyebrow,
+.nv-story-stage.is-scrub .nv-industries-disclaimer,
+.nv-story-stage.is-scrub .nv-industry-badge,
+.nv-story-stage.is-scrub .nv-industry-q-label,
+.nv-story-stage.is-scrub .nv-confidentiality-eyebrow,
+.nv-story-stage.is-scrub .nv-opening-choice-label {
+  color: #e2c58d;
+}
+
+.nv-story-stage.is-scrub .nv-step-num,
+.nv-story-stage.is-scrub .nv-disclosure-stage-num {
+  color: #ecd3a0;
+}
+
+/* Hero copy arrives in sequence after the headline */
+.nv-story-stage.is-scrub .nv-hero-subhead,
+.nv-story-stage.is-scrub .nv-hero-sub {
+  animation: nv-lux-rise 900ms var(--nv-ease-lux) both;
+}
+
+.nv-story-stage.is-scrub .nv-hero-subhead {
+  animation-delay: 360ms;
+}
+
+.nv-story-stage.is-scrub .nv-hero-sub {
+  animation-delay: 520ms;
+}
+
+@keyframes nv-lux-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── 3. PANELS: deep navy glass with a lit gold edge ────────────────────── */
+
+.nv-landing-cinematic .nv-story-stage.is-scrub .nv-smoked-glass {
+  background-color: rgba(8, 15, 28, 0.8);
+  background-image:
+    radial-gradient(
+      420px circle at var(--nv-light-x, 18%) var(--nv-light-y, -8%),
+      rgba(243, 214, 158, 0.13),
+      rgba(243, 214, 158, 0) 70%
+    ),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 34%, rgba(4, 9, 18, 0.24) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(112%) brightness(0.8);
+  backdrop-filter: blur(22px) saturate(112%) brightness(0.8);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 210, 0.14),
+    0 2px 8px rgba(3, 7, 15, 0.3),
+    0 34px 90px -18px rgba(3, 7, 15, 0.72);
+}
+
+.nv-landing-cinematic .nv-story-stage.is-scrub.is-frames-changing .nv-smoked-glass {
+  background-color: rgba(10, 17, 30, 0.9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.nv-landing-cinematic .nv-story-stage.is-scrub .nv-smoked-glass::before {
+  border-radius: 12px;
+  background: linear-gradient(
+    140deg,
+    rgba(248, 224, 172, 0.8) 0%,
+    rgba(198, 165, 107, 0.3) 26%,
+    rgba(243, 240, 233, 0.07) 56%,
+    rgba(217, 181, 116, 0.42) 100%
+  );
+}
+
+/* This panel scrolls inside its overlay on short screens, so the overlay carries the shadow and the round corners */
+.nv-landing-cinematic .nv-story-stage.is-scrub .nv-howitworks-overlay {
+  border-radius: 12px;
+  box-shadow: 0 34px 90px -18px rgba(3, 7, 15, 0.72);
+  scrollbar-width: none;
+}
+
+.nv-landing-cinematic .nv-story-stage.is-scrub .nv-howitworks-overlay .nv-smoked-glass {
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.14);
+}
+
+/* Steps and stages arrive one after another each time the panel opens */
+.nv-story-stage.is-scrub .nv-howitworks-overlay.is-visible .nv-step-item,
+.nv-story-stage.is-scrub .nv-confidentiality-overlay.is-visible .nv-disclosure-stage-item,
+.nv-story-stage.is-scrub .nv-confidentiality-overlay.is-visible .nv-confidentiality-meta {
+  animation: nv-lux-rise 760ms var(--nv-ease-lux) both;
+  animation-delay: calc(420ms + var(--nv-i, 0) * 95ms);
+}
+
+.nv-story-stage :is(.nv-step-item, .nv-disclosure-stage-item):nth-child(2) {
+  --nv-i: 1;
+}
+
+.nv-story-stage :is(.nv-step-item, .nv-disclosure-stage-item):nth-child(3) {
+  --nv-i: 2;
+}
+
+.nv-story-stage :is(.nv-step-item, .nv-disclosure-stage-item):nth-child(4),
+.nv-story-stage .nv-confidentiality-meta {
+  --nv-i: 3;
+}
+
+/* The gold rule draws outwards from the centre */
+.nv-landing-cinematic .nv-confidentiality-rule {
+  width: 72px;
+  background: linear-gradient(90deg, rgba(226, 197, 141, 0), #ecd3a0 50%, rgba(226, 197, 141, 0));
+}
+
+.nv-story-stage.is-scrub .nv-confidentiality-overlay.is-visible .nv-confidentiality-rule {
+  animation: nv-rule-draw 1100ms var(--nv-ease-lux) 500ms both;
+}
+
+@keyframes nv-rule-draw {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+/* ── 4. INTERACTION ─────────────────────────────────────────────────────── */
+
+.nv-landing-cinematic :is(.nv-btn-primary-dark, .nv-btn-primary-light, .nv-star-border-btn, .nv-btn-secondary-rise) {
+  transition:
+    transform 420ms var(--nv-ease-lux),
+    box-shadow 420ms var(--nv-ease-lux),
+    background-color 220ms ease,
+    border-color 220ms ease,
+    color 220ms ease;
+}
+
+.nv-landing-cinematic .nv-btn-primary-light {
+  background-image: linear-gradient(180deg, #fffdf8 0%, #f1ebdd 100%);
+  border-color: rgba(255, 250, 238, 0.9);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 10px 30px -8px rgba(3, 7, 15, 0.65);
+}
+
+.nv-landing-cinematic .nv-btn-primary-dark {
+  background-image: linear-gradient(180deg, #1b2a3f 0%, #0d1622 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 200, 0.18),
+    0 10px 24px -10px rgba(16, 25, 35, 0.55);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nv-landing-cinematic .nv-btn-primary-light:hover:not(:disabled) {
+    transform: translate3d(0, -2px, 0);
+    box-shadow:
+      inset 0 1px 0 #ffffff,
+      0 0 0 1px rgba(236, 211, 160, 0.75),
+      0 18px 42px -10px rgba(217, 181, 116, 0.5);
+  }
+
+  .nv-landing-cinematic .nv-btn-primary-dark:hover:not(:disabled) {
+    transform: translate3d(0, -2px, 0);
+    border-color: rgba(217, 181, 116, 0.9);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 236, 200, 0.24),
+      0 18px 36px -12px rgba(16, 25, 35, 0.7);
+  }
+
+  .nv-landing-cinematic .nv-star-border-btn:hover:not(:disabled) {
+    transform: translate3d(0, -2px, 0);
+    border-color: rgba(236, 211, 160, 0.85);
+    box-shadow: 0 14px 34px -12px rgba(217, 181, 116, 0.45);
+  }
+
+  .nv-landing-cinematic .nv-btn-secondary-rise:hover {
+    box-shadow: 0 12px 30px -12px rgba(217, 181, 116, 0.45);
+  }
+}
+
+.nv-landing-cinematic
+  :is(.nv-btn-primary-dark, .nv-btn-primary-light, .nv-star-border-btn, .nv-btn-secondary-rise):active:not(:disabled) {
+  transform: scale(0.98);
+  transition-duration: 90ms;
+}
+
+.nv-landing-cinematic .nv-star-border-btn.is-selected {
+  background-image: linear-gradient(180deg, rgba(236, 211, 160, 0.24), rgba(198, 165, 107, 0.1));
+  border-color: #ecd3a0;
+}
+
+/* Industry labels: readable on every arch, and lit when chosen */
+.nv-landing-cinematic .nv-arch-hotspot-btn {
+  border: 1px solid rgba(243, 240, 233, 0.2);
+  border-radius: 8px;
+  padding: 9px 15px;
+  background-color: rgba(9, 16, 29, 0.84);
+  color: #f3f0e9;
+  box-shadow: 0 10px 26px -10px rgba(3, 7, 15, 0.8);
+  transition:
+    transform 420ms var(--nv-ease-lux),
+    box-shadow 420ms var(--nv-ease-lux),
+    background-color 220ms ease,
+    border-color 220ms ease;
+}
+
+.nv-landing-cinematic .nv-arch-hotspot-btn:hover {
+  transform: translate3d(-50%, -3px, 0);
+  border-color: rgba(236, 211, 160, 0.75);
+  background-color: rgba(13, 22, 38, 0.86);
+}
+
+.nv-landing-cinematic .nv-arch-hotspot-btn.is-selected {
+  border: 1px solid #ecd3a0;
+  background-color: rgba(9, 16, 29, 0.9);
+  color: #f7e8c4;
+  box-shadow:
+    0 0 0 3px rgba(217, 181, 116, 0.16),
+    0 14px 40px -8px rgba(217, 181, 116, 0.55);
+}
+
+.nv-landing-cinematic .nv-scroll-cue {
+  background-color: rgba(9, 16, 29, 0.66);
+  border-color: rgba(236, 211, 160, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 210, 0.16),
+    0 14px 34px -8px rgba(3, 7, 15, 0.65);
+}
+
+.nv-chapter-rail-btn.is-active .nv-chapter-rail-dot {
+  background-color: #ecd3a0;
+  box-shadow:
+    0 0 0 3px rgba(217, 181, 116, 0.22),
+    0 0 16px 2px rgba(236, 200, 130, 0.6);
+}
+
+/* Header: same positions, deeper surface and a gold hairline */
+html .nv-navbar.nv-landing-nav.is-scrolled,
+html .nv-navbar.nv-landing-nav.is-menu-open {
+  background-color: rgba(9, 16, 29, 0.95);
+  border-bottom-color: rgba(217, 181, 116, 0.3);
+  box-shadow: 0 14px 40px -18px rgba(3, 7, 15, 0.9);
+}
+
+html .nv-landing-join-btn {
+  transition:
+    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html .nv-landing-join-btn:hover {
+    transform: translate3d(0, -1px, 0);
+    box-shadow: 0 10px 28px -8px rgba(217, 181, 116, 0.6);
+  }
+}
+
+html .nv-header-role-thumb,
+html .nv-landing-join-btn::before {
+  background-image: linear-gradient(180deg, #ecd3a0 0%, #c79f5c 100%);
+}
+
+/* ── 5. THE BOOK FORM: ink and gold ─────────────────────────────────────── */
+
+.nv-landing-cinematic :is(.nv-book-input, .nv-book-textarea, .nv-book-select) {
+  background-image: linear-gradient(90deg, #8a6424, #d9b574 50%, #8a6424);
+  background-repeat: no-repeat;
+  background-position: 50% 100%;
+  background-size: 0% 2px;
+  transition:
+    background-size 520ms var(--nv-ease-lux),
+    border-color 200ms ease;
+}
+
+.nv-landing-cinematic :is(.nv-book-input, .nv-book-textarea, .nv-book-select):hover {
+  border-bottom-color: rgba(138, 100, 36, 0.75);
+}
+
+.nv-landing-cinematic :is(.nv-book-input, .nv-book-textarea, .nv-book-select):focus {
+  border-bottom: 1px solid #101923;
+  background-size: 100% 2px;
+}
+
+.nv-landing-cinematic .nv-book-role-opt {
+  transition:
+    transform 420ms var(--nv-ease-lux),
+    box-shadow 420ms var(--nv-ease-lux),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease;
+}
+
+.nv-landing-cinematic .nv-book-role-opt.is-selected {
+  background-image: linear-gradient(180deg, #1b2a3f 0%, #0d1622 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 200, 0.18),
+    0 8px 20px -8px rgba(16, 25, 35, 0.55);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nv-landing-cinematic .nv-book-role-opt:not(.is-selected):hover {
+    transform: translate3d(0, -1px, 0);
+    border-color: rgba(138, 100, 36, 0.8);
+    box-shadow: 0 10px 22px -10px rgba(90, 62, 20, 0.45);
+  }
+}
+
+.nv-landing-cinematic .nv-book-rule {
+  background: linear-gradient(90deg, #a97c33, rgba(217, 181, 116, 0));
+  width: 84px;
+}
+
+.nv-landing-cinematic .nv-landing-footer {
+  background-image: radial-gradient(ellipse 60% 160% at 50% -40%, rgba(217, 181, 116, 0.12), rgba(217, 181, 116, 0) 70%);
+}
+
+/* ── 6. MOBILE ──────────────────────────────────────────────────────────── */
+
+/* Between the canvas and the paper still, so the form page stays clean */
+.nv-mob-media-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(8, 17, 31, 0.3) 0%, rgba(8, 17, 31, 0) 14%, rgba(8, 17, 31, 0) 86%, rgba(8, 17, 31, 0.3) 100%),
+    radial-gradient(ellipse 62% 22% at 50% 46%, rgba(255, 176, 104, 0.15), rgba(255, 160, 96, 0) 100%);
+}
+
+.nv-landing-cinematic .nv-mob-hero-headline {
+  letter-spacing: -0.028em;
+}
+
+.nv-landing-cinematic .nv-mob-arch-tab {
+  border-radius: 6px;
+  border-color: rgba(243, 240, 233, 0.2);
+  background-color: #0f1a2b;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0));
+  transition:
+    border-color 260ms ease,
+    background-color 260ms ease,
+    color 260ms ease,
+    box-shadow 420ms var(--nv-ease-lux);
+}
+
+.nv-landing-cinematic .nv-mob-arch-tab.is-selected {
+  border-color: #ecd3a0;
+  color: #f7e8c4;
+  background-image: linear-gradient(180deg, rgba(236, 211, 160, 0.2), rgba(198, 165, 107, 0.05));
+  box-shadow: 0 8px 26px -10px rgba(217, 181, 116, 0.6);
+}
+
+.nv-landing-cinematic .nv-mob-role-btn {
+  border-radius: 6px;
+  border-color: rgba(236, 211, 160, 0.6);
+  background-image: linear-gradient(180deg, rgba(236, 211, 160, 0.12), rgba(236, 211, 160, 0));
+  transition:
+    transform 160ms ease,
+    background-color 200ms ease;
+}
+
+.nv-landing-cinematic .nv-mob-sticky-cta-btn {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background-image: linear-gradient(180deg, #fffdf8 0%, #f0e9da 100%);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 0 0 1px rgba(236, 211, 160, 0.4),
+    0 12px 32px -8px rgba(3, 7, 15, 0.9);
+  transition: transform 160ms ease;
+}
+
+/* A single glint every 9 seconds */
+.nv-landing-cinematic .nv-mob-sticky-cta-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  pointer-events: none;
+  background: linear-gradient(105deg, rgba(217, 181, 116, 0), rgba(217, 181, 116, 0.42) 50%, rgba(217, 181, 116, 0));
+  transform: translate3d(-120%, 0, 0);
+  animation: nv-cta-glint 9s ease-in-out 3s infinite;
+}
+
+@keyframes nv-cta-glint {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  13%,
+  100% {
+    transform: translate3d(300%, 0, 0);
+  }
+}
+
+.nv-landing-cinematic :is(.nv-mob-role-btn, .nv-mob-sticky-cta-btn):active {
+  transform: scale(0.98);
+}
+
+/* Text stays locked in place on phones, so items fade in without moving */
+.nv-mob-fixed-bottom-caption :is(.nv-mob-step-item, .nv-mob-stage-item) {
+  animation: nv-fade-only 700ms ease both;
+}
+
+.nv-mob-fixed-bottom-caption :is(.nv-mob-step-item, .nv-mob-stage-item):nth-child(2) {
+  animation-delay: 110ms;
+}
+
+.nv-mob-fixed-bottom-caption :is(.nv-mob-step-item, .nv-mob-stage-item):nth-child(3) {
+  animation-delay: 220ms;
+}
+
+@keyframes nv-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ── 7. ACCESSIBILITY ───────────────────────────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-atmos-light,
+  .nv-landing-cinematic .nv-hero-headline-italic,
+  .nv-landing-cinematic .nv-hero-headline-italic.is-dia-sweep,
+  .nv-landing-cinematic .nv-mob-hero-italic,
+  .nv-story-stage.is-scrub .nv-hero-subhead,
+  .nv-story-stage.is-scrub .nv-hero-sub,
+  .nv-story-stage.is-scrub .nv-howitworks-overlay.is-visible .nv-step-item,
+  .nv-story-stage.is-scrub .nv-confidentiality-overlay.is-visible .nv-disclosure-stage-item,
+  .nv-story-stage.is-scrub .nv-confidentiality-overlay.is-visible .nv-confidentiality-meta,
+  .nv-story-stage.is-scrub .nv-confidentiality-overlay.is-visible .nv-confidentiality-rule,
+  .nv-landing-cinematic .nv-mob-sticky-cta-btn::after,
+  .nv-mob-fixed-bottom-caption :is(.nv-mob-step-item, .nv-mob-stage-item) {
+    animation: none !important;
+  }
+
+  .nv-landing-cinematic
+    :is(.nv-btn-primary-dark, .nv-btn-primary-light, .nv-star-border-btn, .nv-btn-secondary-rise, .nv-book-role-opt),
+  .nv-landing-cinematic .nv-arch-hotspot-btn,
+  html .nv-landing-join-btn {
+    transition: none !important;
+  }
+
+  .nv-landing-cinematic
+    :is(.nv-btn-primary-dark, .nv-btn-primary-light, .nv-star-border-btn, .nv-book-role-opt):hover {
+    transform: none !important;
+  }
+
+  .nv-landing-cinematic .nv-arch-hotspot-btn:hover {
+    transform: translateX(-50%) !important;
+  }
+}
+
+/* High-contrast / forced colours: never leave the gold headline transparent */
+@media (forced-colors: active) {
+  .nv-landing-cinematic :is(.nv-hero-headline-italic, .nv-mob-hero-italic) {
+    color: CanvasText;
+    background: none;
+  }
+}
