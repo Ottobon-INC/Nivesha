@@ -2,12 +2,12 @@
 // sibling data and never touches another venture.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TEMPLATE_PROFILES, GENERAL_VENTURE_PROFILE } from '../../src/data/templateProfiles.ts';
+import { TEMPLATE_PROFILES, GENERAL_VENTURE_PROFILE } from '../../src/portal/data/templateProfiles.ts';
 import { FIELD_SCHEMA } from '../contracts/fieldSchema.ts';
 import {
   FIELD_BINDINGS, PATCHABLE_ROOTS, bindingFor, buildFieldPatch, displayValue, isEditable, profileForVenture, ventureFieldCoverage,
-} from '../../src/data/ventureProfiles.ts';
-import type { VentureDetail } from '../../src/types/nivesha.ts';
+} from '../../src/portal/data/ventureProfiles.ts';
+import type { VentureDetail } from '../../src/portal/types/nivesha.ts';
 
 // Synthetic, non-confidential test records.
 const make = (over: Record<string, unknown>): VentureDetail =>

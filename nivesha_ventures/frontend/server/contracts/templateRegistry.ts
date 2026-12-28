@@ -5,13 +5,13 @@ import {
   FILM_V2_9Q_TEMPLATE,
   GENERAL_ENTERPRISE_V2_TEMPLATE,
   REAL_ESTATE_V2_9Q_TEMPLATE,
-} from '../../src/data/meetingTemplates.ts';
-import { MANUFACTURING_40Q_TEMPLATE } from '../../src/data/manufacturingTemplate.ts';
+} from '../../src/portal/data/meetingTemplates.ts';
+import { MANUFACTURING_40Q_TEMPLATE } from '../../src/portal/data/manufacturingTemplate.ts';
 import type {
   ConditionalArrangementGroup,
   MeetingTemplate,
   TemplateQuestion,
-} from '../../src/types/templates.ts';
+} from '../../src/portal/types/templates.ts';
 import { isKnownFieldPath } from './fieldSchema.ts';
 
 /**

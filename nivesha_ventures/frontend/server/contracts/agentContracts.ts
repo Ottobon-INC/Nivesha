@@ -4,8 +4,8 @@
 //    that requires Admin review.
 //  * Unsupported claims are rejected with a reason, never relabelled. Source-located facts that cannot be stored in a
 //    typed field are retained as INTERNAL drafts for Admin mapping.
-import { getFieldVisibilityPolicy } from '../../src/utils/fieldVisibilityPolicy.ts';
-import type { ConditionalArrangementGroup, TemplateQuestion } from '../../src/types/templates.ts';
+import { getFieldVisibilityPolicy } from '../../src/portal/utils/fieldVisibilityPolicy.ts';
+import type { ConditionalArrangementGroup, TemplateQuestion } from '../../src/portal/types/templates.ts';
 import { getFieldSpec, METRIC_LEXICON } from './fieldSchema.ts';
 import type { FieldSpec, ItemSchema, Metric, PeriodNature } from './fieldSchema.ts';
 import { applicableQuestions, getRegisteredTemplate, isValidQuestionPath } from './templateRegistry.ts';

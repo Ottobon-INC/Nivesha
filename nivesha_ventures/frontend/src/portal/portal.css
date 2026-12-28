@@ -1,4 +1,4 @@
-:root {
+.nv-portal-root {
   --bg-ivory: #faf8f4;
   --surface: #ffffff;
   --ink-navy: #121a29;
@@ -16,11 +16,11 @@
   background-color: var(--bg-ivory);
 }
 
-* {
+.nv-portal-root *, .nv-portal-root *::before, .nv-portal-root *::after {
   box-sizing: border-box;
 }
 
-body {
+.nv-portal-root {
   margin: 0;
   min-height: 100vh;
   background: var(--bg-ivory);
@@ -1557,3 +1557,5 @@ body {
     background: rgba(15, 23, 42, 0.35);
   }
 }
+
+.nv-portal-root h1, .nv-portal-root h2, .nv-portal-root h3, .nv-portal-root h4 { font-family: inherit; color: var(--ink-navy); letter-spacing: normal; }

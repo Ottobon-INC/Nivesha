@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { DEFAULT_MEETING_TEMPLATES } from '../../src/data/meetingTemplates.ts';
-import { MANUFACTURING_40Q_TEMPLATE } from '../../src/data/manufacturingTemplate.ts';
+import { DEFAULT_MEETING_TEMPLATES } from '../../src/portal/data/meetingTemplates.ts';
+import { MANUFACTURING_40Q_TEMPLATE } from '../../src/portal/data/manufacturingTemplate.ts';
 import { FIELD_SCHEMA, isKnownFieldPath } from '../contracts/fieldSchema.ts';
 import { buildRegistry, getRegisteredTemplate, listRegisteredTemplates, TemplateRegistryError } from '../contracts/templateRegistry.ts';
 

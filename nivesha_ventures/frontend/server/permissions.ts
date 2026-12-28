@@ -12,7 +12,7 @@ import {
   SCOPE_TYPES,
   SUBJECT_TYPES,
   TRANSCRIPT_ORIGINS,
-} from '../src/data/founderPermissions.ts';
+} from '../src/portal/data/founderPermissions.ts';
 import type {
   EffectiveState,
   EvidenceType,
@@ -25,7 +25,7 @@ import type {
   ScopeType,
   SubjectType,
   TranscriptOrigin,
-} from '../src/data/founderPermissions.ts';
+} from '../src/portal/data/founderPermissions.ts';
 
 const list = (xs: readonly string[]) => xs.map((x) => `'${x}'`).join(',');
 

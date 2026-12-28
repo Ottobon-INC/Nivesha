@@ -9,7 +9,7 @@ import { loadConfig } from '../config.ts';
 import { AgentStore } from '../db.ts';
 import { createHandler } from '../http.ts';
 import type { FetchLike } from '../providers/types.ts';
-import { PERMISSION_TYPES, panelRows } from '../../src/data/founderPermissions.ts';
+import { PERMISSION_TYPES, panelRows } from '../../src/portal/data/founderPermissions.ts';
 import { blankOutput, fakeGateway } from './fixtures/fiFixtures.ts';
 
 const V = 'ven-p';

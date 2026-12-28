@@ -319,7 +319,7 @@ test('benchmark guard: no benchmark venture data in server code, prompt or templ
     }
   };
   walk(root);
-  files.push(fileURLToPath(new URL('../../src/data/manufacturingTemplate.ts', import.meta.url)));
+  files.push(fileURLToPath(new URL('../../src/portal/data/manufacturingTemplate.ts', import.meta.url)));
   assert.ok(files.length > 10);
   for (const f of files) assert.ok(!needle.test(readFileSync(f, 'utf8')), `benchmark text found in ${f}`);
 });

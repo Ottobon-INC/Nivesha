@@ -12,10 +12,10 @@ import { createHandler } from '../http.ts';
 import type { FetchLike } from '../providers/types.ts';
 import {
   CONFIDENTIALITY_LEVELS, SOURCE_KINDS, buildExtractionRequest, extractionBlocker, sourceProcessingStatus,
-} from '../../src/data/agentSources.ts';
-import type { DraftRow, FiState, InternalFactRow, Readiness, SourceSummary } from '../../src/data/agentSources.ts';
-import { OTHER_FIELDS_TITLE, buildExtractionReview } from '../../src/data/extractionReview.ts';
-import type { VentureDetail } from '../../src/types/nivesha.ts';
+} from '../../src/portal/data/agentSources.ts';
+import type { DraftRow, FiState, InternalFactRow, Readiness, SourceSummary } from '../../src/portal/data/agentSources.ts';
+import { OTHER_FIELDS_TITLE, buildExtractionReview } from '../../src/portal/data/extractionReview.ts';
+import type { VentureDetail } from '../../src/portal/types/nivesha.ts';
 import { CONST_TRANSCRIPT, blankOutput, fact, fakeGateway, grantProcessing, questionsOf, samplePptx, setPoint } from './fixtures/fiFixtures.ts';
 
 const VENTURES: Record<string, Record<string, unknown>> = {
@@ -242,7 +242,7 @@ test('review model: historical vs projected separation, unmatched fields, visual
 test('no unsupported persistence: schema unchanged and no browser storage in the new UI', () => {
   const tables = (store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map((t) => t.name);
   assert.deepEqual(tables, ['agent_runs', 'audit_log', 'conflicts', 'consent_events', 'corrections', 'drafts', 'evidence', 'fi_outputs', 'founder_permission_events', 'internal_facts', 'research_tasks', 'source_assets', 'source_permission_basis', 'sources']);
-  for (const f of ['src/pages/admin/FounderIntelligencePanel.tsx', 'src/data/agentSources.ts', 'src/data/extractionReview.ts', 'src/services/agentApi.ts']) {
+  for (const f of ['src/portal/pages/admin/FounderIntelligencePanel.tsx', 'src/portal/data/agentSources.ts', 'src/portal/data/extractionReview.ts', 'src/portal/services/agentApi.ts']) {
     assert.ok(!/\b(?:localStorage|sessionStorage|indexedDB)\s*[.[]/.test(readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8')), f);
   }
 });

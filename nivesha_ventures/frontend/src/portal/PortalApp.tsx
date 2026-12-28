@@ -1,3 +1,4 @@
+import './portal.css';
 import { useEffect, useState } from 'react';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
@@ -33,7 +34,7 @@ function resolveRouteFromLocation(): AppRoute {
   return 'founder';
 }
 
-export function App() {
+export function PortalApp() {
   const [route, setRoute] = useState<AppRoute>(resolveRouteFromLocation);
   const [session, setSession] = useState<LoginResult | null>(() => loadStoredSession());
 
@@ -92,7 +93,8 @@ export function App() {
   if (route === 'admin-dashboard') {
     const adminUser = session?.user.role === 'REVIEWER' ? session.user : null;
     return (
-      <AdminDashboardPage
+      <div className="nv-portal-root">
+        <AdminDashboardPage
         key={adminUser?.id ?? 'admin-anon'}
         adminUser={
           adminUser
@@ -106,13 +108,15 @@ export function App() {
         authMode={session?.authMode ?? null}
         onSignOut={() => handleSignOut('admin')}
       />
+      </div>
     );
   }
 
   if (route === 'founder-dashboard') {
     const founderUser = session?.user.role === 'FOUNDER' ? session.user : null;
     return (
-      <FounderDashboardPage
+      <div className="nv-portal-root">
+        <FounderDashboardPage
         key={founderUser?.id ?? 'founder-anon'}
         founderUser={
           founderUser
@@ -126,13 +130,15 @@ export function App() {
         authMode={session?.authMode ?? null}
         onSignOut={() => handleSignOut('founder')}
       />
+      </div>
     );
   }
 
   if (route === 'investor-dashboard') {
     const investorUser = session?.user.role === 'INVESTOR' ? session.user : null;
     return (
-      <InvestorDashboardPage
+      <div className="nv-portal-root">
+        <InvestorDashboardPage
         key={investorUser?.id ?? 'investor-anon'}
         investorUser={
           investorUser
@@ -146,11 +152,13 @@ export function App() {
         authMode={session?.authMode ?? null}
         onSignOut={() => handleSignOut('investor')}
       />
+      </div>
     );
   }
 
   return (
-    <main className="login-shell">
+    <div className="nv-portal-root">
+      <main className="login-shell">
       <header className="brand-header">
         <p className="brand-kicker">Nivesha Ventures</p>
         <h1 className="brand-title">Access Portal</h1>
@@ -174,7 +182,8 @@ export function App() {
       {route === 'founder' && <FounderLoginPage onLoginSuccess={handleFounderLoginSuccess} />}
       {route === 'investor' && <InvestorLoginPage onLoginSuccess={handleInvestorLoginSuccess} />}
     </main>
+    </div>
   );
 }
 
-export default App;
+export default PortalApp;

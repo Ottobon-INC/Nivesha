@@ -2,12 +2,12 @@
 // follow-up bank, separate founder permissions and exports. The detailed questionnaires stay unchanged.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_MEETING_TEMPLATES } from '../../src/data/meetingTemplates.ts';
-import { MANUFACTURING_40Q_TEMPLATE } from '../../src/data/manufacturingTemplate.ts';
+import { DEFAULT_MEETING_TEMPLATES } from '../../src/portal/data/meetingTemplates.ts';
+import { MANUFACTURING_40Q_TEMPLATE } from '../../src/portal/data/manufacturingTemplate.ts';
 import {
   AUTHORIZATIONS, AUTHORIZATION_RULE, CONVERSATION_GUIDES, TRIGGER_LABELS,
   exportConversationGuideMarkdown, exportInterviewerGuideMarkdown,
-} from '../../src/data/conversationGuides.ts';
+} from '../../src/portal/data/conversationGuides.ts';
 
 const displayed = DEFAULT_MEETING_TEMPLATES.filter((t) => t.id !== 'TPL-V2-RE' && t.id !== 'TPL-V2-GEN');
 const guides = Object.values(CONVERSATION_GUIDES);

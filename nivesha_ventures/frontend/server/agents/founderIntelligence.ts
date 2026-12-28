@@ -3,7 +3,7 @@
 // Pilot runs may use staged templates offline and are never persisted.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { ConditionalArrangementGroup } from '../../src/types/templates.ts';
+import type { ConditionalArrangementGroup } from '../../src/portal/types/templates.ts';
 import type { AgentRunResult } from './types.ts';
 import { validateAgentOutput } from '../contracts/agentContracts.ts';
 import type { ValidationResult } from '../contracts/agentContracts.ts';

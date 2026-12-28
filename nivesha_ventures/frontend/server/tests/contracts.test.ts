@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MANUFACTURING_40Q_TEMPLATE } from '../../src/data/manufacturingTemplate.ts';
+import { MANUFACTURING_40Q_TEMPLATE } from '../../src/portal/data/manufacturingTemplate.ts';
 import { validateAgentOutput } from '../contracts/agentContracts.ts';
 import type { ContractSource, ValidationContext, ValidatedAgentOutput } from '../contracts/agentContracts.ts';
 

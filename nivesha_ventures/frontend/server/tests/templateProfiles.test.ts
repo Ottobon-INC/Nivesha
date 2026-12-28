@@ -2,10 +2,10 @@
 // underlying questionnaires untouched and never invent a profile for a template without one.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_MEETING_TEMPLATES } from '../../src/data/meetingTemplates.ts';
-import { MANUFACTURING_40Q_TEMPLATE } from '../../src/data/manufacturingTemplate.ts';
-import { CONVERSATION_GUIDES } from '../../src/data/conversationGuides.ts';
-import { exportProfileMarkdown, profileCoverage, profileForTemplate, sectionSourceQuestions, TEMPLATE_PROFILES } from '../../src/data/templateProfiles.ts';
+import { DEFAULT_MEETING_TEMPLATES } from '../../src/portal/data/meetingTemplates.ts';
+import { MANUFACTURING_40Q_TEMPLATE } from '../../src/portal/data/manufacturingTemplate.ts';
+import { CONVERSATION_GUIDES } from '../../src/portal/data/conversationGuides.ts';
+import { exportProfileMarkdown, profileCoverage, profileForTemplate, sectionSourceQuestions, TEMPLATE_PROFILES } from '../../src/portal/data/templateProfiles.ts';
 
 const displayed = DEFAULT_MEETING_TEMPLATES.filter((t) => t.id !== 'TPL-V2-RE' && t.id !== 'TPL-V2-GEN');
 

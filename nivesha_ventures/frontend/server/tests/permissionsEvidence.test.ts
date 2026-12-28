@@ -9,8 +9,8 @@ import { loadConfig } from '../config.ts';
 import { AgentStore } from '../db.ts';
 import { createHandler } from '../http.ts';
 import type { FetchLike } from '../providers/types.ts';
-import { evidenceAvailability, NO_EVIDENCE_TEXT } from '../../src/data/founderPermissions.ts';
-import type { PermissionEvidence, PermissionHistoryEvent } from '../../src/data/founderPermissions.ts';
+import { evidenceAvailability, NO_EVIDENCE_TEXT } from '../../src/portal/data/founderPermissions.ts';
+import type { PermissionEvidence, PermissionHistoryEvent } from '../../src/portal/data/founderPermissions.ts';
 
 const USERS: Record<string, { id: string; role: string }> = { 'tok-admin': { id: 'admin-1', role: 'REVIEWER' }, 'tok-founder': { id: 'f-1', role: 'FOUNDER' } };
 const fakeBackend: FetchLike = async (url, init) => {

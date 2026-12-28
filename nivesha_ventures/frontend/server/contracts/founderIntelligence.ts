@@ -1,7 +1,7 @@
 // Deterministic validator for Founder Intelligence v3 model output (the 11-key pilot structure).
 // The model's output is untrusted. The server re-derives every status, reference set, coverage flag, consent state
 // and research requirement; anything unsupported is rejected (never relabelled), and every correction is reported.
-import type { TemplateQuestion } from '../../src/types/templates.ts';
+import type { TemplateQuestion } from '../../src/portal/types/templates.ts';
 import type { IngestUnit } from '../ingest/types.ts';
 import type { ContractSource } from './agentContracts.ts';
 import { normaliseForMatch, resolveLocation } from './agentContracts.ts';

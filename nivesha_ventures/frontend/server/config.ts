@@ -71,7 +71,7 @@ export function loadConfig(env: Record<string, string | undefined> = readDefault
     backendUrl: (env.BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, ''),
     dbPath: resolve(SERVER_DIR, env.AGENT_DB_PATH || 'data/agents.dev.db'),
     port: clampInt(env.AGENT_SERVER_PORT, 8787, 1024, 65535),
-    allowedOrigin: env.ALLOWED_ORIGIN || 'http://localhost:5174',
+    allowedOrigin: env.ALLOWED_ORIGIN || 'http://localhost:5173',
     maxBodyBytes: clampInt(env.AGENT_MAX_BODY_BYTES, 2_000_000, 10_000, 20_000_000),
     maxUploadBytes: clampInt(env.AGENT_MAX_UPLOAD_BYTES, 30 * 1024 * 1024, 1024 * 1024, 50 * 1024 * 1024),
   };
