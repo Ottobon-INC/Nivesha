@@ -3,7 +3,6 @@ import { User, UserRole, VentureCard as IVentureCard, VentureDetail } from './sh
 import { Api } from './shared/api';
 import { playNotificationChime, showInternetNotification } from './shared/notifications';
 import { Navbar } from './components/Navbar';
-import { LoginModal } from './components/LoginModal';
 import { VentureDetailModal } from './components/VentureDetailModal';
 import { DirectChatView } from './components/DirectChatView';
 import { ChatbotWidget } from './components/ChatbotWidget';
@@ -25,9 +24,6 @@ export function App() {
     if (user?.role === 'INVESTOR') return 'INVESTOR_DISCOVERY';
     return 'LANDING';
   });
-  const [loginModalOpen, setLoginModalOpen] = useState(false);
-  const [loginModalRole, setLoginModalRole] = useState<UserRole>('INVESTOR');
-  const [loginModalIsRegister, setLoginModalIsRegister] = useState(false);
 
   const [ventures, setVentures] = useState<IVentureCard[]>([]);
   const [selectedVentureDetail, setSelectedVentureDetail] = useState<VentureDetail | null>(null);
@@ -172,9 +168,7 @@ export function App() {
   // Investor directly messaging founder
   const handleRequestConnection = async (ventureId: string, note?: string) => {
     if (!currentUser) {
-      setLoginModalRole('INVESTOR');
-      setLoginModalIsRegister(false);
-      setLoginModalOpen(true);
+      handleOpenLogin('INVESTOR', false);
       return;
     }
     try {
@@ -195,27 +189,21 @@ export function App() {
     setDetailModalOpen(false);
   };
 
-  // Handle Login Modal
-  const handleOpenLogin = (role: UserRole = 'INVESTOR', isRegister: boolean = false) => {
-    setLoginModalRole(role);
-    setLoginModalIsRegister(isRegister);
-    setLoginModalOpen(true);
+  // Route Sign In / Join clicks to login_workspace (localhost:5174) preserving selected role
+  const LOGIN_WORKSPACE_URL = (
+    import.meta.env.VITE_LOGIN_WORKSPACE_URL || 'http://localhost:5174'
+  ).replace(/\/+$/, '');
+
+  const buildLoginWorkspaceUrl = (role: UserRole = 'INVESTOR', isRegister: boolean = false): string => {
+    const segment =
+      role === 'FOUNDER' ? 'founder' : role === 'REVIEWER' ? 'admin' : 'investor';
+    return isRegister
+      ? `${LOGIN_WORKSPACE_URL}/${segment}?intent=join`
+      : `${LOGIN_WORKSPACE_URL}/${segment}`;
   };
 
-  const handleLoginSuccess = (user: User) => {
-    if (!currentUser || currentUser.id !== user.id) {
-      resetSession(user);
-    } else {
-      setCurrentUser(user);
-    }
-    showToast(`Welcome, ${user.full_name} (${user.role})!`);
-    if (user.role === 'INVESTOR') {
-      setActiveTab('INVESTOR_DISCOVERY');
-    } else if (user.role === 'FOUNDER') {
-      setActiveTab('FOUNDER_DASHBOARD');
-    } else if (user.role === 'REVIEWER') {
-      setActiveTab('PLATFORM_REVIEW');
-    }
+  const handleOpenLogin = (role: UserRole = 'INVESTOR', isRegister: boolean = false) => {
+    window.location.assign(buildLoginWorkspaceUrl(role, isRegister));
   };
 
   const handleUserChanged = (user: User | null) => {
@@ -284,7 +272,7 @@ export function App() {
                 handleOpenLogin('FOUNDER', true);
               }
             }}
-            onOpenLogin={() => handleOpenLogin('INVESTOR', false)}
+            onOpenLogin={(role, isRegister) => handleOpenLogin(role ?? 'INVESTOR', Boolean(isRegister))}
             onSelectVenture={handleSelectVenture}
             onNavigateToDashboard={() => {
               if (currentUser?.role === 'FOUNDER') setActiveTab('FOUNDER_DASHBOARD');
@@ -429,20 +417,12 @@ export function App() {
         onOpenChat={handleOpenChat}
       />
 
-      {/* Authentication Modal */}
-      <LoginModal
-        isOpen={loginModalOpen}
-        initialRole={loginModalRole}
-        initialIsRegister={loginModalIsRegister}
-        onClose={() => setLoginModalOpen(false)}
-        onLoginSuccess={handleLoginSuccess}
-      />
-
       {/* Floating AI Assistant Chatbot Widget */}
       <ChatbotWidget
         currentUser={currentUser}
         selectedVentureId={activeTab === 'VENTURE_PDP' ? selectedVentureId : null}
         onSelectVenture={(id) => handleSelectVenture(id)}
+        compactOnLanding={!currentUser && activeTab === 'LANDING'}
       />
     </div>
   );

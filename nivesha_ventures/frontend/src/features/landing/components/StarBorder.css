@@ -1,0 +1,126 @@
+/* StarBorder + Magic UI ShinyButton text-mask effect (plain CSS, no Tailwind, no framer-motion) */
+
+@property --x {
+  syntax: '<percentage>';
+  initial-value: -40%;
+  inherits: false;
+}
+
+.nv-star-border-btn {
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 160px;
+  height: 48px;
+  padding: 0 22px;
+  border-radius: var(--sb-radius, 6px);
+  background-color: var(--sb-bg, rgba(16, 25, 35, 0.75));
+  color: var(--sb-text, #f3f0e9);
+  border: 1px solid var(--sb-border, rgba(198, 165, 107, 0.35));
+  font-family: var(--nv-sans, 'Geist Variable', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  overflow: visible;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease;
+}
+
+.nv-star-border-btn:hover:not(:disabled) {
+  background-color: rgba(24, 36, 50, 0.9);
+  border-color: rgba(198, 165, 107, 0.65);
+}
+
+.nv-star-border-btn.is-selected {
+  background-color: rgba(198, 165, 107, 0.16);
+  border-color: #c6a56b;
+  box-shadow: 0 0 0 1px rgba(198, 165, 107, 0.55);
+}
+
+.nv-star-border-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.nv-star-border-btn:focus-visible {
+  outline: 2px solid #c6a56b;
+  outline-offset: 3px;
+}
+
+/* 10px BLEED outside the 1px button border on all sides so glow never clips */
+.nv-star-border-canvas {
+  position: absolute;
+  left: -11px;
+  top: -11px;
+  width: calc(100% + 22px);
+  height: calc(100% + 22px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.nv-star-border-content {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Shiny label text effect: one sweep every 5s, highlight opacity <= 0.5, stops permanently after role choice */
+.nv-shiny-label {
+  position: relative;
+  display: inline-block;
+  color: inherit;
+}
+
+.nv-shiny-label.is-shining::after {
+  content: attr(data-text) / '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: rgba(255, 255, 255, 0.5);
+  -webkit-mask-image: linear-gradient(
+    -75deg,
+    transparent calc(var(--x) + 15%),
+    #000 calc(var(--x) + 25%),
+    transparent calc(var(--x) + 35%)
+  );
+  mask-image: linear-gradient(
+    -75deg,
+    transparent calc(var(--x) + 15%),
+    #000 calc(var(--x) + 25%),
+    transparent calc(var(--x) + 35%)
+  );
+  animation: nv-shiny-text-sweep 5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes nv-shiny-text-sweep {
+  0% {
+    --x: -40%;
+  }
+  20% {
+    --x: 115%;
+  }
+  100% {
+    --x: 115%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-star-border-btn {
+    transition: none !important;
+  }
+
+  .nv-star-border-canvas {
+    display: none !important;
+  }
+
+  .nv-shiny-label.is-shining::after {
+    display: none !important;
+    animation: none !important;
+  }
+}
