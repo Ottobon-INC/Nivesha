@@ -109,3 +109,19 @@
   scrollbar-width: thin;
   scrollbar-color: rgba(217, 181, 116, 0.45) transparent;
 }
+
+/* While the story plays, cards and grain keep one steady look, so nothing clicks when the film slows or starts */
+.nv-landing-cinematic.is-autoplaying .nv-story-stage.is-scrub .nv-smoked-glass {
+  background-color: rgba(9, 16, 29, 0.9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.nv-landing-cinematic.is-autoplaying .nv-atmos-grain {
+  display: none;
+}
+
+/* No single word left alone on the last line of a heading */
+.nv-landing-cinematic .nv-story-stage.is-scrub :is(.nv-confidentiality-heading, .nv-opening-heading, .nv-howitworks-heading, .nv-confidentiality-trust) {
+  text-wrap: balance;
+}

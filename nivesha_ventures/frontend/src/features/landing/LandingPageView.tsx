@@ -1326,29 +1326,26 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     [useMobilePortraitCinema, isDesktopScrub, selectedRole, useBookStageOverlay, closingBookVisible, jumpToTarget]
   );
 
-  const getAutoplayStops = useCallback((): AutoplayStop[] => {
-    glideCancelRef.current?.();
-    const track = storyTrackRef.current;
-    if (!track || !desktopWaypoints) return [];
-    const trackTop = window.scrollY + track.getBoundingClientRect().top;
-    const scrollable = Math.max(0, track.offsetHeight - window.innerHeight);
-    const at = (progress: number, hold: number): AutoplayStop => ({
-      y: trackTop + Math.round(scrollable * progress),
-      hold,
-    });
-    const frame = (globalFrame: number, hold: number) =>
-      at(findProgressForGlobalFrame(globalFrame, desktopWaypoints), hold);
+  const autoplayStops = useMemo((): AutoplayStop[] => {
+    if (!desktopWaypoints) return [];
+    const frame = (globalFrame: number) => findProgressForGlobalFrame(globalFrame, desktopWaypoints);
     const hasRole = selectedRole !== null;
+    // During the industries hold the light walks through all four arches
+    const tourIndustries = (t: number) => {
+      const items = LANDING_INDUSTRIES.items;
+      const next = Math.min(items.length - 1, Math.floor(t * items.length));
+      setSelectedIndustry(items[next].key);
+    };
     return [
-      frame(62, 2200),
-      frame(136, 3600),
-      frame(228, 7000),
-      hasRole ? frame(340, 10000) : at(0.37, 8000),
-      hasRole ? frame(508, 7000) : at(0.5, 7000),
-      frame(hasRole ? 587 : 321, 8000),
-      at(1, 0),
+      { progress: frame(236), hold: hasRole ? 5000 : 5500 },
+      hasRole ? { progress: frame(350), hold: 6500 } : { progress: 0.37, hold: 5000 },
+      { progress: hasRole ? frame(508) + 0.03 : 0.5, hold: 12000, onHold: tourIndustries },
+      { progress: frame(hasRole ? 587 : 321) + 0.02, hold: 7000 },
+      { progress: 1, hold: 0 },
     ];
   }, [desktopWaypoints, selectedRole]);
+
+  const cancelGlide = useCallback(() => glideCancelRef.current?.(), []);
 
   const handleSelectChapter = useCallback(
     (chapterId: ChapterId) => {
@@ -1446,16 +1443,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   }, [handleScrollToSection]);
 
   const handleIndustryKeyDown = (e: React.KeyboardEvent, currentIndex: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
     const items = LANDING_INDUSTRIES.items;
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      const next = items[(currentIndex + 1) % items.length];
-      setSelectedIndustry(next.key);
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const prev = items[(currentIndex - 1 + items.length) % items.length];
-      setSelectedIndustry(prev.key);
-    }
+    const nextIndex = (currentIndex + (e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+    setSelectedIndustry(items[nextIndex].key);
+    // Move focus too, so holding the arrow key walks through all four
+    const tabs = e.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]');
+    tabs?.[nextIndex]?.focus({ preventScroll: true });
   };
 
   const [openingWordCount, setOpeningWordCount] = useState<number>(5);
@@ -2177,6 +2172,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             scene={closingBookVisible ? 'your-page' : activeChapter}
             role={selectedRole}
             isScrubbing={isFramesChanging}
+            isAutoplaying={isAutoplaying}
             reducedMotion={reducedMotion}
           />
 
@@ -2207,10 +2203,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           </div>
 
           <div className="nv-corridor-lines">
-            <p className="nv-corridor-line" style={{ opacity: corridorOpacity(32, 94) }}>
+            <p className="nv-corridor-line" style={{ opacity: corridorOpacity(28, 98) }}>
               <span>{LANDING_HERO_COPY.corridorFirst}</span>
             </p>
-            <p className="nv-corridor-line" style={{ opacity: corridorOpacity(100, 174) }}>
+            <p className="nv-corridor-line" style={{ opacity: corridorOpacity(104, 188) }}>
               <span>{LANDING_HERO_COPY.corridorSecond}</span>
               <em>{LANDING_HERO_COPY.corridorThird}</em>
             </p>
@@ -2445,11 +2441,15 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
 
       {isDesktopScrub && useBookStageOverlay && !reducedMotion && (
         <StoryAutoplay
-          getStops={getAutoplayStops}
+          trackRef={storyTrackRef}
+          waypoints={desktopWaypoints}
+          stops={autoplayStops}
+          versionKey={selectedRole ?? 'NEUTRAL'}
           isHero={!heroHidden}
           isHidden={closingBookVisible}
           playLabel={LANDING_HERO_COPY.playStory}
           pauseLabel={LANDING_HERO_COPY.pauseStory}
+          onStart={cancelGlide}
           onPlayingChange={setIsAutoplaying}
         />
       )}

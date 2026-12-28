@@ -6,6 +6,7 @@ export interface CinematicAtmosphereProps {
   /** Light sits on the opposite side of the How it works panel */
   role: 'FOUNDER' | 'INVESTOR' | null;
   isScrubbing: boolean;
+  isAutoplaying: boolean;
   reducedMotion: boolean;
 }
 
@@ -34,6 +35,8 @@ const MOTES: ReadonlyArray<readonly [number, number, number, number, number]> = 
 const BASE_ZOOM = 1.016; // hides the edge while the picture shifts
 const PUSH_ZOOM = 0.02; // extra slow push-in while the visitor is still
 const PUSH_MS = 16000;
+const PLAY_ZOOM = 0.05; // story playback: the camera breathes in and out and never rests
+const PLAY_CYCLE_MS = 26000;
 const MAX_SHIFT = 0.0065; // share of the stage size
 
 /**
@@ -44,16 +47,17 @@ export const CinematicAtmosphere: React.FC<CinematicAtmosphereProps> = ({
   scene,
   role,
   isScrubbing,
+  isAutoplaying,
   reducedMotion,
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
-  const liveRef = useRef({ scene, isScrubbing });
+  const liveRef = useRef({ scene, isScrubbing, isAutoplaying });
   const wakeRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
-    liveRef.current = { scene, isScrubbing };
+    liveRef.current = { scene, isScrubbing, isAutoplaying };
     wakeRef.current();
-  }, [scene, isScrubbing]);
+  }, [scene, isScrubbing, isAutoplaying]);
 
   useEffect(() => {
     const stage = rootRef.current?.closest<HTMLElement>('.nv-story-stage');
@@ -68,24 +72,28 @@ export const CinematicAtmosphere: React.FC<CinematicAtmosphereProps> = ({
     let y = 0;
     let zoom = 1;
     let still = 0;
+    let playMs = 0;
 
     const tick = (now: number) => {
       raf = 0;
       const dt = Math.min(64, last ? now - last : 16);
       last = now;
 
-      const { scene: activeScene, isScrubbing: scrubbing } = liveRef.current;
+      const { scene: activeScene, isScrubbing: scrubbing, isAutoplaying: playing } = liveRef.current;
       const drift = DRIFT_SCENES.has(activeScene);
       still = scrubbing || !drift ? 0 : Math.min(PUSH_MS, still + dt);
 
       const p = still / PUSH_MS;
       const push = p * p * (3 - 2 * p);
-      const targetZoom = drift ? BASE_ZOOM + PUSH_ZOOM * push : 1;
-      const targetX = drift ? -pointerX * MAX_SHIFT * stage.clientWidth : 0;
+      playMs = playing ? playMs + dt : 0;
+      const breath = (1 - Math.cos((2 * Math.PI * playMs) / PLAY_CYCLE_MS)) / 2;
+      const sway = Math.sin((2 * Math.PI * playMs) / PLAY_CYCLE_MS);
+      const targetZoom = !drift ? 1 : BASE_ZOOM + (playing ? PLAY_ZOOM * breath : PUSH_ZOOM * push);
+      const targetX = !drift ? 0 : (playing ? sway : -pointerX) * MAX_SHIFT * stage.clientWidth;
       const targetY = drift ? -pointerY * MAX_SHIFT * stage.clientHeight : 0;
 
       // Return to the exact artwork position faster than we leave it
-      const ease = 1 - Math.exp(-dt / (drift ? 420 : 160));
+      const ease = 1 - Math.exp(-dt / (drift ? (playing ? 900 : 420) : playing ? 500 : 160));
       x += (targetX - x) * ease;
       y += (targetY - y) * ease;
       zoom += (targetZoom - zoom) * ease;
@@ -102,7 +110,7 @@ export const CinematicAtmosphere: React.FC<CinematicAtmosphereProps> = ({
       stage.style.setProperty('--nv-cam-y', `${y.toFixed(2)}px`);
       stage.style.setProperty('--nv-cam-zoom', zoom.toFixed(5));
 
-      const pushing = drift && !scrubbing && still < PUSH_MS;
+      const pushing = playing || (drift && !scrubbing && still < PUSH_MS);
       if (!settled || pushing) raf = window.requestAnimationFrame(tick);
       else last = 0;
     };

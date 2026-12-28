@@ -138,7 +138,7 @@ export const ChatbotWidget: React.FC<ChatbotWidgetProps> = ({
           onClick={() => setIsOpen(true)}
           data-assistant-launcher=""
           aria-label={compactOnLanding ? 'Open Ottobon Assistant' : undefined}
-          title={compactOnLanding ? 'Nivesha Assistant' : undefined}
+          title={compactOnLanding ? 'Ottobon Assistant' : undefined}
           style={
             compactOnLanding
               ? {
