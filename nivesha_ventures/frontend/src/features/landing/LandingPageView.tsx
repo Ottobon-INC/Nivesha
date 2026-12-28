@@ -11,6 +11,7 @@ import { StarBorder } from './components/StarBorder';
 import { EMPTY_CONTACT_DRAFT, type ContactDraft } from './contactRequest';
 import {
   clamp,
+  detectScrubMode,
   detectScrubModeDiagnostic,
   findProgressForGlobalFrame,
   type ScrubMode,
@@ -39,6 +40,7 @@ import {
 import './LandingPageView.css';
 import './landingPremium.css';
 import './landingMotionGraphics.css';
+import './landingTextMotion.css';
 
 interface LandingPageViewProps {
   ventures: VentureCard[];
@@ -184,6 +186,13 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   const [selectedRole, setSelectedRole] = useState<VisitorRole | null>(null);
   const [hasChosenAnyRole, setHasChosenAnyRole] = useState<boolean>(false);
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => prefersReducedMotion());
+
+  // Text entrance plays once when the page opens, never again on scroll back
+  const [isIntro, setIsIntro] = useState<boolean>(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIsIntro(false), 3200);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [isScrollCueHidden, setIsScrollCueHidden] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.scrollY > 40 : false
   );
@@ -231,7 +240,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     progress: number;
     scrubMode: ScrubMode;
     focalY: number;
-  }>({ segmentIndex: 0, localFrame: 1, progress: 0, scrubMode: 'static', focalY: 0.72 });
+  }>(() => ({
+    segmentIndex: 0,
+    localFrame: 1,
+    progress: 0,
+    // Real mode from the first paint, so no later section's card shows over the hero
+    scrubMode: detectScrubMode(),
+    focalY: 0.72,
+  }));
 
   const landingRootRef = useRef<HTMLDivElement | null>(null);
   const progressFillRef = useRef<HTMLDivElement | null>(null);
@@ -349,10 +365,10 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   useEffect(() => {
     const previousTitle = document.title;
     document.title = LANDING_HERO_COPY.pageTitle;
-    document.documentElement.classList.add('nv-landing-no-scrollbar');
+    document.documentElement.classList.add('nv-landing-no-scrollbar', 'nv-boot');
     return () => {
       document.title = previousTitle;
-      document.documentElement.classList.remove('nv-landing-no-scrollbar');
+      document.documentElement.classList.remove('nv-landing-no-scrollbar', 'nv-boot');
     };
   }, []);
 
@@ -2043,7 +2059,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   return (
     <div
       ref={landingRootRef}
-      className={`nv-landing-cinematic ${!useMobilePortraitCinema && isMobileBand ? 'is-mobile-band' : ''} ${!useMobilePortraitCinema && mobileBandReleased ? 'is-mobile-band-released' : ''} ${useMobilePortraitCinema ? 'is-mobile-portrait-cinema' : ''} ${isPointerNav ? 'is-pointer-nav' : ''} ${selectedRole ? 'has-role-bar' : ''}`.trim()}
+      className={`nv-landing-cinematic ${!useMobilePortraitCinema && isMobileBand ? 'is-mobile-band' : ''} ${!useMobilePortraitCinema && mobileBandReleased ? 'is-mobile-band-released' : ''} ${useMobilePortraitCinema ? 'is-mobile-portrait-cinema' : ''} ${isPointerNav ? 'is-pointer-nav' : ''} ${selectedRole ? 'has-role-bar' : ''} ${isIntro ? 'is-intro' : ''}`.trim()}
     >
       {/* Narrow-screen (< 1180px) fixed gold scroll progress line (hidden when portrait cinema provides its own) */}
       {!useMobilePortraitCinema && (
