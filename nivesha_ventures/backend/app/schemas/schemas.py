@@ -1,6 +1,7 @@
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Dict, Any, Optional
+from pydantic import BaseModel, Field, ConfigDict, ValidationInfo, field_validator
+from typing import List, Dict, Any, Optional, Union
 from datetime import datetime
+import json
 from app.models.models import (
     UserRole,
     ConnectionStatus,
@@ -9,6 +10,23 @@ from app.models.models import (
     ReviewStage,
     AppointmentStatus,
 )
+from app.services.financial_metrics_service import (
+    parse_experience_years_input,
+    parse_positive_finite_inr,
+)
+
+
+def _validate_onboarding_answers_payload(answers: Dict[str, Any]) -> Dict[str, Any]:
+    """Bound onboarding analysis/submission keys and serialized payload size cleanly."""
+    if len(answers) > 60:
+        raise ValueError("Onboarding answers payload exceeds maximum permitted field count (60).")
+    try:
+        encoded = json.dumps(answers, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Onboarding answers must contain valid finite JSON values.") from exc
+    if len(encoded) > 32768:
+        raise ValueError("Onboarding answers payload exceeds maximum size (32 KB).")
+    return answers
 
 
 class UserResponse(BaseModel):
@@ -263,6 +281,16 @@ class VentureCreateRequest(BaseModel):
     venture_story: Optional[Dict[str, Any]] = None
     verification_status: Optional[VerificationStatus] = None
 
+    @field_validator("capital_target", "ticket_min", "ticket_max", mode="before")
+    @classmethod
+    def validate_monetary_fields(cls, value: Any, info: ValidationInfo) -> Optional[float]:
+        field_name = info.field_name or "capital_target"
+        if value is None:
+            if field_name == "capital_target":
+                raise ValueError("Explicit capital_target (> 0) is required.")
+            return None
+        return parse_positive_finite_inr(value, field_name=field_name, allow_none=False)
+
 
 class VentureUpdateRequest(BaseModel):
     company_name: Optional[str] = None
@@ -290,6 +318,16 @@ class VentureUpdateRequest(BaseModel):
     missing_information: Optional[List[str]] = None
     venture_story: Optional[Dict[str, Any]] = None
     verification_status: Optional[VerificationStatus] = None
+
+    @field_validator("capital_target", "ticket_min", "ticket_max", mode="before")
+    @classmethod
+    def validate_monetary_fields(cls, value: Any, info: ValidationInfo) -> Optional[float]:
+        field_name = info.field_name or "capital_target"
+        if value is None:
+            if field_name == "capital_target":
+                raise ValueError("Explicit capital_target (> 0) is required.")
+            return None
+        return parse_positive_finite_inr(value, field_name=field_name, allow_none=False)
 
 
 class AddImageRequest(BaseModel):
@@ -506,6 +544,11 @@ class OnboardingAnswerSubmission(BaseModel):
     ai_summary: Optional[str] = None
     venture_id: Optional[str] = None
 
+    @field_validator("answers")
+    @classmethod
+    def validate_answers_size(cls, value: Dict[str, Any]) -> Dict[str, Any]:
+        return _validate_onboarding_answers_payload(value)
+
 
 class FounderProfileResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -538,7 +581,7 @@ class FounderProfileUpdateRequest(BaseModel):
     bio: Optional[str] = None
     avatar_url: Optional[str] = None
     role_archetype: Optional[str] = None
-    experience_years: Optional[str] = None
+    experience_years: Optional[Union[str, int, float]] = None
     core_expertise: Optional[List[str]] = None
     continuity_backup_plan: Optional[str] = None
     three_year_goal: Optional[str] = None
@@ -547,9 +590,20 @@ class FounderProfileUpdateRequest(BaseModel):
     update_cadence: Optional[str] = None
     ai_summary: Optional[str] = None
 
+    @field_validator("experience_years", mode="before")
+    @classmethod
+    def validate_experience_years(cls, value: Any) -> Optional[str]:
+        parsed_str, _ = parse_experience_years_input(value)
+        return parsed_str
+
 
 class OnboardingAnalyzeRequest(BaseModel):
     answers: Dict[str, Any]
+
+    @field_validator("answers")
+    @classmethod
+    def validate_answers_size(cls, value: Dict[str, Any]) -> Dict[str, Any]:
+        return _validate_onboarding_answers_payload(value)
 
 
 class OnboardingAnalyzeResponse(BaseModel):

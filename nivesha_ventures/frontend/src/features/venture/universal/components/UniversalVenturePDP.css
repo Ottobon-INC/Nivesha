@@ -1,0 +1,379 @@
+/* ==========================================================================
+   UNIVERSAL VENTURE PDP
+   Premium Navy/White Design · 5-Chapter Navigation · Honest Status & Provenance
+   ========================================================================== */
+
+.nv-univ-page {
+  background-color: var(--bg-primary, #f5f5f7);
+  min-height: 100vh;
+  padding-bottom: 104px;
+  color: var(--text-main, #0f172a);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.nv-univ-wrap {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* Preview Banner */
+.nv-univ-preview-banner {
+  background: #0f172a;
+  color: #f8fafc;
+  border-bottom: 1px solid rgba(226, 184, 102, 0.4);
+  padding: 9px 24px;
+  font-size: 12.5px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  text-align: center;
+}
+
+.nv-univ-preview-badge {
+  padding: 2px 10px;
+  border-radius: 980px;
+  background: rgba(226, 184, 102, 0.2);
+  border: 1px solid rgba(226, 184, 102, 0.55);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Shared Status & Provenance Chrome */
+.nv-univ-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.nv-univ-head-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nv-prov-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 980px;
+  white-space: nowrap;
+}
+
+.nv-prov-badge.dark {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+
+.nv-univ-state-card {
+  border-radius: 14px;
+  padding: 18px 20px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.nv-univ-state-card.missing {
+  background: #ffffff;
+  border: 1px dashed rgba(15, 23, 42, 0.18);
+  color: var(--text-muted, #475569);
+}
+
+.nv-univ-state-card.restricted {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+}
+
+.nv-univ-state-card.dark-missing {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  color: #cbd5e1;
+}
+
+.nv-univ-state-card.dark-restricted {
+  background: rgba(254, 215, 170, 0.12);
+  border: 1px solid rgba(254, 215, 170, 0.35);
+  color: #fed7aa;
+}
+
+/* M-01 Why Reasons Strip inside Hero */
+.nv-univ-why-list {
+  margin: 14px 0 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.nv-univ-why-item {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 12.5px;
+  color: #e2e8f0;
+  line-height: 1.4;
+}
+
+/* Generic Data Cards, Tables & Grids for Universal Sections */
+.nv-univ-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.nv-univ-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.nv-univ-grid-auto {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.nv-univ-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+
+.nv-univ-card.mist {
+  background: var(--bg-primary, #f5f5f7);
+}
+
+.nv-univ-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main, #0f172a);
+  margin: 0 0 8px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nv-univ-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nv-univ-kv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  font-size: 13px;
+}
+
+.nv-univ-kv-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.nv-univ-kv-label {
+  color: var(--text-muted, #475569);
+  font-weight: 500;
+}
+
+.nv-univ-kv-val {
+  color: var(--text-main, #0f172a);
+  font-weight: 700;
+  text-align: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.nv-univ-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  background: #ffffff;
+}
+
+.nv-univ-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 560px;
+}
+
+.nv-univ-table th,
+.nv-univ-table td {
+  padding: 10px 14px;
+  text-align: left;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.nv-univ-table th {
+  background: var(--bg-primary, #f5f5f7);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted, #475569);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.nv-univ-table tr:last-child td {
+  border-bottom: none;
+}
+
+/* My Money Simulation & Disabled State */
+.nv-univ-mymoney-disclaimer {
+  margin-top: 16px;
+  padding: 11px 14px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.48;
+}
+
+.nv-univ-disabled-box {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(226, 184, 102, 0.35);
+  color: #f8fafc;
+}
+
+.nv-univ-disabled-reason {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 4px;
+}
+
+.nv-univ-summary-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.nv-univ-summary-cell {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.nv-univ-benefits-row {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.nv-univ-benefit-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: #e2e8f0;
+  font-size: 12.5px;
+}
+
+.nv-univ-benefit-card strong {
+  display: block;
+  color: #ffffff;
+  font-size: 13.5px;
+  margin-bottom: 3px;
+}
+
+.nv-univ-range-slider {
+  width: 100%;
+  accent-color: #38bdf8;
+  margin: 10px 0 6px 0;
+  cursor: pointer;
+}
+
+/* Verbal Interest Amber Notice */
+.nv-univ-amber-note {
+  margin-top: 12px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #f3d99e;
+  color: #92400e;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* Clarifications & Q&A */
+.nv-univ-qa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.nv-univ-qa-card {
+  background: var(--bg-primary, #f5f5f7);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.nv-univ-btn-disabled,
+.nv-pdp-blue-btn:disabled,
+.nv-pdp-secondary-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.nv-spend-fill-legacy {
+  box-sizing: border-box;
+  border: 1.5px dashed #b48a3e;
+  background: rgba(180, 138, 62, 0.24);
+}
+
+/* Responsive Breakpoints (375, 768, 1024, 1440) */
+@media (max-width: 960px) {
+  .nv-univ-grid-2,
+  .nv-univ-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .nv-univ-wrap {
+    padding: 0 14px;
+  }
+  .nv-univ-why-list {
+    grid-template-columns: 1fr;
+  }
+}

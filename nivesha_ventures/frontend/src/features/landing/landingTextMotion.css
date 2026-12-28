@@ -1,0 +1,115 @@
+/* Text entrances for the landing page. Loaded last.
+ * Plays once, when the page opens (.is-intro) or when a panel arrives. Final text position never changes.
+ * Remove this import to return to the previous text.
+ */
+
+/* 1. HERO, desktop: each line rises from behind a hidden edge */
+/* LandingPageView.css starts this line at opacity 0 and fades it in. The rise replaces that fade. */
+.nv-landing-cinematic .nv-story-stage.is-scrub .nv-hero-line-first {
+  opacity: 1;
+  animation: none;
+}
+
+.nv-landing-cinematic.is-intro .nv-story-stage.is-scrub .nv-hero-line-first {
+  animation: nv-line-rise 1100ms cubic-bezier(0.16, 1, 0.3, 1) 150ms backwards;
+}
+
+.nv-landing-cinematic.is-intro .nv-story-stage.is-scrub .nv-hero-headline-italic.is-dia-sweep {
+  animation:
+    nv-line-rise 1100ms cubic-bezier(0.16, 1, 0.3, 1) 380ms backwards,
+    nv-gold-drift 6s ease-in-out 0.6s both;
+}
+
+.nv-landing-cinematic.is-intro .nv-story-stage.is-scrub .nv-hero-subhead {
+  animation-delay: 900ms;
+}
+
+.nv-landing-cinematic.is-intro .nv-story-stage.is-scrub .nv-hero-sub {
+  animation-delay: 1060ms;
+}
+
+/* The clip edge and the text travel together, so the hidden edge stays still on screen */
+@keyframes nv-line-rise {
+  from {
+    transform: translate3d(0, 120%, 0);
+    clip-path: inset(-20% -10% 100% -10%);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    clip-path: inset(-20% -10% -20% -10%);
+  }
+}
+
+/* 2. HERO, phone: fade only, the text never moves */
+.nv-landing-cinematic.is-intro .nv-mob-hero-lead {
+  animation: nv-text-fade 900ms ease-out 100ms backwards;
+}
+
+.nv-landing-cinematic.is-intro .nv-mob-hero-italic {
+  animation:
+    nv-text-fade 900ms ease-out 350ms backwards,
+    nv-gold-drift 6s ease-in-out 0.6s both;
+}
+
+.nv-landing-cinematic.is-intro :is(.nv-mob-hero-subhead, .nv-mob-hero-method) {
+  animation: nv-text-fade 900ms ease-out 650ms backwards;
+}
+
+@keyframes nv-text-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 3. GOLD LABELS, desktop: wide spacing settles into place, like a film title */
+.nv-story-stage.is-scrub .nv-smoked-glass > .nv-section-eyebrow:first-child {
+  white-space: nowrap;
+}
+
+.nv-story-stage.is-scrub :is(.nv-opening-overlay, .nv-howitworks-overlay).is-visible .nv-smoked-glass > .nv-section-eyebrow:first-child {
+  animation: nv-label-settle 1000ms cubic-bezier(0.16, 1, 0.3, 1) 120ms backwards;
+}
+
+@keyframes nv-label-settle {
+  from {
+    opacity: 0;
+    letter-spacing: 0.34em;
+  }
+}
+
+/* 4. OPENING, desktop: the picture comes up from navy instead of popping in. Under the text and buttons. */
+.nv-landing-cinematic.is-intro .nv-story-stage.is-scrub::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: #08111f;
+  pointer-events: none;
+  animation: nv-curtain 900ms ease-in-out 150ms both;
+}
+
+/* The light arrives with the picture, never before it */
+.nv-landing-cinematic.is-intro .nv-story-stage.is-scrub .nv-atmos {
+  animation: nv-text-fade 900ms ease-in-out 150ms backwards;
+}
+
+@keyframes nv-curtain {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-landing-cinematic.is-intro .nv-story-stage.is-scrub::before {
+    display: none;
+  }
+
+  .nv-landing-cinematic.is-intro .nv-story-stage.is-scrub .nv-atmos {
+    animation: none;
+  }
+
+  .nv-landing-cinematic.is-intro :is(.nv-hero-line, .nv-hero-subhead, .nv-hero-sub, .nv-mob-hero-lead, .nv-mob-hero-italic, .nv-mob-hero-subhead, .nv-mob-hero-method),
+  .nv-story-stage.is-scrub .nv-smoked-glass > .nv-section-eyebrow:first-child {
+    animation: none !important;
+  }
+}

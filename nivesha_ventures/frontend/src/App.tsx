@@ -284,7 +284,7 @@ export function App() {
                 handleOpenLogin('FOUNDER', true);
               }
             }}
-            onOpenLogin={() => handleOpenLogin('INVESTOR', false)}
+            onOpenLogin={(role, isRegister) => handleOpenLogin(role ?? 'INVESTOR', Boolean(isRegister))}
             onSelectVenture={handleSelectVenture}
             onNavigateToDashboard={() => {
               if (currentUser?.role === 'FOUNDER') setActiveTab('FOUNDER_DASHBOARD');
@@ -443,6 +443,7 @@ export function App() {
         currentUser={currentUser}
         selectedVentureId={activeTab === 'VENTURE_PDP' ? selectedVentureId : null}
         onSelectVenture={(id) => handleSelectVenture(id)}
+        compactOnLanding={!currentUser && activeTab === 'LANDING'}
       />
     </div>
   );

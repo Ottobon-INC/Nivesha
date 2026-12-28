@@ -16,6 +16,7 @@ Decision Order:
 4. Preference variances & monitoring burdens surfaced as explicit TRADE_OFFS.
 """
 
+import math
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 from app.models.models import (
@@ -35,6 +36,42 @@ FACILITATION_STAGES = {
     ReviewStage.APPOINTMENT_REQUESTED,
     ReviewStage.APPOINTMENT_SCHEDULED,
 }
+
+
+def _parse_finite_positive_number(value: Any) -> Optional[float]:
+    """Convert numeric input to a finite float > 0; reject None, bool, NaN, inf, and <= 0."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(num) or num <= 0:
+        return None
+    return num
+
+
+def has_valid_venture_tickets(venture: Optional[Venture]) -> bool:
+    """Return True iff venture defines finite positive bounded tickets within capital_target."""
+    if venture is None:
+        return False
+    v_min = _parse_finite_positive_number(venture.ticket_min)
+    v_max = _parse_finite_positive_number(venture.ticket_max)
+    cap = _parse_finite_positive_number(venture.capital_target)
+    if v_min is None or v_max is None or cap is None:
+        return False
+    return v_min <= v_max <= cap
+
+
+def has_valid_mandate_tickets(mandate: Optional[InvestorMandate]) -> bool:
+    """Return True iff investor mandate defines finite positive bounded ticket limits."""
+    if mandate is None:
+        return False
+    m_min = _parse_finite_positive_number(mandate.ticket_min)
+    m_max = _parse_finite_positive_number(mandate.ticket_max)
+    if m_min is None or m_max is None:
+        return False
+    return m_min <= m_max
 
 
 def is_match_case_stale(mc: Optional[MatchCase]) -> bool:
@@ -177,38 +214,59 @@ def evaluate_match(
             "is_mandatory": False,
         })
 
-    # 5. Ticket Range Overlap
-    v_min = venture.ticket_min if venture.ticket_min is not None else 500000.0
-    v_max = venture.ticket_max if venture.ticket_max is not None else venture.capital_target
-    m_min = mandate.ticket_min if mandate.ticket_min is not None else 250000.0
-    m_max = mandate.ticket_max if mandate.ticket_max is not None else 5000000.0
-
-    overlap_start = max(v_min, m_min)
-    overlap_end = min(v_max, m_max)
-
-    if overlap_start <= overlap_end:
-        overlap_range_str = f"₹{overlap_start/100000:.1f}L – ₹{overlap_end/100000:.1f}L"
-        compatibility_reasons.append(
-            f"Acceptable individual ticket ranges overlap ({overlap_range_str}). Venture total target: ₹{venture.capital_target/100000:.1f}L."
-        )
+    # 5. Ticket Range Overlap (no invented defaults)
+    if not has_valid_venture_tickets(venture):
+        missing_msg = "Missing venture ticket bounds: valid 0 < ticket_min <= ticket_max <= capital_target is required."
+        missing_info.append(missing_msg)
         rule_results.append({
             "rule": "ticket_range",
             "dimension": "Contribution & Ticket Size",
-            "result": "PASS",
-            "reason": f"Contribution ranges overlap successfully between {overlap_range_str}.",
+            "result": "UNKNOWN",
+            "reason": "Needs more information: venture contribution bounds (ticket_min / ticket_max) are missing or invalid.",
+            "is_mandatory": True,
+        })
+    elif not has_valid_mandate_tickets(mandate):
+        missing_msg = "Missing investor mandate ticket bounds: valid 0 < ticket_min <= ticket_max is required."
+        missing_info.append(missing_msg)
+        rule_results.append({
+            "rule": "ticket_range",
+            "dimension": "Contribution & Ticket Size",
+            "result": "UNKNOWN",
+            "reason": "Needs more information: investor mandate ticket bounds (ticket_min / ticket_max) are missing or invalid.",
             "is_mandatory": True,
         })
     else:
-        mandatory_mismatches.append(
-            f"Contribution mismatch: Investor contribution range (₹{m_min/100000:.1f}L – ₹{m_max/100000:.1f}L) does not overlap with venture ticket size (₹{v_min/100000:.1f}L – ₹{v_max/100000:.1f}L)."
-        )
-        rule_results.append({
-            "rule": "ticket_range",
-            "dimension": "Contribution & Ticket Size",
-            "result": "FAIL",
-            "reason": f"No overlap between investor ticket (₹{m_min/100000:.1f}L – ₹{m_max/100000:.1f}L) and venture requirement.",
-            "is_mandatory": True,
-        })
+        v_min = float(venture.ticket_min)
+        v_max = float(venture.ticket_max)
+        m_min = float(mandate.ticket_min)
+        m_max = float(mandate.ticket_max)
+
+        overlap_start = max(v_min, m_min)
+        overlap_end = min(v_max, m_max)
+
+        if overlap_start <= overlap_end:
+            overlap_range_str = f"₹{overlap_start/100000:.1f}L – ₹{overlap_end/100000:.1f}L"
+            compatibility_reasons.append(
+                f"Acceptable individual ticket ranges overlap ({overlap_range_str}). Venture total target: ₹{venture.capital_target/100000:.1f}L."
+            )
+            rule_results.append({
+                "rule": "ticket_range",
+                "dimension": "Contribution & Ticket Size",
+                "result": "PASS",
+                "reason": f"Contribution ranges overlap successfully between {overlap_range_str}.",
+                "is_mandatory": True,
+            })
+        else:
+            mandatory_mismatches.append(
+                f"Contribution mismatch: Investor contribution range (₹{m_min/100000:.1f}L – ₹{m_max/100000:.1f}L) does not overlap with venture ticket size (₹{v_min/100000:.1f}L – ₹{v_max/100000:.1f}L)."
+            )
+            rule_results.append({
+                "rule": "ticket_range",
+                "dimension": "Contribution & Ticket Size",
+                "result": "FAIL",
+                "reason": f"No overlap between investor ticket (₹{m_min/100000:.1f}L – ₹{m_max/100000:.1f}L) and venture requirement.",
+                "is_mandatory": True,
+            })
 
     # 6. Time Horizon
     m_horizon = getattr(mandate, "time_horizon", "3_TO_5_YEARS") or "3_TO_5_YEARS"
@@ -267,7 +325,9 @@ def evaluate_match(
     # 3. Mandatory checks pass and required info present -> POTENTIALLY_SUITABLE
     if len(mandatory_mismatches) > 0:
         outcome = MatchOutcome.UNSUITABLE
-    elif len(missing_info) > 0 and any("unsupported" in m.lower() or "missing" in m.lower() or "pending" in m.lower() for m in missing_info):
+    elif any(rr.get("result") == "UNKNOWN" for rr in rule_results) or (
+        len(missing_info) > 0 and any("unsupported" in m.lower() or "missing" in m.lower() or "pending" in m.lower() for m in missing_info)
+    ):
         outcome = MatchOutcome.NEEDS_MORE_INFORMATION
     else:
         outcome = MatchOutcome.POTENTIALLY_SUITABLE
@@ -377,9 +437,14 @@ def rank_ventures_for_investor(
     profile: Optional[InvestorProfile] = None,
     limit: int = 3,
 ) -> List[Dict[str, Any]]:
-    """Evaluates and ranks ventures for 'Recommended For You'."""
+    """Evaluates and ranks eligible ventures (with valid ticket bounds) for 'Recommended For You'."""
+    if not has_valid_mandate_tickets(mandate):
+        return []
+
     evaluated = []
     for v in ventures:
+        if not has_valid_venture_tickets(v):
+            continue
         res = evaluate_match(v, mandate, profile)
         evaluated.append({"venture": v, **res})
 
