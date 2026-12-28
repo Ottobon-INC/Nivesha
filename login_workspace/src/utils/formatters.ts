@@ -1,0 +1,147 @@
+import type { CalculatedMetricItem, MoneyINRField, VerificationStatus } from '../types/nivesha';
+
+export function formatINR(val?: number | null): string {
+  if (val === undefined || val === null || Number.isNaN(val)) {
+    return 'Not yet provided';
+  }
+  if (val === 0) return '₹0';
+  const abs = Math.abs(val);
+  const sign = val < 0 ? '-' : '';
+  if (abs >= 10000000) {
+    const cr = abs / 10000000;
+    return `${sign}₹${cr.toFixed(cr % 1 === 0 ? 0 : 2)} Cr`;
+  }
+  if (abs >= 100000) {
+    const lk = abs / 100000;
+    return `${sign}₹${lk.toFixed(lk % 1 === 0 ? 0 : 2)} Lakh`;
+  }
+  return `${sign}₹${abs.toLocaleString('en-IN')}`;
+}
+
+export function formatMoneyField(field?: MoneyINRField | null): string {
+  if (!field || typeof field !== 'object') return 'Not yet provided';
+  const st = String(field.status || '').toUpperCase();
+  if (st === 'REDACTED_PRE_CONSENT') return 'Disclosed post-consent';
+  if (st === 'NOT_APPLICABLE') return field.na_reason ? `Not applicable (${field.na_reason})` : 'Not applicable';
+  if (st === 'PENDING_EVIDENCE') return 'Pending clarification';
+  if (field.value === null || field.value === undefined || field.value === '') {
+    return 'Not yet provided';
+  }
+  const parsed = Number(String(field.value).replace(/,/g, ''));
+  return Number.isFinite(parsed) ? formatINR(parsed) : String(field.value);
+}
+
+export function formatDateTime(iso?: string | null): string {
+  if (!iso) return 'Not available';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatDateShort(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export type BadgeTone = 'verified' | 'partial' | 'risk' | 'neutral' | 'projection' | 'locked';
+
+export interface StatusBadge {
+  label: string;
+  tone: BadgeTone;
+}
+
+export function getPublicationBadge(status?: VerificationStatus | string | null): StatusBadge {
+  const s = String(status || 'UNDER_REVIEW').toUpperCase();
+  if (s === 'VERIFIED') return { label: 'Published · Verified by Nivesha', tone: 'verified' };
+  if (s === 'PARTIALLY_VERIFIED') return { label: 'Published · Partly Verified', tone: 'partial' };
+  if (s === 'DRAFT') return { label: 'Draft · Not Published', tone: 'neutral' };
+  return { label: 'Under Review by Nivesha', tone: 'partial' };
+}
+
+export function getFindingBadge(rawStatus?: string | null): StatusBadge {
+  const s = String(rawStatus || 'REVIEW_PENDING').toUpperCase();
+  if (s === 'VERIFIED' || s === 'SUPPORTED' || s === 'CHECKED_AGAINST_SOURCE') {
+    return { label: s === 'VERIFIED' ? 'Independently Verified' : 'Evidence-Supported', tone: 'verified' };
+  }
+  if (s === 'PARTLY_VERIFIED' || s === 'PARTIALLY_VERIFIED') {
+    return { label: 'Partly Verified', tone: 'partial' };
+  }
+  if (s === 'UNRESOLVED_CHECK' || s === 'OPEN_QUESTION' || s === 'DISCREPANCY_IDENTIFIED') {
+    return { label: 'Pending Clarification', tone: 'risk' };
+  }
+  return { label: 'Under Review', tone: 'neutral' };
+}
+
+export const CALCULATED_METRIC_LABELS: Array<{ code: string; key: string; label: string }> = [
+  { code: 'CALC-01', key: 'revenue_growth_pct', label: 'Revenue Growth' },
+  { code: 'CALC-02', key: 'cagr_pct', label: 'Historical CAGR' },
+  { code: 'CALC-03', key: 'growth_potential_pct', label: 'Projected Growth Potential' },
+  { code: 'CALC-04', key: 'ebitda_margin_pct', label: 'EBITDA Margin' },
+  { code: 'CALC-05', key: 'net_profit_margin_pct', label: 'Net Profit Margin' },
+  { code: 'CALC-06', key: 'break_even_revenue_inr', label: 'Break-Even Revenue' },
+  { code: 'CALC-07', key: 'debt_to_equity_ratio', label: 'Debt-to-Equity Ratio' },
+  { code: 'CALC-08', key: 'current_ratio', label: 'Current Ratio' },
+  { code: 'CALC-09', key: 'dscr', label: 'DSCR' },
+  { code: 'CALC-10', key: 'roi_pct', label: 'Projected ROI' },
+  { code: 'CALC-11', key: 'irr_xirr_pct', label: 'Projected Annualized XIRR' },
+  { code: 'CALC-12', key: 'payback_period_years', label: 'Payback Period' },
+  { code: 'CALC-13', key: 'npv_inr', label: 'Net Present Value (NPV)' },
+  { code: 'CALC-14', key: 'remaining_capital_requirement_inr', label: 'Remaining Capital Needed' },
+];
+
+export function formatCalculatedMetric(metric?: CalculatedMetricItem): {
+  valueText: string;
+  tone: BadgeTone;
+  statusLabel: string;
+} {
+  if (!metric) return { valueText: 'Not yet computed', tone: 'neutral', statusLabel: 'Not computed' };
+  if (metric.status === 'REDACTED_PRE_CONSENT') {
+    return { valueText: 'Disclosed post-consent', tone: 'locked', statusLabel: 'Post-consent gated' };
+  }
+  if (metric.status === 'INSUFFICIENT_INPUTS') {
+    return { valueText: 'Pending financial inputs', tone: 'neutral', statusLabel: 'Insufficient inputs' };
+  }
+  if (metric.status === 'INVALID_INPUTS') {
+    return { valueText: 'Invalid inputs', tone: 'risk', statusLabel: 'Invalid inputs' };
+  }
+  if (metric.status === 'NOT_APPLICABLE') {
+    return { valueText: 'Not applicable', tone: 'neutral', statusLabel: 'Not applicable' };
+  }
+  if (metric.value === null || metric.value === undefined || metric.value === '') {
+    return { valueText: 'Pending financial inputs', tone: 'neutral', statusLabel: 'Unavailable' };
+  }
+  const num = Number(metric.value);
+  if (metric.unit === 'INR' && Number.isFinite(num)) {
+    return { valueText: formatINR(num), tone: 'verified', statusLabel: 'Computed' };
+  }
+  if (metric.unit === 'PERCENT') {
+    return { valueText: `${metric.value}%`, tone: 'verified', statusLabel: 'Computed' };
+  }
+  if (metric.unit === 'RATIO') {
+    return { valueText: `${metric.value}x`, tone: 'verified', statusLabel: 'Computed' };
+  }
+  if (metric.unit === 'YEARS') {
+    return { valueText: `${metric.value} yrs`, tone: 'verified', statusLabel: 'Computed' };
+  }
+  return { valueText: String(metric.value), tone: 'verified', statusLabel: 'Computed' };
+}
+
+export function humanizeArrangement(code?: string | null): string {
+  if (!code) return 'Not yet specified';
+  return code
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
