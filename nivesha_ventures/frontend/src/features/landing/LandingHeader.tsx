@@ -192,14 +192,14 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
 
           <button
             type="button"
-            onClick={() => onOpenLogin(selectedRole ?? 'INVESTOR', false)}
+            onClick={() => scrollToLandingSection('request-conversation')}
             className="nv-landing-focus nv-landing-signin-btn"
           >
             Sign in
           </button>
           <button
             type="button"
-            onClick={() => scrollToLandingSection('request-conversation')}
+            onClick={() => onOpenLogin(selectedRole ?? 'FOUNDER', true)}
             className="nv-landing-focus nv-landing-join-btn nv-btn-secondary-rise"
           >
             <span className="nv-btn-rise-label">Join</span>
@@ -324,17 +324,17 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
           <div className="nv-landing-drawer-actions">
             <button
               type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenLogin(selectedRole ?? 'INVESTOR', false);
-              }}
+              onClick={() => scrollToLandingSection('request-conversation')}
               className="nv-landing-focus nv-landing-drawer-signin"
             >
               Sign in
             </button>
             <button
               type="button"
-              onClick={() => scrollToLandingSection('request-conversation')}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenLogin(selectedRole ?? 'FOUNDER', true);
+              }}
               className="nv-landing-focus nv-landing-drawer-join"
             >
               Join &rarr;
