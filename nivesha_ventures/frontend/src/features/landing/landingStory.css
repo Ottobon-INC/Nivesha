@@ -1,0 +1,111 @@
+/* Corridor lines and "Play the story" control. Desktop film only. Loaded last. */
+
+/* 1. CORRIDOR LINES: film titles in the lower third, driven by the scroll position */
+.nv-corridor-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.nv-corridor-line {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  height: 58vh;
+  margin: 0;
+  padding: 0 24px 15vh;
+  text-align: center;
+  font-family: var(--nv-serif);
+  font-weight: 500;
+  font-size: clamp(28px, 2.6vw, 46px);
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+  color: #f7f2e8;
+  text-shadow: 0 1px 14px rgba(4, 9, 18, 0.6);
+  background: linear-gradient(
+    180deg,
+    rgba(7, 13, 25, 0) 0%,
+    rgba(7, 13, 25, 0.58) 48%,
+    rgba(7, 13, 25, 0.8) 78%,
+    rgba(7, 13, 25, 0.88) 100%
+  );
+}
+
+.nv-corridor-line em {
+  color: #ecd3a0;
+}
+
+/* 2. PLAY THE STORY */
+.nv-autoplay {
+  position: fixed;
+  z-index: 46;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #f3f0e9;
+  background-color: rgba(8, 15, 28, 0.82);
+  border: 1px solid rgba(217, 181, 116, 0.55);
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    border-color 260ms ease,
+    background-color 260ms ease,
+    box-shadow 260ms ease;
+}
+
+.nv-autoplay svg {
+  flex: none;
+  color: #ecd3a0;
+}
+
+.nv-autoplay.is-pill {
+  left: 50%;
+  bottom: 52px;
+  height: 44px;
+  padding: 0 20px;
+  transform: translateX(-50%);
+  font-family: var(--nv-sans);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+/* Above the chapter dots, clear of every card and industry label */
+.nv-autoplay.is-round {
+  right: 6px;
+  top: calc(50% - 166px);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+.nv-autoplay:focus-visible {
+  outline: 2px solid #ecd3a0;
+  outline-offset: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nv-autoplay:hover {
+    border-color: #ecd3a0;
+    background-color: rgba(16, 26, 44, 0.92);
+    box-shadow: 0 0 22px rgba(217, 181, 116, 0.32);
+  }
+}
+
+/* The page is already moving by itself: no "Keep scrolling" */
+.nv-landing-cinematic.is-autoplaying .nv-idle-scroll-cue {
+  display: none;
+}
+
+/* Industries card: room for its full text, and a quiet gold scrollbar only on very short screens */
+.nv-landing-cinematic .nv-story-stage.is-scrub .nv-industries-overlay .nv-industries-card {
+  max-height: calc(28vh + 6px);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217, 181, 116, 0.45) transparent;
+}

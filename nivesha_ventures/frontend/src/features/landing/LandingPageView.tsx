@@ -8,6 +8,7 @@ import { ChapterRail, type ChapterId } from './components/ChapterRail';
 import { CinematicAtmosphere } from './components/CinematicAtmosphere';
 import { EditorialHeading, RoleFlipBlock } from './components/MotionText';
 import { StarBorder } from './components/StarBorder';
+import { StoryAutoplay, type AutoplayStop } from './components/StoryAutoplay';
 import { EMPTY_CONTACT_DRAFT, type ContactDraft } from './contactRequest';
 import {
   clamp,
@@ -41,6 +42,7 @@ import './LandingPageView.css';
 import './landingPremium.css';
 import './landingMotionGraphics.css';
 import './landingTextMotion.css';
+import './landingStory.css';
 
 interface LandingPageViewProps {
   ventures: VentureCard[];
@@ -234,6 +236,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       ? { w: window.innerWidth, h: window.innerHeight }
       : { w: 1440, h: 900 }
   );
+  const [isAutoplaying, setIsAutoplaying] = useState<boolean>(false);
   const [storyState, setStoryState] = useState<{
     segmentIndex: number;
     localFrame: number;
@@ -618,6 +621,17 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     : 1;
   const heroHidden =
     isDesktopScrub && (storyState.segmentIndex > 0 || storyState.localFrame >= 26);
+
+  // Lines in the empty corridor between the hero and the conversation (global frames 1 to 213)
+  const corridorFrame = isDesktopScrub
+    ? storyState.segmentIndex === 0
+      ? storyState.localFrame
+      : storyState.segmentIndex === 1
+        ? 121 + storyState.localFrame
+        : 0
+    : 0;
+  const corridorOpacity = (start: number, end: number) =>
+    clamp(Math.min((corridorFrame - start) / 12, (end - corridorFrame) / 12), 0, 1);
 
   const openingVisible = !isDesktopScrub
     ? true
@@ -1311,6 +1325,30 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     },
     [useMobilePortraitCinema, isDesktopScrub, selectedRole, useBookStageOverlay, closingBookVisible, jumpToTarget]
   );
+
+  const getAutoplayStops = useCallback((): AutoplayStop[] => {
+    glideCancelRef.current?.();
+    const track = storyTrackRef.current;
+    if (!track || !desktopWaypoints) return [];
+    const trackTop = window.scrollY + track.getBoundingClientRect().top;
+    const scrollable = Math.max(0, track.offsetHeight - window.innerHeight);
+    const at = (progress: number, hold: number): AutoplayStop => ({
+      y: trackTop + Math.round(scrollable * progress),
+      hold,
+    });
+    const frame = (globalFrame: number, hold: number) =>
+      at(findProgressForGlobalFrame(globalFrame, desktopWaypoints), hold);
+    const hasRole = selectedRole !== null;
+    return [
+      frame(62, 2200),
+      frame(136, 3600),
+      frame(228, 7000),
+      hasRole ? frame(340, 10000) : at(0.37, 8000),
+      hasRole ? frame(508, 7000) : at(0.5, 7000),
+      frame(hasRole ? 587 : 321, 8000),
+      at(1, 0),
+    ];
+  }, [desktopWaypoints, selectedRole]);
 
   const handleSelectChapter = useCallback(
     (chapterId: ChapterId) => {
@@ -2059,7 +2097,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   return (
     <div
       ref={landingRootRef}
-      className={`nv-landing-cinematic ${!useMobilePortraitCinema && isMobileBand ? 'is-mobile-band' : ''} ${!useMobilePortraitCinema && mobileBandReleased ? 'is-mobile-band-released' : ''} ${useMobilePortraitCinema ? 'is-mobile-portrait-cinema' : ''} ${isPointerNav ? 'is-pointer-nav' : ''} ${selectedRole ? 'has-role-bar' : ''} ${isIntro ? 'is-intro' : ''}`.trim()}
+      className={`nv-landing-cinematic ${!useMobilePortraitCinema && isMobileBand ? 'is-mobile-band' : ''} ${!useMobilePortraitCinema && mobileBandReleased ? 'is-mobile-band-released' : ''} ${useMobilePortraitCinema ? 'is-mobile-portrait-cinema' : ''} ${isPointerNav ? 'is-pointer-nav' : ''} ${selectedRole ? 'has-role-bar' : ''} ${isIntro ? 'is-intro' : ''} ${isAutoplaying ? 'is-autoplaying' : ''}`.trim()}
     >
       {/* Narrow-screen (< 1180px) fixed gold scroll progress line (hidden when portrait cinema provides its own) */}
       {!useMobilePortraitCinema && (
@@ -2166,6 +2204,16 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             aria-hidden={heroHidden}
           >
             {heroInner(true)}
+          </div>
+
+          <div className="nv-corridor-lines">
+            <p className="nv-corridor-line" style={{ opacity: corridorOpacity(32, 94) }}>
+              <span>{LANDING_HERO_COPY.corridorFirst}</span>
+            </p>
+            <p className="nv-corridor-line" style={{ opacity: corridorOpacity(100, 174) }}>
+              <span>{LANDING_HERO_COPY.corridorSecond}</span>
+              <em>{LANDING_HERO_COPY.corridorThird}</em>
+            </p>
           </div>
 
           <div
@@ -2393,6 +2441,17 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             investorRoleRef={formInvestorBtnRef}
           />
         </section>
+      )}
+
+      {isDesktopScrub && useBookStageOverlay && !reducedMotion && (
+        <StoryAutoplay
+          getStops={getAutoplayStops}
+          isHero={!heroHidden}
+          isHidden={closingBookVisible}
+          playLabel={LANDING_HERO_COPY.playStory}
+          pauseLabel={LANDING_HERO_COPY.pauseStory}
+          onPlayingChange={setIsAutoplaying}
+        />
       )}
 
       {/* Idle scroll hint (never rendered in static mode, decorative only) */}
