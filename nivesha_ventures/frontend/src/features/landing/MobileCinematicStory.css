@@ -213,8 +213,8 @@
   margin: 0;
   font-family: var(--nv-mob-serif);
   font-weight: 500;
-  font-size: clamp(32px, 8.6vw, 42px);
-  line-height: 1.05;
+  font-size: clamp(27px, 7.3vw, 38px);
+  line-height: 1.06;
   letter-spacing: -0.02em;
   color: var(--nv-mob-ivory);
 }
@@ -230,18 +230,18 @@
 }
 
 .nv-mob-hero-subhead {
-  margin: 12px auto 0;
+  margin: 8px auto 0;
   font-family: var(--nv-mob-serif);
-  font-size: clamp(16px, 4.3vw, 19px);
+  font-size: clamp(14.5px, 3.8vw, 18px);
   line-height: 1.3;
   color: var(--nv-mob-ivory);
 }
 
 .nv-mob-hero-method {
-  margin: 8px auto 0;
-  max-width: 36ch;
-  font-size: clamp(13px, 3.4vw, 14.5px);
-  line-height: 1.44;
+  margin: 6px auto 0;
+  max-width: 40ch;
+  font-size: clamp(12.5px, 3.2vw, 14.5px);
+  line-height: 1.4;
   color: rgba(243, 240, 233, 0.92);
 }
 
@@ -973,5 +973,161 @@ body.nv-mob-form-in-view button[data-assistant-launcher] {
   .nv-mob-book-parchment,
   .nv-mob-shared-bottom-blend {
     transition: none !important;
+  }
+}
+
+/* With the Founder / Investor bar on, the hero text moves up so it stays in the navy, clear of the arches */
+.nv-mob-root.has-role-bar:not(.is-landscape) .nv-mob-scene-hero {
+  padding-top: calc(var(--nv-mob-top) + 6px);
+}
+
+/* ── Visitor polish ── */
+
+/* The arrow moves the way the thumb moves */
+.nv-mob-swipe-arrow {
+  display: inline-block;
+  font-size: 14px;
+  animation: nv-mob-swipe 1.8s ease-in-out infinite;
+}
+
+@keyframes nv-mob-swipe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: translate3d(0, 3px, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+/* The form rises while the page is still settling, instead of after a full screen of blank paper */
+.nv-mob-root:not(.is-still-mode) .nv-mob-book-section {
+  margin-top: -60svh;
+}
+
+/* No single word left alone on the last line */
+.nv-mob-hero-subhead,
+.nv-mob-hero-method,
+.nv-mob-heading-sm {
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-mob-swipe-arrow {
+    animation: none;
+  }
+}
+
+/* ── Play the story, phone ── */
+.nv-mob-root .nv-autoplay.is-pill {
+  bottom: calc(112px + env(safe-area-inset-bottom));
+  z-index: 70;
+  height: 42px;
+}
+
+/* In the header, left of Menu: clear of every heading, step and form field */
+.nv-mob-root .nv-autoplay.is-round {
+  top: 9px;
+  right: 108px;
+  z-index: 130;
+  width: 38px;
+  height: 38px;
+}
+
+.nv-mob-root .nv-autoplay {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The picture breathes slowly while the story plays, so a reading pause never looks frozen. Text stays locked. */
+.nv-mob-canvas {
+  transform-origin: 50% 46%;
+  transition: transform 1.4s ease-out;
+}
+
+.nv-mob-root.is-playing .nv-mob-canvas {
+  transition: transform 12s ease-in-out;
+}
+
+.nv-mob-root.is-playing.is-breath-in .nv-mob-canvas {
+  transform: scale(1.055);
+}
+
+/* Short phones: room under the header, and after a role is chosen the short hero keeps only its two main lines */
+@media (max-height: 700px) and (orientation: portrait) {
+  .nv-mob-root:not(.has-role-bar) .nv-mob-scene-hero {
+    padding-top: calc(var(--nv-mob-top) + 10px);
+  }
+
+  .nv-mob-root.has-role-bar .nv-mob-hero-method {
+    display: none;
+  }
+
+  .nv-mob-root .nv-autoplay.is-pill {
+    bottom: calc(104px + env(safe-area-inset-bottom));
+    height: 40px;
+  }
+}
+
+/* ── Seen on a real phone ── */
+
+/* No single words left alone on a last line */
+.nv-mob-opening-body,
+.nv-mob-fixed-bottom-caption p {
+  text-wrap: pretty;
+}
+
+/* The page already leaves room for the header: arrive with the fields in view, not a blank band */
+.nv-mob-book-section {
+  scroll-margin-top: 0;
+}
+
+/* The moving shine reads as a stain on a small light button */
+.nv-mob-root .nv-mob-sticky-cta-btn::after {
+  display: none;
+}
+
+/* Browser bars take height on most phones: all four industries on one line leave room for the faces */
+@media (max-height: 800px) and (orientation: portrait) and (max-width: 767px) {
+  .nv-mob-arch-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .nv-mob-arch-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nv-landing-cinematic .nv-mob-arch-tab {
+    flex: 1 0 auto;
+    min-height: 34px;
+    padding: 2px 3px;
+    font-size: 11px;
+    letter-spacing: -0.015em;
+    text-align: center;
+    justify-content: center;
+    white-space: nowrap;
+  }
+}
+
+/* Medium-height screens with the role bar: a little tighter, so the last hero line stays off the pillars */
+@media (max-height: 780px) and (orientation: portrait) and (max-width: 767px) {
+  .nv-mob-root.has-role-bar .nv-mob-hero-headline {
+    font-size: clamp(26px, 6.8vw, 28px);
+  }
+
+  .nv-mob-root.has-role-bar .nv-mob-hero-subhead {
+    margin-top: 5px;
+    line-height: 1.22;
+  }
+
+  .nv-mob-root.has-role-bar .nv-mob-hero-method {
+    margin-top: 4px;
+    line-height: 1.3;
   }
 }
