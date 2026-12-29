@@ -3,12 +3,12 @@ import { formatINR } from '../../../../shared/formatters';
 import { CALCULATED_METRIC_CATALOG, formatCalculatedMetricDisplay } from '../../../../shared/ventureDisplayHelpers';
 import type { ReturnsAndDownsideData, UniversalSectionEnvelope } from '../universalTypes';
 import { SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { isUsefulMetric } from './universalDisplayUtils';
 
 interface ReturnsAndDownsideSectionProps {
   section: UniversalSectionEnvelope<ReturnsAndDownsideData>;
   selectedCapital: number | null;
   calculationEnabled?: boolean;
-  legacyBenchmarkMultiplier?: string | null;
 }
 
 const RETURN_METRIC_KEYS = new Set(['roi_pct', 'irr_xirr_pct', 'payback_period_years', 'npv_inr']);
@@ -17,7 +17,6 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
   section,
   selectedCapital,
   calculationEnabled = false,
-  legacyBenchmarkMultiplier,
 }) => {
   if (section.status === 'not_applicable') return null;
 
@@ -25,20 +24,20 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
   const activeCapitalLabel =
     calculationEnabled && selectedCapital !== null ? formatINR(selectedCapital) : null;
   const metricEntries = CALCULATED_METRIC_CATALOG.filter(
-    (m) => RETURN_METRIC_KEYS.has(m.key) && data.calculatedReturnMetrics[m.key]
+    (m) => RETURN_METRIC_KEYS.has(m.key) && isUsefulMetric(data.calculatedReturnMetrics[m.key])
   );
 
   return (
     <section id="sec-recovery" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Return Projections & Downside"
+          kicker="Returns"
           title={
             activeCapitalLabel
-              ? `Recovery Context & Downside Risk on ${activeCapitalLabel}`
-              : 'Recovery Context & Downside Risk'
+              ? `What could happen to ${activeCapitalLabel}`
+              : 'What could happen to your money'
           }
-          subtitle="All return figures are analytical projections or historical references — never guaranteed outcomes."
+          subtitle="These are projections, never guaranteed."
           status={status}
           provenance={provenance}
         />
@@ -49,20 +48,7 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
             note="Downside sensitivity and return projections unlock after connection approval."
           />
         ) : status === 'missing' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <SectionStatusCard status="missing" />
-            {legacyBenchmarkMultiplier && (
-              <div className="nv-univ-card mist">
-                <div className="nv-univ-card-title">
-                  <span>Founder-reported legacy snapshot</span>
-                  <span className="nv-status-pill partial">Historical Reference Only</span>
-                </div>
-                <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
-                  Comparable peer benchmark noted by founder: <strong>{legacyBenchmarkMultiplier}</strong>. This is not a projected return for this venture.
-                </p>
-              </div>
-            )}
-          </div>
+          <SectionStatusCard status="missing" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {metricEntries.length > 0 && (
@@ -72,7 +58,7 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
                   return (
                     <div key={item.key} className="nv-univ-card mist">
                       <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-subtle)' }}>
-                        {item.code} · {item.label}
+                        {item.label}
                       </div>
                       <div style={{ fontSize: '17px', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>
                         {disp.valueText}
@@ -88,18 +74,18 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
 
             <div className="nv-univ-grid-2">
               <div className="nv-outcome-panel ok">
-                <strong className="nv-out-heading">Declared Return Basis & Sources</strong>
+                <strong className="nv-out-heading">Where returns would come from</strong>
                 <p className="nv-out-desc">
-                  {data.returnAssumptions || 'Return assumptions follow signed participation terms without guaranteed yield.'}
+                  {data.returnAssumptions || 'The founder has not explained this yet. Nothing is guaranteed.'}
                 </p>
                 {data.payoutFrequency && (
                   <div style={{ fontSize: '12px', color: '#14532d', marginTop: '6px' }}>
-                    <strong>Payout Cadence:</strong> {data.payoutFrequency}
+                    <strong>How often you are paid:</strong> {data.payoutFrequency}
                   </div>
                 )}
                 {data.expectedPaymentSources.length > 0 && (
                   <div style={{ fontSize: '12px', color: '#166534', marginTop: '6px' }}>
-                    <strong>Payment Sources:</strong> {data.expectedPaymentSources.join(' · ')}
+                    <strong>Paid from:</strong> {data.expectedPaymentSources.join(' · ')}
                   </div>
                 )}
               </div>
@@ -107,8 +93,8 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
               <div className="nv-outcome-panel loss">
                 <strong className="nv-out-heading">
                   {activeCapitalLabel
-                    ? `Downside & Capital Loss Risk (${activeCapitalLabel})`
-                    : 'Downside & Capital Loss Risk'}
+                    ? `If things go wrong (${activeCapitalLabel})`
+                    : 'If things go wrong'}
                 </strong>
                 {data.downsideRedacted ? (
                   <p className="nv-out-desc">

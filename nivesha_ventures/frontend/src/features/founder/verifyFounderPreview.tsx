@@ -250,13 +250,13 @@ const sourceVenture = makePreviewTestVenture();
   );
   const plain = unescapeHtml(html);
 
-  assert(plain.includes('Preview Mode · Pre-Consent Investor View'), 'PRE_CONSENT banner label missing');
+  assert(plain.includes('Preview Mode · Investor, before approval'), 'PRE_CONSENT banner label missing');
   assert(!plain.includes('Simulated Preview'), 'PRE_CONSENT must not display Simulated Preview');
   assert(!plain.includes('Selected:'), 'Disabled My Money must not show Selected: amount pill');
   assert(plain.includes('Sharing disabled in preview'), 'PRE_CONSENT Share button label disabled');
   assert(extractButtonHtml(html, 'Sharing disabled in preview').includes('disabled=""'), 'PRE_CONSENT Share button disabled attr');
   assert(plain.includes('Disabled in Preview Mode'), 'PRE_CONSENT Connect panel disabled badge');
-  assert(extractButtonHtml(html, 'Send Clarification Question').includes('disabled=""'), 'PRE_CONSENT connection request disabled');
+  assert(extractButtonHtml(html, 'Send Question').includes('disabled=""'), 'PRE_CONSENT connection request disabled');
   assert(extractButtonHtml(html, 'Book 15-Min Call').includes('disabled=""'), 'PRE_CONSENT call booking disabled');
   assert(html.includes('<textarea') && html.slice(html.indexOf('<textarea'), html.indexOf('</textarea>')).includes('disabled=""'), 'PRE_CONSENT composer textarea disabled');
 
@@ -295,7 +295,7 @@ const sourceVenture = makePreviewTestVenture();
   );
   const plain = unescapeHtml(html);
 
-  assert(plain.includes('Simulated Preview · Post-Consent Investor View'), 'POST_CONSENT simulated banner label missing');
+  assert(plain.includes('Simulated Preview · Investor, after approval'), 'POST_CONSENT simulated banner label missing');
   assert(extractButtonHtml(html, 'Sharing disabled in preview').includes('disabled=""'), 'POST_CONSENT Share disabled');
   assert(extractButtonHtml(html, 'Send Question &amp; Open Chat').includes('disabled=""'), 'POST_CONSENT Send Question disabled');
   assert(extractButtonHtml(html, 'Open Direct Chat').includes('disabled=""'), 'POST_CONSENT Direct Chat disabled');
@@ -335,12 +335,12 @@ const sourceVenture = makePreviewTestVenture();
   );
   const plain = unescapeHtml(html);
 
-  assert(plain.includes('Preview Mode · Founder Full View'), 'FOUNDER_FULL banner label missing');
+  assert(plain.includes('Preview Mode · Founder view'), 'FOUNDER_FULL banner label missing');
   assert(!plain.includes('Simulated Preview'), 'FOUNDER_FULL must not show Simulated Preview');
   assert(extractButtonHtml(html, 'Sharing disabled in preview').includes('disabled=""'), 'FOUNDER_FULL Share stays disabled');
-  assert(extractButtonHtml(html, 'Send Clarification Question').includes('disabled=""'), 'FOUNDER_FULL connection request stays disabled');
+  assert(extractButtonHtml(html, 'Send Question').includes('disabled=""'), 'FOUNDER_FULL connection request stays disabled');
   assert(extractButtonHtml(html, 'Book 15-Min Call').includes('disabled=""'), 'FOUNDER_FULL call booking stays disabled');
-  assert(plain.includes('Founder Ownership: 78%'), 'FOUNDER_FULL displays own Founder Ownership percentage');
+  assert(plain.includes('Founder owns: 78%'), 'FOUNDER_FULL displays own Founder Ownership percentage');
   assert(plain.includes('POST_CONSENT_DISTRIBUTION_LOG_T2B01'), 'FOUNDER_FULL displays Founder POST_CONSENT evidence claim');
   assert(plain.includes('POST_CONSENT_LITIGATION_DETAIL_T2B01'), 'FOUNDER_FULL displays own litigation disclosure');
   assert(fullVenture.custom_answers?.entity_metadata?.cin_llpin === 'U92100TG2020PTC888888', 'FOUNDER_FULL preserves Founder CIN');
@@ -368,7 +368,7 @@ const sourceVenture = makePreviewTestVenture();
   assert(!normalPlain.includes('nv-univ-preview-banner') && !normalPlain.includes('Preview Mode ·'), 'Normal Investor PDP must not render preview banner');
   assert(!normalPlain.includes('Sharing disabled in preview'), 'Normal Investor PDP enables Share button');
   assert(!extractButtonHtml(normalHtml, 'Share').includes('disabled=""'), 'Normal Share button is clickable');
-  assert(!extractButtonHtml(normalHtml, 'Send Clarification Question').includes('disabled=""'), 'Normal Investor enquiry button is clickable');
+  assert(!extractButtonHtml(normalHtml, 'Send Question').includes('disabled=""'), 'Normal Investor enquiry button is clickable');
   assert(!extractButtonHtml(normalHtml, 'Book 15-Min Call').includes('disabled=""'), 'Normal Investor call booking button is clickable');
 }
 

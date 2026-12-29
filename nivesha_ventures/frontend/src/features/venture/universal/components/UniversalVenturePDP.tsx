@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { InvestorMandate, MatchCase, User, UserRole, VentureDetail } from '../../../../shared/types';
+import { hasReadiness, hasReturns, listStillToCome, listUpfrontWarnings } from '../pageOutline';
 import { buildUniversalVentureModel } from '../universalVentureModel';
 import { BusinessPerformanceSection } from './BusinessPerformanceSection';
 import { BusinessReadinessSection } from './BusinessReadinessSection';
@@ -13,12 +14,14 @@ import { MarketAndGrowthSection } from './MarketAndGrowthSection';
 import { MyMoneySection } from './MyMoneySection';
 import { SharedDocumentsSection } from './SharedDocumentsSection';
 import { ReturnsAndDownsideSection } from './ReturnsAndDownsideSection';
+import { RisksSection } from './RisksSection';
 import { RevenueEcosystemSection } from './RevenueEcosystemSection';
 import { TrustEvidenceRisksSection } from './TrustEvidenceRisksSection';
 import { UniversalChapterNavigation } from './UniversalChapterNavigation';
 import { UniversalWalkthrough } from './UniversalWalkthrough';
 import { UseOfFundsSection } from './UseOfFundsSection';
 import { VentureOverviewSection } from './VentureOverviewSection';
+import { scrollToSection } from './universalDisplayUtils';
 import '../../VenturePDPView.css';
 import './UniversalVenturePDP.css';
 import { getFounderDisplay, isFounderVisible } from '../../../../shared/founderIdentity';
@@ -43,10 +46,28 @@ export interface UniversalVenturePDPProps {
 }
 
 const PREVIEW_AUDIENCE_LABELS: Record<PreviewAudience, string> = {
-  INVESTOR_PRE_CONSENT: 'Pre-Consent Investor View',
-  INVESTOR_POST_CONSENT: 'Post-Consent Investor View',
-  FOUNDER_FULL: 'Founder Full View',
+  INVESTOR_PRE_CONSENT: 'Investor, before approval',
+  INVESTOR_POST_CONSENT: 'Investor, after approval',
+  FOUNDER_FULL: 'Founder view',
 };
+
+interface MoreDetailsProps {
+  title: string;
+  show: boolean;
+  children: React.ReactNode;
+}
+
+/** Longer detail, folded until the reader asks for it. */
+const MoreDetails: React.FC<MoreDetailsProps> = ({ title, show, children }) =>
+  show ? (
+    <details className="nv-more">
+      <summary>
+        <span className="nv-more-title">{title}</span>
+        <span className="nv-more-action">Show details</span>
+      </summary>
+      {children}
+    </details>
+  ) : null;
 
 export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = (props) => (
   <UniversalVenturePDPInner key={props.venture.id} {...props} />
@@ -127,15 +148,14 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
     }
   };
 
-  const jumpToMyMoney = () => {
-    const el = document.getElementById('sec-ticket');
-    if (el) {
-      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-    }
-  };
-
   const s = model.sections;
+  const showReturns = hasReturns(s.returnsAndDownside);
+  const showReturnDetails =
+    showReturns || s.followYourMoney.status !== 'missing' || s.investorRightsAndExit.status !== 'missing';
+  const showUseOfFunds =
+    s.useOfFunds.status !== 'missing' ||
+    s.useOfFunds.data.partialFundingStrategy.redacted ||
+    s.useOfFunds.data.deploymentMilestones.redacted;
 
   return (
     <div className="nv-univ-page" onErrorCapture={handleLoadError}>
@@ -145,7 +165,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
             {isPreviewSimulation ? 'Simulated Preview' : 'Preview Mode'} · {PREVIEW_AUDIENCE_LABELS[previewAudience]}
           </span>
           <span>
-            Interactive investor actions (enquiry, direct chat, call booking) are disabled in preview mode and do not trigger API mutations or consent changes.
+            You are looking at a preview. Asking, chatting and booking are switched off.
           </span>
         </div>
       )}
@@ -170,128 +190,142 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
       />
 
       <main>
-        {/* Chapter 1 · Overview (Sections 1–4) */}
-        <VentureOverviewSection
-          section={s.ventureOverview}
-          capitalSection={s.capitalComposition}
-          myMoneySection={s.interactiveMyMoney}
-          founderName={getFounderDisplay(venture).name}
-          founderTitle={getFounderDisplay(venture).title}
-          founderIdentityWithheld={!isFounderVisible(venture)}
-          declaredTotalBudgetINR={declaredTotalBudgetINR}
-          onOpenWalkthrough={() => setWalkthroughOpen(true)}
-          onJumpToMyMoney={jumpToMyMoney}
-        />
+        <div id="part-overview">
+          <VentureOverviewSection
+            section={s.ventureOverview}
+            capitalSection={s.capitalComposition}
+            myMoneySection={s.interactiveMyMoney}
+            founderName={getFounderDisplay(venture).name}
+            founderTitle={getFounderDisplay(venture).title}
+            founderIdentityWithheld={!isFounderVisible(venture)}
+            declaredTotalBudgetINR={declaredTotalBudgetINR}
+            onOpenWalkthrough={() => setWalkthroughOpen(true)}
+            onJumpToMyMoney={() => scrollToSection('sec-ticket')}
+          />
+          <InvestorCompatibilitySection
+            section={s.investorCompatibility}
+            mandate={mandate}
+            loadingMatch={loadingMatch}
+            listedElsewhere={s.trustEvidenceAndRisks.data.missingInformation}
+          />
+        </div>
 
-        <InvestorCompatibilitySection
-          section={s.investorCompatibility}
-          mandate={mandate}
-          loadingMatch={loadingMatch}
-        />
+        <div id="part-return">
+          <MyMoneySection
+            section={s.interactiveMyMoney}
+            selectedUnits={syncedUnits}
+            selectedAmountINR={syncedCapital}
+            onSelectUnits={(u) => {
+              setSelectedUnits(u);
+              if (myMoney.bounds.unitPriceINR) {
+                setSelectedAmountINR(u * myMoney.bounds.unitPriceINR);
+              }
+            }}
+            onSelectAmountINR={setSelectedAmountINR}
+          />
+          <MoreDetails title="Payouts, your rights and how you exit" show={showReturnDetails}>
+            {s.followYourMoney.status !== 'missing' && (
+              <FollowYourMoneySection section={s.followYourMoney} />
+            )}
+            {showReturns && (
+              <ReturnsAndDownsideSection
+                section={s.returnsAndDownside}
+                selectedCapital={syncedCapital}
+                calculationEnabled={myMoney.calculationEnabled}
+              />
+            )}
+            {s.investorRightsAndExit.status !== 'missing' && (
+              <InvestorRightsAndExitSection section={s.investorRightsAndExit} />
+            )}
+          </MoreDetails>
+        </div>
 
-        <BusinessPerformanceSection section={s.businessPerformance} />
+        <div id="part-risks">
+          <RisksSection
+            section={s.trustEvidenceAndRisks}
+            warnings={listUpfrontWarnings(s)}
+            stillToCome={listStillToCome(s)}
+          />
+        </div>
 
-        <MarketAndGrowthSection
-          section={s.marketAndGrowth}
-          legacyBenchmarkMultiplier={legacyBenchmarkMultiplier}
-        />
+        <div id="part-checks">
+          <TrustEvidenceRisksSection section={s.trustEvidenceAndRisks} />
+          <SharedDocumentsSection
+            pitchDeckUrl={venture.pitch_deck_url}
+            videoUrl={venture.video_url}
+            isPreviewMode={isPreviewMode}
+          />
+          <MoreDetails title="Permits and steps so far" show={hasReadiness(s.businessReadiness)}>
+            <BusinessReadinessSection section={s.businessReadiness} />
+          </MoreDetails>
+        </div>
 
-        {/* Chapter 2 · My Money (Sections 5–8) */}
-        <CapitalCompositionSection
-          section={s.capitalComposition}
-          declaredTotalBudgetINR={declaredTotalBudgetINR}
-        />
+        <div id="part-numbers">
+          {s.businessPerformance.status !== 'missing' && (
+            <BusinessPerformanceSection section={s.businessPerformance} />
+          )}
+          {showUseOfFunds && (
+            <UseOfFundsSection
+              section={s.useOfFunds}
+              capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
+              gallery={s.ventureOverview.data.gallery}
+            />
+          )}
+          <MoreDetails title="Funding round, market and income" show>
+            <CapitalCompositionSection
+              section={s.capitalComposition}
+              declaredTotalBudgetINR={declaredTotalBudgetINR}
+            />
+            {s.marketAndGrowth.status !== 'missing' && (
+              <MarketAndGrowthSection
+                section={s.marketAndGrowth}
+                legacyBenchmarkMultiplier={legacyBenchmarkMultiplier}
+              />
+            )}
+            {s.revenueEcosystem.status !== 'missing' && (
+              <RevenueEcosystemSection
+                section={s.revenueEcosystem}
+                companyName={venture.company_name}
+                stage={venture.stage}
+                gallery={s.ventureOverview.data.gallery}
+              />
+            )}
+          </MoreDetails>
+        </div>
 
-        <UseOfFundsSection
-          section={s.useOfFunds}
-          capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
-          gallery={s.ventureOverview.data.gallery}
-        />
+        <div id="part-team">
+          <FounderAndTeamSection
+            section={s.founderAndTeam}
+            companyName={venture.company_name}
+          />
+        </div>
 
-        <MyMoneySection
-          section={s.interactiveMyMoney}
-          selectedUnits={syncedUnits}
-          selectedAmountINR={syncedCapital}
-          onSelectUnits={(u) => {
-            setSelectedUnits(u);
-            if (myMoney.bounds.unitPriceINR) {
-              setSelectedAmountINR(u * myMoney.bounds.unitPriceINR);
-            }
-          }}
-          onSelectAmountINR={setSelectedAmountINR}
-        />
-
-        <FollowYourMoneySection
-          section={s.followYourMoney}
-          selectedCapital={syncedCapital}
-          capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
-          calculationEnabled={myMoney.calculationEnabled}
-        />
-
-        {/* Chapter 3 · Returns (Sections 9–10) */}
-        <RevenueEcosystemSection
-          section={s.revenueEcosystem}
-          companyName={venture.company_name}
-          stage={venture.stage}
-          gallery={s.ventureOverview.data.gallery}
-        />
-
-        <ReturnsAndDownsideSection
-          section={s.returnsAndDownside}
-          selectedCapital={syncedCapital}
-          calculationEnabled={myMoney.calculationEnabled}
-          legacyBenchmarkMultiplier={legacyBenchmarkMultiplier}
-        />
-
-        {/* Chapter 4 · Trust (Sections 11–14) */}
-        <FounderAndTeamSection
-          section={s.founderAndTeam}
-          companyName={venture.company_name}
-        />
-
-        <BusinessReadinessSection
-          section={s.businessReadiness}
-          gallery={s.ventureOverview.data.gallery}
-        />
-
-        <InvestorRightsAndExitSection section={s.investorRightsAndExit} />
-
-        <TrustEvidenceRisksSection
-          section={s.trustEvidenceAndRisks}
-          calculatedMetrics={venture.calculated_metrics?.metrics}
-        />
-
-        <SharedDocumentsSection
-          pitchDeckUrl={venture.pitch_deck_url}
-          videoUrl={venture.video_url}
-          isPreviewMode={isPreviewMode}
-        />
-
-        {/* Chapter 5 · Connect (Section 15) */}
-        <ConnectWithFounderSection
-          section={s.connectWithFounder}
-          myMoney={myMoney}
-          ventureId={venture.id}
-          companyName={venture.company_name}
-          founderName={isFounderVisible(venture) ? venture.founder_name : 'the Founder'}
-          currentUser={currentUser}
-          selectedUnits={syncedUnits}
-          selectedCapital={syncedCapital}
-          missingInformation={s.trustEvidenceAndRisks.data.missingInformation}
-          diligenceQuestions={venture.diligence_brief?.questions_for_founder}
-          onSelectUnits={(u) => {
-            setSelectedUnits(u);
-            if (myMoney.bounds.unitPriceINR) {
-              setSelectedAmountINR(u * myMoney.bounds.unitPriceINR);
-            }
-          }}
-          onSelectAmountINR={setSelectedAmountINR}
-          onRequestConnection={onRequestConnection}
-          onOpenChat={onOpenChat}
-          onOpenLogin={() => onOpenLogin('INVESTOR', false)}
-          onOpenAppointmentModal={onOpenAppointmentModal}
-          isPreviewMode={isPreviewMode}
-        />
+        <div id="part-ask">
+          <ConnectWithFounderSection
+            section={s.connectWithFounder}
+            myMoney={myMoney}
+            ventureId={venture.id}
+            companyName={venture.company_name}
+            founderName={isFounderVisible(venture) ? venture.founder_name : 'the Founder'}
+            currentUser={currentUser}
+            selectedUnits={syncedUnits}
+            selectedCapital={syncedCapital}
+            missingInformation={s.trustEvidenceAndRisks.data.missingInformation}
+            diligenceQuestions={venture.diligence_brief?.questions_for_founder}
+            onSelectUnits={(u) => {
+              setSelectedUnits(u);
+              if (myMoney.bounds.unitPriceINR) {
+                setSelectedAmountINR(u * myMoney.bounds.unitPriceINR);
+              }
+            }}
+            onSelectAmountINR={setSelectedAmountINR}
+            onRequestConnection={onRequestConnection}
+            onOpenChat={onOpenChat}
+            onOpenLogin={() => onOpenLogin('INVESTOR', false)}
+            onOpenAppointmentModal={onOpenAppointmentModal}
+            isPreviewMode={isPreviewMode}
+          />
+        </div>
       </main>
     </div>
   );

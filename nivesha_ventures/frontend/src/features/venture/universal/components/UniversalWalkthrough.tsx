@@ -51,8 +51,8 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
         title: ov.companyName,
         copy: ov.businessContext || ov.tagLine || model.venture.tag_line,
         metrics: [
-          [ov.stage || 'Undisclosed', 'Current Stage'],
-          [ov.verificationBadge.label, 'Verification Status'],
+          [ov.stage || 'Undisclosed', 'Stage'],
+          [ov.verificationBadge.label, 'Our checks'],
         ],
       });
     }
@@ -62,28 +62,28 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
       const cap = s.capitalComposition.data;
       const mm = s.interactiveMyMoney.data;
       const metrics: Array<[string, string]> = [
-        [cap.externalCapitalTarget.display, 'External Target'],
+        [cap.externalCapitalTarget.display, 'Raising now'],
       ];
       if (mm.calculationEnabled) {
         metrics.push([
           selectedCapital ? formatINR(selectedCapital) : mm.bounds.minINR ? formatINR(mm.bounds.minINR) : 'Declared',
-          'Selected Participation',
+          'Your amount',
         ]);
       } else {
-        metrics.push([mm.disabledReason || 'Pending terms', 'Simulation Status']);
+        metrics.push(['Still to come from the founder', 'Terms']);
       }
       if (mm.ipRightsText) {
         metrics.push([mm.ipRightsText, 'IP Rights']);
       }
       rawScenes.push({
-        label: 'CAPITAL & TERMS',
-        title: `Target: ${cap.externalCapitalTarget.display}`,
+        label: 'MONEY NEEDED',
+        title: `Raising ${cap.externalCapitalTarget.display}`,
         copy:
           cap.totalSecuredDeclared.disclosureState === 'complete'
-            ? `Secured capital declared: ${cap.totalSecuredDeclared.display}. Remaining funding gap: ${cap.remainingFundingGap.display}.`
+            ? `Raised so far: ${cap.totalSecuredDeclared.display}. Still needed: ${cap.remainingFundingGap.display}.`
             : mm.calculationEnabled
-              ? `Interactive simulation active from ${mm.bounds.minINR ? formatINR(mm.bounds.minINR) : 'minimum ticket'}.`
-              : `${mm.disabledReason || 'Simulation pending founder confirmation'}. Secured capital: ${cap.totalSecuredDeclared.display}.`,
+              ? `You can try amounts from ${mm.bounds.minINR ? formatINR(mm.bounds.minINR) : 'the minimum'}.`
+              : 'The founder still has to confirm the detailed terms.',
         metrics,
       });
     }
@@ -92,8 +92,8 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
     if (isSectionUsable(s.useOfFunds.status) && s.useOfFunds.data.allocationItems.length > 0) {
       const uof = s.useOfFunds.data;
       rawScenes.push({
-        label: 'USE OF FUNDS',
-        title: `Capital Allocation (${uof.allocationItems.length} items)`,
+        label: 'USE OF MONEY',
+        title: 'Where the money goes',
         copy: uof.allocationItems.map((it) => `${it.item} (${it.amountDisplay})`).join(' · '),
         metrics: uof.allocationItems.slice(0, 2).map((it) => [it.amountDisplay, it.item]),
       });
@@ -105,14 +105,13 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
       (s.revenueEcosystem.data.plannedChannels.length > 0 || s.revenueEcosystem.data.revenueBreakdown.length > 0)
     ) {
       const re = s.revenueEcosystem.data;
-      const count = re.plannedChannels.length + re.revenueBreakdown.length;
       const summary =
         re.plannedChannels.length > 0
           ? re.plannedChannels.map((c) => `${c.title} (${c.statusLabel})`).join(' · ')
           : re.revenueBreakdown.map((r) => r.name).join(' · ');
       rawScenes.push({
-        label: 'REVENUE ECOSYSTEM',
-        title: `${count} Revenue Stream${count === 1 ? '' : 's'} Disclosed`,
+        label: 'INCOME',
+        title: 'Where the income comes from',
         copy: summary,
         metrics: re.plannedChannels.slice(0, 2).map((c) => [c.statusLabel, c.title]),
       });
@@ -127,14 +126,14 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
         fym.waterfallRecoveryOrder ||
         tr.riskRegister[0]?.description ||
         tr.missingInformation[0] ||
-        'Review material risks and missing documentation before proceeding.';
+        'Read the risks and what is still missing before you decide.';
       rawScenes.push({
-        label: 'PAYOUT & RISKS',
-        title: fym.repaymentConflictNote ? 'Payout Priority Clarification Required' : 'Payout Rules & Material Risks',
+        label: 'RISKS',
+        title: fym.repaymentConflictNote ? 'Payout order needs clearing up' : 'Risks and what is missing',
         copy: riskCopy,
         metrics: [
-          [`${tr.missingInformation.length} item(s)`, 'Missing Disclosures'],
-          [`${tr.diligenceFindings.length} check(s)`, 'Reviewer Findings'],
+          [`${tr.missingInformation.length} item(s)`, 'Still missing'],
+          [`${tr.diligenceFindings.length} check(s)`, 'Our checks'],
         ],
       });
     }
@@ -146,19 +145,19 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
         label: 'NEXT STEP',
         title:
           isFounderVisible(model.venture)
-            ? `Connect with ${model.venture.founder_name}`
-            : 'Connect with the founder',
+            ? `Ask ${model.venture.founder_name}`
+            : 'Ask the founder',
         copy:
           conn.clarificationItems[0]?.question ||
-          'Review open diligence questions or send a clarification enquiry without committing funds.',
+          'Asking a question does not commit you to anything.',
         metrics: [
           [
             s.interactiveMyMoney.data.calculationEnabled && selectedCapital
               ? formatINR(selectedCapital)
-              : 'General enquiry, no amount',
-            'Enquiry Ticket',
+              : 'No amount chosen',
+            'Your amount',
           ],
-          [conn.canMessageDirectly ? 'Direct Chat Ready' : 'Request Introduction', 'Action'],
+          [conn.canMessageDirectly ? 'Chat is open' : 'Send a question', 'Next'],
         ],
       });
     }

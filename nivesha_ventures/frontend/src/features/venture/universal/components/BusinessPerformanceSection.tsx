@@ -3,7 +3,7 @@ import { CALCULATED_METRIC_CATALOG, formatCalculatedMetricDisplay } from '../../
 import type { ResolvedMoneyDisplay } from '../../../../shared/ventureDisplayHelpers';
 import type { BusinessPerformanceData, UniversalSectionEnvelope } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
-import { getRestrictionLabel } from './universalDisplayUtils';
+import { getRestrictionLabel, isUsefulMetric, FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
 
 interface BusinessPerformanceSectionProps {
   section: UniversalSectionEnvelope<BusinessPerformanceData>;
@@ -54,16 +54,17 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
   const { data, status, provenance } = section;
   const pos = data.currentPosition;
   const positionRows = [
-    { label: 'Cash & Equivalents', field: pos.cashAndEquivalents },
-    { label: 'Current Assets', field: pos.currentAssets },
-    { label: 'Current Liabilities', field: pos.currentLiabilities },
-    { label: 'Total Debt', field: pos.totalDebt },
-    { label: 'Shareholders Equity', field: pos.shareholdersEquity },
-    { label: 'Working Capital Req.', field: pos.workingCapitalRequirement },
+    { label: 'Cash in hand', field: pos.cashAndEquivalents },
+    { label: 'Short-term assets', field: pos.currentAssets },
+    { label: 'Payments due soon', field: pos.currentLiabilities },
+    { label: 'Total loans', field: pos.totalDebt },
+    { label: "Owners' equity", field: pos.shareholdersEquity },
+    { label: 'Working money needed', field: pos.workingCapitalRequirement },
   ].filter((r) => r.field.state !== 'missing');
 
+  // Figures that could not be worked out yet are left out instead of filling the page with empty boxes
   const metricEntries = CALCULATED_METRIC_CATALOG.filter(
-    (m) => PERF_METRIC_KEYS.has(m.key) && data.calculatedMetrics[m.key]
+    (m) => PERF_METRIC_KEYS.has(m.key) && isUsefulMetric(data.calculatedMetrics[m.key])
   );
 
   const restrictedNote = data.hasPostConsentDisclosures
@@ -82,9 +83,9 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
     <section id="sec-performance" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Business Performance"
-          title="Financial Track Record & Current Position"
-          subtitle="Historical results, current balance-sheet disclosures, and backend-computed financial metrics."
+          kicker="Business numbers"
+          title="Results so far"
+          subtitle="Past results reported by the founder, and what they mean."
           status={status}
           provenance={provenance}
         />
@@ -102,11 +103,11 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                     <thead>
                       <tr>
                         <th>Period</th>
-                        <th>Classification</th>
+                        <th>Type</th>
                         <th>Revenue</th>
-                        <th>EBITDA</th>
-                        <th>Net Profit</th>
-                        <th>Operating Cash Flow</th>
+                        <th>Operating profit (EBITDA)</th>
+                        <th>Net profit</th>
+                        <th>Cash from operations</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -142,13 +143,12 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
             {data.legacySnapshot && (
               <div className="nv-univ-card mist">
                 <div className="nv-univ-card-title">
-                  <span>{data.legacySnapshot.label}</span>
-                  <span className="nv-status-pill partial">Legacy Snapshot</span>
+                  <span>{FOUNDER_TOLD_US}</span>
                 </div>
                 <div className="nv-univ-kv-list">
                   {data.legacySnapshot.items.map((it) => (
                     <div key={it.label} className="nv-univ-kv-row">
-                      <span className="nv-univ-kv-label">{it.label}</span>
+                      <span className="nv-univ-kv-label">{plainLabel(it.label)}</span>
                       <span className="nv-univ-kv-val">{it.value}</span>
                     </div>
                   ))}
@@ -162,7 +162,7 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
               pos.debtScheduleRedacted) && (
               <div className="nv-univ-card">
                 <div className="nv-univ-card-title">
-                  <span>Current Financial Position{pos.asOfDate ? ` (as of ${pos.asOfDate})` : ''}</span>
+                  <span>Financial position today{pos.asOfDate ? ` (as of ${pos.asOfDate})` : ''}</span>
                 </div>
                 <div className="nv-univ-kv-list">
                   {positionRows.map((row) => (
@@ -182,12 +182,12 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                   ))}
                   {pos.contingentLiabilitiesNote ? (
                     <div className="nv-univ-kv-row">
-                      <span className="nv-univ-kv-label">Contingent Liabilities</span>
+                      <span className="nv-univ-kv-label">Possible future payments</span>
                       <span className="nv-univ-kv-val">
                         {pos.contingentLiabilitiesRedacted ? (
                           <>
                             <LockedValuePill
-                              label={pos.contingentLiabilitiesRestrictedLabel || 'Disclosed post-consent'}
+                              label={pos.contingentLiabilitiesRestrictedLabel || 'Shared after approval'}
                             />
                             <span>{pos.contingentLiabilitiesNote}</span>
                           </>
@@ -199,10 +199,10 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                   ) : (
                     pos.contingentLiabilitiesRedacted && (
                       <div className="nv-univ-kv-row">
-                        <span className="nv-univ-kv-label">Contingent Liabilities</span>
+                        <span className="nv-univ-kv-label">Possible future payments</span>
                         <span className="nv-univ-kv-val">
                           <LockedValuePill
-                            label={pos.contingentLiabilitiesRestrictedLabel || 'Disclosed post-consent'}
+                            label={pos.contingentLiabilitiesRestrictedLabel || 'Shared after approval'}
                           />
                         </span>
                       </div>
@@ -210,10 +210,10 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                   )}
                   {pos.debtScheduleRedacted && (
                     <div className="nv-univ-kv-row">
-                      <span className="nv-univ-kv-label">Scheduled Debt Repayments</span>
+                      <span className="nv-univ-kv-label">Loan repayment schedule</span>
                       <span className="nv-univ-kv-val">
                         <LockedValuePill
-                          label={pos.debtScheduleRestrictedLabel || 'Disclosed post-consent'}
+                          label={pos.debtScheduleRestrictedLabel || 'Shared after approval'}
                         />
                       </span>
                     </div>
@@ -223,6 +223,12 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
             )}
 
             {metricEntries.length > 0 && (
+              <details className="nv-film-accordion">
+                <summary>
+                  <span>Detailed calculations ({metricEntries.length})</span>
+                  <span className="nv-more-action">Show details</span>
+                </summary>
+                <div className="nv-film-acc-body">
               <div className="nv-univ-grid-auto">
                 {metricEntries.map((item) => {
                   const metric = data.calculatedMetrics[item.key];
@@ -231,7 +237,7 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                   return (
                     <div key={item.key} className="nv-univ-card mist">
                       <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-subtle)' }}>
-                        {item.code} · {item.label}
+                        {item.label}
                       </div>
                       <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>
                         {isLocked ? (
@@ -241,12 +247,14 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
                         )}
                       </div>
                       <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                        {disp.statusLabel}
+                        {isLocked ? 'Not shown yet' : disp.statusLabel}
                       </div>
                     </div>
                   );
                 })}
               </div>
+                </div>
+              </details>
             )}
 
             {data.periods.length === 0 && data.hasRestrictedDisclosures && (

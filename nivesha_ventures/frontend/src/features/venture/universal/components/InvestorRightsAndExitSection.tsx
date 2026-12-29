@@ -1,6 +1,7 @@
 import React from 'react';
 import type { InvestorRightsAndExitData, UniversalSectionEnvelope } from '../universalTypes';
 import { SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
 
 interface InvestorRightsAndExitSectionProps {
   section: UniversalSectionEnvelope<InvestorRightsAndExitData>;
@@ -17,9 +18,9 @@ export const InvestorRightsAndExitSection: React.FC<InvestorRightsAndExitSection
     <section id="sec-rights" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Investor Rights & Exit Path"
-          title="Reporting Cadence, Governance Rights & Exit Terms"
-          subtitle="Investor update frequency, dispute resolution, and exit conditions disclosed by the founder."
+          kicker="Your rights"
+          title="Updates, say in decisions, and how you exit"
+          subtitle="As proposed by the founder. Final terms are in the signed agreement."
           status={status}
           provenance={provenance}
         />
@@ -41,13 +42,12 @@ export const InvestorRightsAndExitSection: React.FC<InvestorRightsAndExitSection
           !data.exitConditions.redacted ? (
           <div className="nv-univ-card">
             <div className="nv-univ-card-title">
-              <span>{data.legacySnapshot.label}</span>
-              <span className="nv-status-pill neutral">Unstructured Summary</span>
+              <span>{FOUNDER_TOLD_US}</span>
             </div>
             <div className="nv-univ-kv-list">
               {data.legacySnapshot.items.map((it) => (
                 <div key={it.label} className="nv-univ-kv-row">
-                  <span className="nv-univ-kv-label">{it.label}</span>
+                  <span className="nv-univ-kv-label">{plainLabel(it.label)}</span>
                   <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
                     {it.value}
                   </span>
@@ -115,13 +115,12 @@ export const InvestorRightsAndExitSection: React.FC<InvestorRightsAndExitSection
             {data.legacySnapshot && (
               <div className="nv-univ-card mist">
                 <div className="nv-univ-card-title">
-                  <span>{data.legacySnapshot.label}</span>
-                  <span className="nv-status-pill neutral">Unstructured Summary</span>
+                  <span>{FOUNDER_TOLD_US}</span>
                 </div>
                 <div className="nv-univ-kv-list">
                   {data.legacySnapshot.items.map((it) => (
                     <div key={it.label} className="nv-univ-kv-row">
-                      <span className="nv-univ-kv-label">{it.label}</span>
+                      <span className="nv-univ-kv-label">{plainLabel(it.label)}</span>
                       <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
                         {it.value}
                       </span>

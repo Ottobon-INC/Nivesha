@@ -1,6 +1,7 @@
 import React from 'react';
 import type { MarketAndGrowthData, UniversalSectionEnvelope } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
 
 interface MarketAndGrowthSectionProps {
   section: UniversalSectionEnvelope<MarketAndGrowthData>;
@@ -26,9 +27,9 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
     <section id="sec-market" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Market & Growth Outlook"
-          title="Market Demand, Peers & Growth Assumptions"
-          subtitle="Peer comparables are historical references only; growth scenarios are unverified projections."
+          kicker="Market"
+          title="Demand, competitors and growth plans"
+          subtitle="Growth figures are the founder's projections, not promises."
           status={status}
           provenance={provenance}
         />
@@ -44,8 +45,8 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
             {legacyBenchmarkMultiplier && (
               <div className="nv-univ-card">
                 <div className="nv-univ-card-title">
-                  <span>Founder-reported legacy snapshot</span>
-                  <span className="nv-status-pill partial">Historical Reference Only ≠ Forecast</span>
+                  <span>{FOUNDER_TOLD_US}</span>
+                  <span className="nv-status-pill partial">Not a forecast</span>
                 </div>
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
                   {legacyBenchmarkMultiplier} — cited by founder as historical peer context only, never a projected return.
@@ -58,13 +59,13 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
             {data.legacySnapshot && (
               <div className="nv-univ-card">
                 <div className="nv-univ-card-title">
-                  <span>{data.legacySnapshot.label}</span>
-                  <span className="nv-status-pill partial">Historical Reference Only ≠ Forecast</span>
+                  <span>{FOUNDER_TOLD_US}</span>
+                  <span className="nv-status-pill partial">Not a forecast</span>
                 </div>
                 <div className="nv-univ-kv-list">
                   {data.legacySnapshot.items.map((it) => (
                     <div key={it.label} className="nv-univ-kv-row">
-                      <span className="nv-univ-kv-label">{it.label}</span>
+                      <span className="nv-univ-kv-label">{plainLabel(it.label)}</span>
                       <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
                         {it.value}
                       </span>
@@ -82,7 +83,7 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
                   <div className="nv-univ-kv-list">
                     {data.marketDemand.sam.state === 'available' && (
                       <div className="nv-univ-kv-row">
-                        <span className="nv-univ-kv-label">Estimated Demand (SAM)</span>
+                        <span className="nv-univ-kv-label">Estimated demand</span>
                         <span className="nv-univ-kv-val">
                           <span>{data.marketDemand.sam.displayText}</span>
                           <ProvenanceBadge spec={data.marketDemand.sam.provenance} />
@@ -91,7 +92,7 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
                     )}
                     {data.marketDemand.catchment && (
                       <div className="nv-univ-kv-row">
-                        <span className="nv-univ-kv-label">Catchment</span>
+                        <span className="nv-univ-kv-label">Area served</span>
                         <span className="nv-univ-kv-val">{data.marketDemand.catchment}</span>
                       </div>
                     )}

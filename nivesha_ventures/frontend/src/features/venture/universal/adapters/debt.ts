@@ -109,7 +109,7 @@ export function evaluateDebtParticipation(
     { label: 'Tenure', value: `${tenureMonths} months`, provenance: prov },
     {
       label: 'Repayment Structure',
-      value: rawType ? rawType.replace(/_/g, ' ') : 'Schedule structure not specified',
+      value: rawType ? rawType.replace(/_/g, ' ') : 'Not confirmed yet',
       provenance: prov,
     },
   ];
@@ -228,7 +228,7 @@ export function evaluateDebtParticipation(
   } else {
     summaryLines.push({
       label: 'Schedule Note',
-      value: 'Repayment schedule omitted because repayment structure is unspecified or custom.',
+      value: 'The founder has not confirmed the repayment plan, so no payment dates are shown.',
       provenance: prov,
     });
   }

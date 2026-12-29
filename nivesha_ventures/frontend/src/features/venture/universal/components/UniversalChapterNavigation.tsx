@@ -1,46 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatINR } from '../../../../shared/formatters';
-import type { UniversalChapterKey } from '../universalTypes';
 import { getShareButtonState, runPreviewSafeAction } from '../universalSelection';
+import { scrollToSection } from './universalDisplayUtils';
 
-interface UniversalChapterNavItem {
-  id: UniversalChapterKey;
-  label: string;
-  targetId: string;
-  sectionIds: string[];
-}
-
-const UNIVERSAL_CHAPTERS: UniversalChapterNavItem[] = [
-  {
-    id: 'OVERVIEW',
-    label: 'Overview',
-    targetId: 'sec-overview',
-    sectionIds: ['sec-overview', 'sec-fit', 'sec-performance', 'sec-market'],
-  },
-  {
-    id: 'MY_MONEY',
-    label: 'My Money',
-    targetId: 'sec-funding',
-    sectionIds: ['sec-funding', 'sec-spend', 'sec-ticket', 'sec-money'],
-  },
-  {
-    id: 'RETURNS',
-    label: 'Returns',
-    targetId: 'sec-revenue',
-    sectionIds: ['sec-revenue', 'sec-recovery'],
-  },
-  {
-    id: 'TRUST',
-    label: 'Trust',
-    targetId: 'sec-team',
-    sectionIds: ['sec-team', 'sec-readiness', 'sec-rights', 'sec-evidence'],
-  },
-  {
-    id: 'CONNECT',
-    label: 'Connect',
-    targetId: 'sec-act',
-    sectionIds: ['sec-act'],
-  },
+/** The parts of the page, in reading order. */
+const PAGE_PARTS = [
+  { id: 'part-overview', label: 'Overview' },
+  { id: 'part-return', label: 'What you get' },
+  { id: 'part-risks', label: 'Risks' },
+  { id: 'part-checks', label: 'Checks' },
+  { id: 'part-numbers', label: 'Numbers' },
+  { id: 'part-team', label: 'Team' },
+  { id: 'part-ask', label: 'Ask' },
 ];
 
 interface UniversalChapterNavigationProps {
@@ -66,49 +37,46 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
   onCopyShare,
   onToggleWalkthrough,
 }) => {
-  const [activeChapter, setActiveChapter] = useState<UniversalChapterKey>('OVERVIEW');
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [activePart, setActivePart] = useState(PAGE_PARTS[0].id);
 
+  // The highlighted button is the part crossing a line one third of the way down the screen
   useEffect(() => {
     if (typeof window === 'undefined' || !('IntersectionObserver' in window)) return;
-
-    const sectionToChapter = new Map<string, UniversalChapterKey>();
-    UNIVERSAL_CHAPTERS.forEach((c) => c.sectionIds.forEach((sid) => sectionToChapter.set(sid, c.id)));
-
-    const visibleRatios = new Map<string, number>();
     const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          visibleRatios.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0);
-        });
-        let bestId = '';
-        let bestScore = 0;
-        visibleRatios.forEach((ratio, id) => {
-          if (ratio > bestScore) {
-            bestScore = ratio;
-            bestId = id;
-          }
-        });
-        const chap = bestId ? sectionToChapter.get(bestId) : undefined;
-        if (chap) setActiveChapter(chap);
-      },
-      { rootMargin: '-25% 0px -55% 0px', threshold: [0.05, 0.25, 0.5] }
+      (entries) => entries.forEach((entry) => entry.isIntersecting && setActivePart(entry.target.id)),
+      { rootMargin: '-33% 0px -66% 0px' }
     );
-
-    sectionToChapter.forEach((_, sid) => {
-      const el = document.getElementById(sid);
+    PAGE_PARTS.forEach(({ id }) => {
+      const el = document.getElementById(id);
       if (el) observer.observe(el);
     });
-
-    return () => observer.disconnect();
+    // The last part can be too short to reach that line, so the bottom of the page counts as the last part
+    const onScroll = () => {
+      const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      if (atEnd) setActivePart(PAGE_PARTS[PAGE_PARTS.length - 1].id);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', onScroll);
+    };
   }, []);
 
-  const jumpTo = (targetId: string, chapId: UniversalChapterKey) => {
-    setActiveChapter(chapId);
-    const el = document.getElementById(targetId);
-    if (el) {
-      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-    }
+  // On a phone the buttons scroll sideways: keep the highlighted one in view
+  useEffect(() => {
+    const row = rowRef.current;
+    const pill = row?.querySelector<HTMLElement>('.nv-chap-pill.active');
+    if (!row || !pill || row.scrollWidth <= row.clientWidth) return;
+    const offset = pill.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    row.scrollTo({ left: row.scrollLeft + offset - (row.clientWidth - pill.offsetWidth) / 2 });
+  }, [activePart]);
+
+  const handlePrint = () => {
+    document.querySelectorAll<HTMLDetailsElement>('.nv-univ-page details').forEach((d) => {
+      d.open = true;
+    });
+    window.print();
   };
 
   return (
@@ -119,17 +87,17 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
           <span className="nv-back-label">{backLabel}</span>
         </button>
 
-        <div className="nv-film-chapters" role="tablist" aria-label="Venture chapters">
-          {UNIVERSAL_CHAPTERS.map((chap) => (
+        <div ref={rowRef} className="nv-film-chapters" role="tablist" aria-label="Venture chapters">
+          {PAGE_PARTS.map((part) => (
             <button
-              key={chap.id}
+              key={part.id}
               type="button"
               role="tab"
-              aria-selected={activeChapter === chap.id}
-              onClick={() => jumpTo(chap.targetId, chap.id)}
-              className={`nv-chap-pill ${activeChapter === chap.id ? 'active' : ''}`}
+              aria-selected={activePart === part.id}
+              onClick={() => scrollToSection(part.id)}
+              className={`nv-chap-pill ${activePart === part.id ? 'active' : ''}`}
             >
-              {chap.label}
+              {part.label}
             </button>
           ))}
         </div>
@@ -138,9 +106,9 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
           {calculationEnabled && selectedCapital !== null && (
             <button
               type="button"
-              onClick={() => jumpTo('sec-ticket', 'MY_MONEY')}
+              onClick={() => scrollToSection('sec-ticket')}
               className="nv-synced-ticket-pill"
-              title="Jump to My Money section"
+              title="Go to your amount"
             >
               Selected: {formatINR(selectedCapital)}
             </button>
@@ -164,7 +132,7 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
           >
             <span>{getShareButtonState(isPreviewMode, copiedShare).label}</span>
           </button>
-          <button type="button" onClick={() => window.print()} className="nv-pdp-action-btn nv-hide-xs">
+          <button type="button" onClick={handlePrint} className="nv-pdp-action-btn nv-hide-xs">
             <span>Print</span>
           </button>
         </div>

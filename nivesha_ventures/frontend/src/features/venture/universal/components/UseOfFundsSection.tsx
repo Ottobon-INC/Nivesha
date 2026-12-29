@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { GalleryMediaItem, UniversalSectionEnvelope, UseOfFundsData } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
-import { parseDisplayAmountINR } from './universalDisplayUtils';
+import { parseDisplayAmountINR, FOUNDER_TOLD_US } from './universalDisplayUtils';
 
 interface UseOfFundsSectionProps {
   section: UniversalSectionEnvelope<UseOfFundsData>;
@@ -67,12 +67,12 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
     <section id="sec-spend" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Use of Funds"
-          title={`Where the ${capitalTargetDisplay} Target Goes`}
+          kicker="Use of money"
+          title={`Where the ${capitalTargetDisplay} goes`}
           subtitle={
             data.estimatedFromLegacy
-              ? 'Estimated from legacy summary; itemized v2 schedule pending founder disclosure.'
-              : 'Tap or select an allocation category to inspect its planned deployment.'
+              ? 'Based on the founder\'s summary. A detailed plan is still to come.'
+              : 'Select a line to see more.'
           }
           status={status}
           provenance={provenance}
@@ -87,9 +87,8 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   {data.estimatedFromLegacy ? (
                     <>
-                      <span className="nv-status-pill partial">Legacy estimate</span>
                       <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        Estimated from legacy summary — excluded from financial calculations
+                        Not checked against documents yet
                       </span>
                     </>
                   ) : (
@@ -157,7 +156,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
                           {showPercentages && activeItem.pct !== null ? ` (${activeItem.pct}%)` : ''}
                         </strong>
                         <p>
-                          Category: {activeItem.category.replace(/_/g, ' ')}
+                          {/legacy/i.test(activeItem.category) ? 'Reported by the founder' : `Category: ${activeItem.category.replace(/_/g, ' ')}`}
                           {activeItem.timingMonth ? ` · Target timing: ${activeItem.timingMonth}` : ''}
                         </p>
                       </div>
@@ -167,7 +166,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
 
                 {data.legacyResidualNote && (
                   <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    <strong style={{ color: 'var(--text-main)' }}>Founder note (legacy):</strong>{' '}
+                    <strong style={{ color: 'var(--text-main)' }}>Founder note:</strong>{' '}
                     {data.legacyResidualNote}
                   </p>
                 )}
@@ -179,8 +178,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
             {enrichedItems.length === 0 && data.legacyProseSummary && (
               <div className="nv-univ-card mist">
                 <div className="nv-univ-card-title">
-                  <span>Founder-reported legacy snapshot</span>
-                  <span className="nv-status-pill neutral">Unstructured Summary</span>
+                  <span>{FOUNDER_TOLD_US}</span>
                 </div>
                 <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.55 }}>
                   {data.legacyProseSummary}
@@ -196,7 +194,7 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
               data.deploymentMilestones.items.length > 0) && (
               <div className="nv-univ-grid-2">
                 <div className="nv-univ-card mist">
-                  <h3 className="nv-univ-card-title">Contingency & Partial Funding</h3>
+                  <h3 className="nv-univ-card-title">If less money comes in</h3>
                   <div className="nv-univ-kv-list">
                     {data.contingencyAllocation.state !== 'missing' && (
                       <div className="nv-univ-kv-row">

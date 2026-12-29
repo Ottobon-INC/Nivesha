@@ -1004,7 +1004,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
       },
     })
   );
-  assertEqual(capInsuffMetric.sections.capitalComposition.data.remainingFundingGap.display, 'Insufficient Inputs', 'R-05: INSUFFICIENT_INPUTS preserved');
+  assertEqual(capInsuffMetric.sections.capitalComposition.data.remainingFundingGap.display, 'Not enough information yet', 'R-05: INSUFFICIENT_INPUTS preserved');
   assertEqual(capInsuffMetric.sections.capitalComposition.data.remainingFundingGap.provenance.kind, 'MISSING', 'R-05: INSUFFICIENT_INPUTS provenance');
 
   // 3) Restricted backend metric -> restricted state, no fallback
@@ -1026,7 +1026,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
     })
   );
   assertEqual(capRestrictedMetric.sections.capitalComposition.status, 'restricted', 'R-05: restricted CALC-14 restricts S5');
-  assertEqual(capRestrictedMetric.sections.capitalComposition.data.remainingFundingGap.display, 'Disclosed Post-Consent', 'R-05: restricted CALC-14 text');
+  assertEqual(capRestrictedMetric.sections.capitalComposition.data.remainingFundingGap.display, 'Shared after approval', 'R-05: restricted CALC-14 text');
   assertEqual(capRestrictedMetric.sections.capitalComposition.data.remainingFundingGap.provenance.kind, 'RESTRICTED', 'R-05: restricted CALC-14 provenance');
 
   // 4) Partial secured-capital disclosure (cash_received provided, signed_commitments missing)
@@ -2564,7 +2564,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   const redactedS14 = r3RedactedEntityModel.sections.trustEvidenceAndRisks.data;
   assertEqual(redactedS14.founderEvidenceClaims.length, 0, 'R3-2: empty claims -> 0 claims');
   assertEqual(redactedS14.entityDetails?.cinLlpin?.state, 'restricted', 'R3-3: cin_llpin_redacted -> restricted');
-  assertEqual(redactedS14.entityDetails?.cinLlpin?.displayText, 'Disclosed post-consent', 'R3-3: cin_llpin_redacted label');
+  assertEqual(redactedS14.entityDetails?.cinLlpin?.displayText, 'Shared after approval', 'R3-3: cin_llpin_redacted label');
   assertEqual(redactedS14.entityDetails?.gstin?.state, 'restricted', 'R3-3: gstin_redacted -> restricted');
 }
 
@@ -2580,7 +2580,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
   );
   for (const lvl of ['POST_CONSENT', undefined, 'garbage'] as const) {
     const res = getRestrictionLabel(lvl);
-    assertEqual(res.pill, 'Disclosed post-consent', `R4-1: ${String(lvl)} pill`);
+    assertEqual(res.pill, 'Shared after approval', `R4-1: ${String(lvl)} pill`);
     assertEqual(res.note, 'Unlocks after connection approval.', `R4-1: ${String(lvl)} note`);
   }
 
@@ -2608,8 +2608,8 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
     source_inputs: ['ebitda_inr'],
     confidentiality: 'POST_CONSENT',
   });
-  assertEqual(postMetricDisp.valueText, 'Disclosed Post-Consent', 'R4-1: post-consent metric valueText');
-  assertEqual(postMetricDisp.statusLabel, 'Post-Consent Gated', 'R4-1: post-consent metric statusLabel');
+  assertEqual(postMetricDisp.valueText, 'Shared after approval', 'R4-1: post-consent metric valueText');
+  assertEqual(postMetricDisp.statusLabel, 'Not shown yet', 'R4-1: post-consent metric statusLabel');
 
   // Model: period net_profit_inr redacted at RESTRICTED_REVIEWER (all locked items reviewer-restricted)
   const reviewerOnlyModel = buildUniversalVentureModel(

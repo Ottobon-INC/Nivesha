@@ -29,7 +29,7 @@ const parseOrgAndTitle = (raw: string): { org: string | null; title: string } =>
 };
 
 const IMAGERY_LABELS: Record<string, string> = {
-  ACTUAL_SITE: 'Actual site / venture asset on file',
+  ACTUAL_SITE: 'Photo from the founder',
   PRODUCT: 'Product imagery on file',
   EQUIPMENT: 'Equipment & operations imagery',
   ILLUSTRATIVE_MOOD: 'Illustrative mood reference',
@@ -122,10 +122,10 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
       ? formatINR(bounds.minINR)
       : 'Pending';
   const entrySub = bounds.unitPriceINR && bounds.totalUnits
-    ? `${bounds.totalUnits} total issued units`
+    ? `${bounds.totalUnits} units in total`
     : bounds.minINR && bounds.maxINR
       ? `Up to ${formatINR(bounds.maxINR)}`
-      : 'Ticket terms pending';
+      : 'To be confirmed';
 
   return (
     <section
@@ -206,32 +206,26 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
           )}
 
           <div className="nv-cine-figures nv-stagger-3" aria-label="Primary financial overview">
-            {hasBudget ? (
+            {hasBudget && (
               <div className="nv-hero-fig">
-                <span className="nv-hero-fig-lbl">Declared Project Budget</span>
+                <span className="nv-hero-fig-lbl">Total budget</span>
                 <span className="nv-hero-fig-val">{formatINR(declaredTotalBudgetINR)}</span>
-                <span className="nv-hero-fig-sub">Founder-reported total cost</span>
-              </div>
-            ) : (
-              <div className="nv-hero-fig">
-                <span className="nv-hero-fig-lbl">Operating Stage</span>
-                <span className="nv-hero-fig-val">{data.stage || 'Undisclosed'}</span>
-                <span className="nv-hero-fig-sub">{data.location}</span>
+                <span className="nv-hero-fig-sub">Reported by the founder</span>
               </div>
             )}
 
             <div className="nv-hero-fig">
-              <span className="nv-hero-fig-lbl">External Target</span>
+              <span className="nv-hero-fig-lbl">Raising now</span>
               <span className="nv-hero-fig-val">{capitalSection.data.externalCapitalTarget.display}</span>
               <span className="nv-hero-fig-sub">
                 {capitalSection.data.totalSecuredDeclared.disclosureState === 'complete'
                   ? `Secured: ${capitalSection.data.totalSecuredDeclared.display}`
-                  : 'Secured capital pending confirmation'}
+                  : 'Amount raised so far: to be confirmed'}
               </span>
             </div>
 
             <div className="nv-hero-fig">
-              <span className="nv-hero-fig-lbl">{bounds.unitPriceINR ? 'Unit Entry' : 'Minimum Ticket'}</span>
+              <span className="nv-hero-fig-lbl">{bounds.unitPriceINR ? 'One unit' : 'Minimum amount'}</span>
               <span className="nv-hero-fig-val">{entryValue}</span>
               <span className="nv-hero-fig-sub">{entrySub}</span>
             </div>
@@ -244,7 +238,7 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
               className="nv-pdp-blue-btn"
               style={{ width: 'auto', padding: '10px 20px' }}
             >
-              <span>Explore Participation →</span>
+              <span>See what you could get back →</span>
             </button>
             <button type="button" onClick={onOpenWalkthrough} className="nv-ghost-dark-btn">
               <span>▶ Watch 30-Sec Walkthrough</span>

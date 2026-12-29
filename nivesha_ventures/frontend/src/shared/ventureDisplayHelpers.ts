@@ -77,9 +77,9 @@ export function formatCalculatedMetricDisplay(
   if (!metric) {
     return {
       valueText: 'Not Available',
-      statusLabel: 'Not Computed',
+      statusLabel: 'Not worked out yet',
       tone: 'neutral',
-      note: 'Backend calculation not yet available.',
+      note: 'Not worked out yet.',
     };
   }
 
@@ -90,8 +90,8 @@ export function formatCalculatedMetricDisplay(
     const isReviewerRestricted =
       String(metric.confidentiality || '').trim().toUpperCase() === 'RESTRICTED_REVIEWER';
     return {
-      valueText: isReviewerRestricted ? restriction.pill : 'Disclosed Post-Consent',
-      statusLabel: isReviewerRestricted ? 'Reviewer Restricted' : 'Post-Consent Gated',
+      valueText: isReviewerRestricted ? restriction.pill : 'Shared after approval',
+      statusLabel: isReviewerRestricted ? 'Reviewer Restricted' : 'Not shown yet',
       tone: 'locked',
       note: note || restriction.note,
     };
@@ -99,8 +99,8 @@ export function formatCalculatedMetricDisplay(
 
   if (metric.status === 'INSUFFICIENT_INPUTS') {
     return {
-      valueText: 'Insufficient Inputs',
-      statusLabel: 'Insufficient Inputs',
+      valueText: 'Not enough information yet',
+      statusLabel: 'Not enough information yet',
       tone: 'partial',
       note: note || 'Required inputs have not been supplied.',
     };
@@ -108,8 +108,8 @@ export function formatCalculatedMetricDisplay(
 
   if (metric.status === 'INVALID_INPUTS') {
     return {
-      valueText: 'Not Computable',
-      statusLabel: 'Invalid Inputs',
+      valueText: 'Cannot be worked out yet',
+      statusLabel: 'Figures need correcting',
       tone: 'risk',
       note: note || 'Supplied inputs cannot produce a valid metric.',
     };
@@ -126,8 +126,8 @@ export function formatCalculatedMetricDisplay(
 
   if (metric.value === null || metric.value === undefined || metric.value === '') {
     return {
-      valueText: 'Insufficient Inputs',
-      statusLabel: 'Insufficient Inputs',
+      valueText: 'Not enough information yet',
+      statusLabel: 'Not enough information yet',
       tone: 'partial',
       note: note || 'Metric value unavailable.',
     };
@@ -138,8 +138,8 @@ export function formatCalculatedMetricDisplay(
   if (metric.unit === 'INR') {
     if (num === null) {
       return {
-        valueText: 'Not Computable',
-        statusLabel: 'Invalid Inputs',
+        valueText: 'Cannot be worked out yet',
+        statusLabel: 'Figures need correcting',
         tone: 'risk',
         note: note || 'Supplied metric value is malformed.',
       };
@@ -164,7 +164,7 @@ export function formatCalculatedMetricDisplay(
 export function formatMoneyINRDisplay(field: MoneyINRField | RedactableMoneyINRField | null | undefined): string {
   if (!field || typeof field !== 'object') return 'Not Available';
   const st = String(field.status || '').toUpperCase();
-  if (st === 'REDACTED_PRE_CONSENT') return 'Disclosed Post-Consent';
+  if (st === 'REDACTED_PRE_CONSENT') return 'Shared after approval';
   if (st === 'NOT_APPLICABLE') return field.na_reason ? `N/A (${field.na_reason})` : 'Not Applicable';
   if (st === 'PENDING_EVIDENCE') return 'Pending Evidence';
   if (st !== 'PROVIDED') {
@@ -323,8 +323,8 @@ export function getFounderClaimBadge(claim: {
   if (claim.redacted || claim.submissionStatus === 'REDACTED_PRE_CONSENT') {
     return {
       status: 'REDACTED_PRE_CONSENT',
-      label: 'Post-consent gated',
-      pillText: 'Post-consent gated',
+      label: 'After approval',
+      pillText: 'After approval',
       tone: 'partial',
       ...TRUST_TONE_STYLES.partial,
     };
@@ -390,7 +390,7 @@ export function getProvenanceBadge(kind: ProvenanceKind): ProvenanceBadgeSpec {
   if (kind === 'RESTRICTED') {
     return {
       kind,
-      label: 'Disclosed Post-Consent',
+      label: 'Shared after approval',
       tone: 'locked',
       bg: '#fff7ed',
       color: '#9a3412',
@@ -431,7 +431,7 @@ export function resolveMoneyFieldDisplay(
   if (st === 'REDACTED_PRE_CONSENT') {
     return {
       state: 'restricted',
-      displayText: 'Disclosed Post-Consent',
+      displayText: 'Shared after approval',
       numericValue: null,
       provenance: getProvenanceBadge('RESTRICTED'),
     };

@@ -252,7 +252,7 @@ export function evaluateUnitsParticipation(
           { label: 'Unit Price', value: formatINR(setup.unitPriceINR), provenance: prov },
           {
             label: 'Unit Pool Availability',
-            value: 'Unknown — unit availability not confirmed',
+            value: 'Not confirmed yet',
             provenance: missingProv,
           },
         ],
@@ -336,12 +336,12 @@ export function evaluateUnitsParticipation(
       {
         label: 'IP Ownership / Rights',
         value: ipRedacted
-          ? 'Disclosed Post-Consent'
+          ? 'Shared after approval'
           : explicitIp || 'IP terms per definitive agreement',
         provenance: ipProv,
       },
     ],
-    ipRightsText: ipRedacted ? 'Disclosed Post-Consent' : explicitIp,
+    ipRightsText: ipRedacted ? 'Shared after approval' : explicitIp,
     investorBenefits: extractInvestorBenefits(venture),
   };
 }
