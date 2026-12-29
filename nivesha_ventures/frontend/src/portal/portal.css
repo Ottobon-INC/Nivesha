@@ -1625,3 +1625,17 @@
   .nv-portal-venture .nv-pdp-top-bar-inner { flex-wrap: wrap; row-gap: 8px; }
   .nv-portal-venture .nv-film-chapters { order: 3; flex: 1 0 100%; max-width: 100%; overflow-x: auto; justify-content: flex-start; }
 }
+
+/* Preferences: the way into the step-by-step questions */
+.nv-pref-questions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-stone);
+  border-radius: 10px;
+  background: var(--success-bg);
+}
+.nv-pref-questions > div { flex: 1 1 280px; display: flex; flex-direction: column; gap: 4px; }

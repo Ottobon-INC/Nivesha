@@ -1,4 +1,5 @@
 import json
+import math
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -272,6 +273,22 @@ def submit_investor_onboarding(
     proposed = analysis["proposed_mandate"]
     confirmed = {**proposed, **(payload.confirmed_mandate or {})}
 
+    def _amount(key):
+        value = confirmed.get(key)
+        if value in (None, ""):
+            return None
+        try:
+            amount = float(value)
+        except (TypeError, ValueError):
+            amount = 0.0
+        if not math.isfinite(amount) or amount <= 0:
+            raise HTTPException(status_code=422, detail="The investment amount must be more than zero.")
+        return amount
+
+    ticket_min, ticket_max = _amount("ticket_min"), _amount("ticket_max")
+    if ticket_min is not None and ticket_max is not None and ticket_min > ticket_max:
+        raise HTTPException(status_code=422, detail="The smallest amount cannot be more than the largest amount.")
+
     # 1. Upsert InvestorProfile (background & risk separate from matching mandate)
     profile = db.query(InvestorProfile).filter(InvestorProfile.investor_id == current_user.id).first()
     if not profile:
@@ -309,26 +326,30 @@ def submit_investor_onboarding(
     if not mandate:
         mandate = InvestorMandate(
             investor_id=current_user.id,
-            firm_name=current_user.firm_or_company or f"{current_user.full_name} Capital",
+            firm_name=current_user.firm_or_company or current_user.full_name,
+            # Required columns: record "not stated" instead of an assumed answer
+            time_horizon=NOT_SPECIFIED,
+            desired_involvement=NOT_SPECIFIED,
+            willing_to_follow_up=NOT_SPECIFIED,
         )
         db.add(mandate)
     else:
         mandate.version += 1
 
-    mandate.target_sectors = _as_list(confirmed.get("target_sectors"))
-    mandate.mandatory_sectors = _as_list(confirmed.get("mandatory_sectors"))
-    mandate.target_stages = _as_list(confirmed.get("target_stages"))
-    mandate.locations = _as_list(confirmed.get("locations")) or ["India"]
-    mandate.ticket_min = float(confirmed.get("ticket_min") or 1000000.0)
-    mandate.ticket_max = float(confirmed.get("ticket_max") or max(mandate.ticket_min, 5000000.0))
-    arrs = _as_list(confirmed.get("accepted_arrangements"))
-    mandate.accepted_arrangements = arrs
-    mandate.acceptable_structures = arrs
-    mandate.mandatory_arrangements = _as_list(confirmed.get("mandatory_arrangements"))
-    mandate.time_horizon = str(confirmed.get("time_horizon") or "3_TO_5_YEARS")
-    mandate.desired_involvement = str(confirmed.get("desired_involvement") or "MONTHLY_ADVISORY")
-    mandate.willing_to_follow_up = str(confirmed.get("willing_to_follow_up") or "MONTHLY_OPERATIONAL_REVIEWS")
-    mandate.thesis_summary = confirmed.get("thesis_summary") or profile.ai_summary
+    # Only what the investor stated is written. A skipped question keeps what they saved before, if anything.
+    for field in ("target_sectors", "mandatory_sectors", "target_stages", "locations", "mandatory_arrangements"):
+        if field in confirmed:
+            setattr(mandate, field, _as_list(confirmed[field]))
+    if "accepted_arrangements" in confirmed:
+        mandate.accepted_arrangements = mandate.acceptable_structures = _as_list(confirmed["accepted_arrangements"])
+    if "ticket_min" in confirmed or "ticket_max" in confirmed:
+        mandate.ticket_min, mandate.ticket_max = ticket_min, ticket_max
+    # Follow-up is worked out from involvement, so an unchanged involvement keeps the follow-up chosen elsewhere
+    if confirmed.get("desired_involvement") == mandate.desired_involvement and mandate.willing_to_follow_up != NOT_SPECIFIED:
+        confirmed.pop("willing_to_follow_up", None)
+    for field in ("time_horizon", "desired_involvement", "willing_to_follow_up", "thesis_summary"):
+        if confirmed.get(field):
+            setattr(mandate, field, str(confirmed[field]))
     mandate.flexible_preferences = {
         **(mandate.flexible_preferences or {}),
         "expected_evidence": profile.expected_evidence,

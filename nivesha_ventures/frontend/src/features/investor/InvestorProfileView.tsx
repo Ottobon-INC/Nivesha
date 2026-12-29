@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { InvestorProfile, User } from '../../shared/types';
 import { Api } from '../../shared/api';
-import { formatINR } from '../../shared/formatters';
+import { describeAnswer } from './investorAnswers';
 
 interface InvestorProfileViewProps {
   currentUser: User | null;
@@ -113,7 +113,7 @@ export const InvestorProfileView: React.FC<InvestorProfileViewProps> = ({
           </h1>
         </div>
         <button type="button" onClick={onOpenOnboarding} style={{ padding: '9px 18px', background: '#7a5c2e', color: '#fff', border: 'none', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-          {profile?.onboarding_completed ? 'Re-run 15-Step Discovery →' : 'Start 15-Step Discovery →'}
+          {profile?.onboarding_completed ? 'Change my answers →' : 'Answer the questions →'}
         </button>
       </div>
 
@@ -183,9 +183,9 @@ export const InvestorProfileView: React.FC<InvestorProfileViewProps> = ({
       <div style={{ marginTop: '28px', background: '#fffdf9', border: '1px solid #d6c9b2', padding: '28px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', flexWrap: 'wrap', gap: '10px' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '18px', color: '#121a29' }}>3. Saved Discovery Answers (15 Questions)</h3>
+            <h3 style={{ margin: 0, fontSize: '18px', color: '#121a29' }}>3. Your answers</h3>
             <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#4c5262' }}>
-              All responses from your 15-step investor discovery flow.
+              Only what you told us. Skipped questions stay blank.
             </p>
           </div>
           <button
@@ -193,7 +193,7 @@ export const InvestorProfileView: React.FC<InvestorProfileViewProps> = ({
             onClick={onOpenOnboarding}
             style={{ padding: '8px 16px', background: '#7a5c2e', color: '#fff', border: 'none', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
           >
-            Edit 15-Step Answers &rarr;
+            Change my answers &rarr;
           </button>
         </div>
 
@@ -211,7 +211,7 @@ export const InvestorProfileView: React.FC<InvestorProfileViewProps> = ({
             { num: '08', cat: 'Goals', q: 'What is your primary investment objective?', a: raw.primary_objective || profile?.primary_objective },
             { num: '09', cat: 'Goals', q: 'How long are you comfortable committing your capital?', a: raw.time_horizon },
             { num: '10', cat: 'Goals', q: 'How involved would you like to be in the business?', a: raw.desired_involvement },
-            { num: '11', cat: 'Capital & Risk', q: 'Typical investment range per venture (INR)', a: raw.ticket_min || raw.ticket_max ? `${formatINR(Number(raw.ticket_min || 1000000))} – ${formatINR(Number(raw.ticket_max || 5000000))}` : undefined },
+            { num: '11', cat: 'Capital & Risk', q: 'Typical investment range per venture (INR)', a: describeAnswer(raw, 'ticket_range') },
             { num: '12', cat: 'Capital & Risk', q: 'Level of investment uncertainty & loss tolerance', a: raw.risk_tolerance_level || profile?.risk_tolerance_level },
             { num: '13', cat: 'Capital & Risk', q: 'Which financing arrangements would you consider?', a: fmtList(raw.accepted_arrangements) },
             { num: '14', cat: 'Preferences', q: 'Which industries interest you?', a: fmtList(raw.target_sectors) },
@@ -227,7 +227,7 @@ export const InvestorProfileView: React.FC<InvestorProfileViewProps> = ({
                   </div>
                   <div style={{ fontSize: '12.5px', color: '#4c5262', marginBottom: '6px' }}>{r.q}</div>
                   <div style={{ fontSize: '14px', fontWeight: 600, color: '#121a29' }}>
-                    {r.a ? String(r.a) : <span style={{ color: '#9ca3af', fontWeight: 400 }}>Not answered yet</span>}
+                    {r.a ? String(r.a) : <span style={{ color: '#9ca3af', fontWeight: 400 }}>Skipped</span>}
                   </div>
                 </div>
               ))}

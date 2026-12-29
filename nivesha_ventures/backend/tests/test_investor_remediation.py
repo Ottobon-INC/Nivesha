@@ -1639,3 +1639,109 @@ def test_investor_onboarding_analyze_auth_size_and_rate_limit(isolated_env):
         assert client.post("/api/mandates/onboarding/analyze", json=valid_payload, headers=inv_b).status_code == 200
     finally:
         reset_analyze_rate_limits()
+
+
+# --- Investor questionnaire: a skipped question is never answered for the investor ---
+
+
+def _new_investor(client, email):
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "demo-test-123", "full_name": "Asha Pillai", "role": "INVESTOR"},
+    )
+    assert reg.status_code in (200, 201), reg.text
+    return {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+
+def test_analysis_proposes_only_what_was_stated():
+    from app.services.ai_service import AIAssistantService
+
+    empty = AIAssistantService.analyze_investor_onboarding({})
+    assert empty["proposed_mandate"] == {}
+    assert empty["investor_summary"] == "No preferences stated yet."
+
+    one = AIAssistantService.analyze_investor_onboarding(
+        {"target_sectors": ["Healthcare"], "accepted_arrangements": ["Not sure"], "ticket_min": "", "ticket_max": None}
+    )
+    assert set(one["proposed_mandate"]) == {"target_sectors", "thesis_summary"}
+    assert one["investor_summary"] == "Industries: Healthcare."
+
+    noted = AIAssistantService.analyze_investor_onboarding({}, "I can invest up to 50 lakh")
+    assert noted["proposed_mandate"]["ticket_max"] == 5000000.0
+    assert "ticket_min" not in noted["proposed_mandate"]
+
+
+def test_questionnaire_records_skipped_questions_as_not_stated(isolated_env):
+    client, _ = isolated_env
+    headers = _new_investor(client, "asha.skips@example.com")
+    res = client.post(
+        "/api/mandates/onboarding/submit",
+        json={"answers": {"target_sectors": ["Healthcare"]}, "confirmed_mandate": {}},
+        headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    mandate = res.json()["mandate"]
+    assert mandate["target_sectors"] == ["Healthcare"]
+    assert mandate["firm_name"] == "Asha Pillai"
+    assert mandate["ticket_min"] is None and mandate["ticket_max"] is None
+    for field in ("target_stages", "locations", "accepted_arrangements", "acceptable_structures", "mandatory_sectors"):
+        assert mandate[field] == [], field
+    for field in ("time_horizon", "desired_involvement", "willing_to_follow_up"):
+        assert mandate[field] == "NOT_SPECIFIED", field
+    profile = res.json()["investor_profile"]
+    assert profile["risk_tolerance_level"] is None and profile["expected_evidence"] == []
+
+
+def test_questionnaire_keeps_earlier_preferences_and_can_clear_them(isolated_env):
+    client, _ = isolated_env
+    headers = _new_investor(client, "asha.keeps@example.com")
+    saved = client.patch(
+        "/api/mandates/me",
+        json={"firm_name": "Asha Pillai", "locations": ["Kochi"], "ticket_min": 500000, "ticket_max": 900000},
+        headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+
+    res = client.post(
+        "/api/mandates/onboarding/submit",
+        json={"answers": {"time_horizon": "1_TO_3_YEARS"}},
+        headers=headers,
+    ).json()["mandate"]
+    assert res["time_horizon"] == "1_TO_3_YEARS"
+    assert res["locations"] == ["Kochi"]
+    assert (res["ticket_min"], res["ticket_max"]) == (500000, 900000)
+
+    cleared = client.post(
+        "/api/mandates/onboarding/submit",
+        json={"answers": {}, "confirmed_mandate": {"locations": [], "ticket_min": None, "ticket_max": None}},
+        headers=headers,
+    ).json()["mandate"]
+    assert cleared["locations"] == []
+    assert cleared["ticket_min"] is None and cleared["ticket_max"] is None
+
+
+def test_questionnaire_keeps_a_follow_up_choice_made_elsewhere(isolated_env):
+    client, _ = isolated_env
+    headers = _new_investor(client, "asha.follow@example.com")
+    chosen = {"desired_involvement": "ACTIVE_ADVISORY", "willing_to_follow_up": "PERIODIC_CHECK_IN"}
+    client.patch("/api/mandates/me", json={"firm_name": "Asha Pillai", **chosen}, headers=headers)
+
+    def submit(involvement):
+        body = {"answers": {"desired_involvement": involvement}}
+        return client.post("/api/mandates/onboarding/submit", json=body, headers=headers).json()["mandate"]
+
+    assert submit("ACTIVE_ADVISORY")["willing_to_follow_up"] == "PERIODIC_CHECK_IN"
+    assert submit("ACTIVE_HANDS_ON")["willing_to_follow_up"] == "MONTHLY_OPERATIONAL_REVIEWS"
+
+
+@pytest.mark.parametrize("low,high", [(5000000, 1000000), (-5, 100), ("abc", 100), (0, 100)])
+def test_questionnaire_rejects_impossible_amounts(isolated_env, low, high):
+    client, _ = isolated_env
+    headers = _new_investor(client, "asha.amounts@example.com")
+    res = client.post(
+        "/api/mandates/onboarding/submit",
+        json={"answers": {}, "confirmed_mandate": {"ticket_min": low, "ticket_max": high}},
+        headers=headers,
+    )
+    assert res.status_code == 422
+    assert client.get("/api/mandates/me", headers=headers).status_code == 404
