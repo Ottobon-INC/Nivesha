@@ -49,6 +49,7 @@ interface UniversalChapterNavigationProps {
   copiedShare: boolean;
   walkthroughOpen: boolean;
   isPreviewMode?: boolean;
+  backLabel?: string;
   onBack: () => void;
   onCopyShare: () => void;
   onToggleWalkthrough: () => void;
@@ -60,6 +61,7 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
   copiedShare,
   walkthroughOpen,
   isPreviewMode = false,
+  backLabel = 'Back to Opportunities',
   onBack,
   onCopyShare,
   onToggleWalkthrough,
@@ -114,7 +116,7 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
       <div className="nv-pdp-top-bar-inner">
         <button type="button" onClick={onBack} className="nv-pdp-back-btn">
           <span>←</span>
-          <span className="nv-back-label">Back to Opportunities</span>
+          <span className="nv-back-label">{backLabel}</span>
         </button>
 
         <div className="nv-film-chapters" role="tablist" aria-label="Venture chapters">

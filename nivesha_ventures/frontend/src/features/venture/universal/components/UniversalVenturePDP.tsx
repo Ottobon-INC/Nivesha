@@ -11,6 +11,7 @@ import { InvestorCompatibilitySection } from './InvestorCompatibilitySection';
 import { InvestorRightsAndExitSection } from './InvestorRightsAndExitSection';
 import { MarketAndGrowthSection } from './MarketAndGrowthSection';
 import { MyMoneySection } from './MyMoneySection';
+import { SharedDocumentsSection } from './SharedDocumentsSection';
 import { ReturnsAndDownsideSection } from './ReturnsAndDownsideSection';
 import { RevenueEcosystemSection } from './RevenueEcosystemSection';
 import { TrustEvidenceRisksSection } from './TrustEvidenceRisksSection';
@@ -30,6 +31,7 @@ export interface UniversalVenturePDPProps {
   matchCase?: MatchCase | null;
   mandate?: InvestorMandate | null;
   loadingMatch?: boolean;
+  backLabel?: string;
   onBack: () => void;
   onRequestConnection: (ventureId: string, note?: string) => void;
   onOpenChat?: (connectionId: string) => void;
@@ -51,11 +53,12 @@ export const UniversalVenturePDP: React.FC<UniversalVenturePDPProps> = (props) =
 );
 
 const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
-  venture,
+  venture: suppliedVenture,
   currentUser,
   matchCase = null,
   mandate = null,
   loadingMatch = false,
+  backLabel,
   onBack,
   onRequestConnection,
   onOpenChat,
@@ -69,6 +72,23 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
   const [selectedAmountINR, setSelectedAmountINR] = useState<number | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = useState<boolean>(false);
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
+  const [brokenPhotos, setBrokenPhotos] = useState<string[]>([]);
+
+  // A photo that cannot be loaded is left out everywhere, instead of showing a broken picture
+  const venture = useMemo<VentureDetail>(() => {
+    if (brokenPhotos.length === 0) return suppliedVenture;
+    const usable = (url?: string | null) => (url && brokenPhotos.includes(url) ? null : url);
+    return {
+      ...suppliedVenture,
+      hero_image_url: usable(suppliedVenture.hero_image_url),
+      gallery_urls: suppliedVenture.gallery_urls?.filter((url) => usable(url)),
+    };
+  }, [suppliedVenture, brokenPhotos]);
+
+  const handleLoadError = (event: React.SyntheticEvent) => {
+    const url = event.target instanceof HTMLImageElement ? event.target.getAttribute('src') : null;
+    if (url) setBrokenPhotos((prev) => (prev.includes(url) ? prev : [...prev, url]));
+  };
 
   const model = useMemo(
     () =>
@@ -118,7 +138,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
   const s = model.sections;
 
   return (
-    <div className="nv-univ-page">
+    <div className="nv-univ-page" onErrorCapture={handleLoadError}>
       {isPreviewMode && (
         <div className="nv-univ-preview-banner" role="status">
           <span className="nv-univ-preview-badge">
@@ -136,6 +156,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
         copiedShare={copiedShare}
         walkthroughOpen={walkthroughOpen}
         isPreviewMode={isPreviewMode}
+        backLabel={backLabel}
         onBack={onBack}
         onCopyShare={handleCopyShare}
         onToggleWalkthrough={() => setWalkthroughOpen((w) => !w)}
@@ -238,6 +259,12 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
         <TrustEvidenceRisksSection
           section={s.trustEvidenceAndRisks}
           calculatedMetrics={venture.calculated_metrics?.metrics}
+        />
+
+        <SharedDocumentsSection
+          pitchDeckUrl={venture.pitch_deck_url}
+          videoUrl={venture.video_url}
+          isPreviewMode={isPreviewMode}
         />
 
         {/* Chapter 5 · Connect (Section 15) */}

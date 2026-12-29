@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FounderClarificationsSection } from './dashboard/FounderClarificationsSection';
-import { MainVenturePdpWrapper } from '../main_pdp/MainVenturePdpWrapper';
+import { PortalVenturePage } from '../components/PortalVenturePage';
 import { fetchFounderDashboardSnapshot, FounderDashboardSnapshot } from '../services/founderDashboardApi';
 import type { Connection, User } from '../types/nivesha';
 import { getPublicationBadge } from '../utils/formatters';
@@ -314,7 +314,7 @@ export function FounderDashboardPage({
           </div>
         </header>
 
-        <main className={showingExactPdp && activeVenture ? 'nv-workspace-pdp' : 'nv-workspace-content'}>
+        <main className={(showingExactPdp || activeNav === 'investor-preview') && activeVenture ? 'nv-workspace-pdp' : 'nv-workspace-content'}>
           {snapshot.errorMessage && (
             <div className="status-banner status-banner--error" style={{ marginBottom: 16 }}>
               {snapshot.errorMessage}
@@ -332,16 +332,12 @@ export function FounderDashboardPage({
               {activeNav === 'overview' &&
                 (activeVenture ? (
                   showingExactPdp ? (
-                    <MainVenturePdpWrapper
+                    <PortalVenturePage
                       venture={activeVenture}
-                      currentUser={founderUser}
-                      isIdentityAuthorized={Boolean(
-                        founderUser?.role === 'FOUNDER' &&
-                          activeVenture &&
-                          activeVenture.founder_id === founderUser.id,
-                      )}
+                      viewer={founderUser}
+                      previewAudience="FOUNDER_FULL"
+                      backLabel="Back to Overview"
                       onBack={() => setShowingExactPdp(false)}
-                      onOpenChat={handleOpenConversation}
                     />
                   ) : (
                     <OverviewSection
@@ -376,7 +372,11 @@ export function FounderDashboardPage({
 
               {activeNav === 'investor-preview' &&
                 (activeVenture ? (
-                  <InvestorPreviewSection venture={activeVenture} token={accessToken} />
+                  <InvestorPreviewSection
+                    venture={activeVenture}
+                    token={accessToken}
+                    onBack={() => setActiveNav('overview')}
+                  />
                 ) : (
                   renderVentureRequiredFallback('the investor preview')
                 ))}

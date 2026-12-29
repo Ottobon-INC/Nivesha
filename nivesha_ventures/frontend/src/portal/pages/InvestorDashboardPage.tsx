@@ -462,9 +462,11 @@ export function InvestorDashboardPage({
                   matches={snapshot.matches}
                   recommendedMatches={snapshot.recommendedMatches}
                   preferencesNotSet={Boolean(snapshot.preferencesNotSet)}
+                  mandate={snapshot.mandate}
                   connections={snapshot.connections}
                   currentUser={investorUser}
                   token={accessToken}
+                  onOpenMeetings={() => handleNavigate('meetings')}
                   focusedVentureId={focusedVentureId}
                   onSelectVenture={selectFocusedVenture}
                   onConnectionCreated={handleConnectionUpsert}
