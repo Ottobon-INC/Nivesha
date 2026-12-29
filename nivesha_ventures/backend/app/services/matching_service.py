@@ -31,6 +31,9 @@ from app.models.models import (
     AppointmentStatus,
 )
 
+# Stored when an investor has saved preferences without answering an optional question.
+NOT_SPECIFIED = "NOT_SPECIFIED"
+
 FACILITATION_STAGES = {
     ReviewStage.APPROVED_FOR_FACILITATION,
     ReviewStage.APPOINTMENT_REQUESTED,
@@ -114,12 +117,15 @@ def evaluate_match(
             "is_mandatory": True,
         })
     elif arrangement_overlap:
-        compatibility_reasons.append(f"Proposed arrangement '{v_arr}' aligns with investor's accepted structures.")
+        if m_accepted_arr or m_mandatory_arr:
+            compatibility_reasons.append(f"Proposed arrangement '{v_arr}' aligns with investor's accepted structures.")
         rule_results.append({
             "rule": "funding_arrangement",
             "dimension": "Arrangement & Structure",
             "result": "PASS",
-            "reason": f"Mutually acceptable arrangement identified ({v_arr}).",
+            "reason": f"Mutually acceptable arrangement identified ({v_arr})."
+            if m_accepted_arr or m_mandatory_arr
+            else "Investor has not set a preference for arrangement.",
             "is_mandatory": bool(m_mandatory_arr),
         })
     else:
@@ -150,12 +156,15 @@ def evaluate_match(
             "is_mandatory": True,
         })
     elif sector_match:
-        compatibility_reasons.append(f"Venture sector '{venture.sector}' matches investor's target industries.")
+        if m_sectors or m_mand_sectors:
+            compatibility_reasons.append(f"Venture sector '{venture.sector}' matches investor's target industries.")
         rule_results.append({
             "rule": "sector",
             "dimension": "Industry Sector",
             "result": "PASS",
-            "reason": f"Sector '{venture.sector}' fits within investor target sectors.",
+            "reason": f"Sector '{venture.sector}' fits within investor target sectors."
+            if m_sectors or m_mand_sectors
+            else "Investor has not set a preference for industry.",
             "is_mandatory": bool(m_mand_sectors),
         })
     else:
@@ -173,12 +182,15 @@ def evaluate_match(
     m_locs = [l.strip().lower() for l in (mandate.locations or [])]
     geo_match = any(v_loc in l or l in v_loc or "india" in l for l in m_locs) or not m_locs
     if geo_match:
-        compatibility_reasons.append(f"Location in '{venture.location}' is covered by investor mandate.")
+        if m_locs:
+            compatibility_reasons.append(f"Location in '{venture.location}' is covered by investor mandate.")
         rule_results.append({
             "rule": "geography",
             "dimension": "Geography",
             "result": "PASS",
-            "reason": f"Venture operates in permitted geography ({venture.location}).",
+            "reason": f"Venture operates in permitted geography ({venture.location})."
+            if m_locs
+            else "Investor has not set a preference for location.",
             "is_mandatory": False,
         })
     else:
@@ -196,12 +208,15 @@ def evaluate_match(
     m_stages = [st.strip().lower() for st in (mandate.target_stages or [])]
     stage_match = any(v_stage in s or s in v_stage for s in m_stages) or not m_stages
     if stage_match:
-        compatibility_reasons.append(f"Business stage '{venture.stage}' aligns with investor expectations.")
+        if m_stages:
+            compatibility_reasons.append(f"Business stage '{venture.stage}' aligns with investor expectations.")
         rule_results.append({
             "rule": "stage",
             "dimension": "Business Stage",
             "result": "PASS",
-            "reason": f"Stage aligns with mandate preferences.",
+            "reason": f"Stage aligns with mandate preferences."
+            if m_stages
+            else "Investor has not set a preference for stage.",
             "is_mandatory": False,
         })
     else:
@@ -272,7 +287,16 @@ def evaluate_match(
     m_horizon = getattr(mandate, "time_horizon", "3_TO_5_YEARS") or "3_TO_5_YEARS"
     arr_details = venture.arrangement_details or {}
     v_horizon = str(arr_details.get("repayment_schedule", "2_TO_3_YEARS"))
-    if m_horizon == "UNDER_1_YEAR" and any(k in v_horizon for k in ("2_TO_3", "3_TO_5", "5_YEAR")):
+    if m_horizon == NOT_SPECIFIED:
+        trade_offs.append("Time horizon not compared: the investor has not stated one yet.")
+        rule_results.append({
+            "rule": "time_horizon",
+            "dimension": "Time Horizon",
+            "result": "TRADE_OFF",
+            "reason": "Investor has not stated a time horizon yet.",
+            "is_mandatory": False,
+        })
+    elif m_horizon == "UNDER_1_YEAR" and any(k in v_horizon for k in ("2_TO_3", "3_TO_5", "5_YEAR")):
         trade_offs.append(f"Time horizon trade-off: Investor prefers under 1 year, while venture plans on {v_horizon}.")
         rule_results.append({
             "rule": "time_horizon",
@@ -298,7 +322,16 @@ def evaluate_match(
     # If venture is F&B / retail expansion, it requires active operational follow-up
     requires_regular_followup = v_arr == "LOAN" or "food" in v_sector or "restaurant" in v_sector
 
-    if requires_regular_followup and m_followup in ["NO_FOLLOW_UP", "PASSIVE"]:
+    if NOT_SPECIFIED in (m_involvement, m_followup):
+        trade_offs.append("Involvement not compared: the investor has not stated their preference yet.")
+        rule_results.append({
+            "rule": "involvement_and_followup",
+            "dimension": "Involvement & Follow-up",
+            "result": "TRADE_OFF",
+            "reason": "Investor has not stated involvement and follow-up preferences yet.",
+            "is_mandatory": False,
+        })
+    elif requires_regular_followup and m_followup in ["NO_FOLLOW_UP", "PASSIVE"]:
         trade_offs.append(
             "Involvement friction: Investor prefers passive engagement with no routine follow-up, but this operational expansion requires monthly unit reviews."
         )

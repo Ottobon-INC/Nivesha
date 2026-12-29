@@ -6,12 +6,14 @@ until valid mutual consent + reviewer_approved == True (or owning founder / revi
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from app.models.models import Connection, ConnectionStatus, User, UserRole, Venture
+from app.models.models import Connection, ConnectionStatus, User, UserRole, Venture, VerificationStatus
 from app.services.financial_metrics_service import CONFIDENTIALITY_RANK
 
 _POST_CONSENT_PNL_KEYS = {
@@ -61,6 +63,250 @@ def has_valid_post_consent_access(v: Venture, current_user: Optional[User], db: 
         )
         return conn is not None
     return False
+
+
+# Only ventures a reviewer has finished checking are published to investors and to other founders.
+PUBLISHED_STATUSES = (VerificationStatus.VERIFIED, VerificationStatus.PARTIALLY_VERIFIED)
+
+
+def is_venture_visible_to(v: Venture, current_user: Optional[User], db: Session) -> bool:
+    """Published ventures are visible to signed-in users; DRAFT and UNDER_REVIEW only to owner/reviewer.
+
+    An investor who already holds a fully approved connection keeps access while a venture is UNDER_REVIEW.
+    """
+    if not current_user:
+        return False
+    if current_user.role == UserRole.REVIEWER or v.founder_id == current_user.id:
+        return True
+    if v.verification_status in PUBLISHED_STATUSES:
+        return True
+    if v.verification_status == VerificationStatus.UNDER_REVIEW:
+        return has_valid_post_consent_access(v, current_user, db)
+    return False
+
+
+def visible_ventures_filter(current_user: User, db: Session):
+    """SQL condition with the same rule as is_venture_visible_to, for list queries (None = no restriction)."""
+    if current_user.role == UserRole.REVIEWER:
+        return None
+    published = Venture.verification_status.in_(PUBLISHED_STATUSES)
+    if current_user.role == UserRole.INVESTOR:
+        connected_ids = db.query(Connection.venture_id).filter(
+            Connection.investor_id == current_user.id,
+            Connection.status == ConnectionStatus.CONNECTED,
+            Connection.investor_consent == True,
+            Connection.founder_consent == True,
+            Connection.reviewer_approved == True,
+        )
+        return or_(
+            published,
+            and_(
+                Venture.verification_status == VerificationStatus.UNDER_REVIEW,
+                Venture.id.in_(connected_ids),
+            ),
+        )
+    return or_(published, Venture.founder_id == current_user.id)
+
+
+# ── Founder identity ────────────────────────────────────────────────────────────
+
+WITHHELD_FOUNDER_NAME = "Founder"
+_FOUNDER_IN_TEXT = "the founder"
+_TEAM_MEMBER_IN_TEXT = "a team member"
+_CONTACT_IN_TEXT = "[contact details withheld]"
+_SHARED_LATER = "Shared once your connection is approved."
+_HONORIFICS = r"(?:dr|mr|mrs|ms|smt|sri|shri|prof|chef|er|adv|ca)\.?"
+
+_EMAIL_RE = re.compile(r"[\w.+%'-]+@[\w-]+(?:\.[\w-]+)+")
+_PROFILE_LINK_RE = re.compile(
+    r"(?:https?://)?(?:[\w-]+\.)*(?:linkedin\.com|instagram\.com|facebook\.com|twitter\.com|x\.com|wa\.me|t\.me)/[^\s,;)\"']+",
+    re.IGNORECASE,
+)
+# Indian mobiles (98480 11111, 09848011111, +91-98480-11111) and any number written with a country code
+_PHONE_RE = re.compile(
+    r"(?<![\w.,/₹+-])(?:\+\d{1,3}[\s-]?(?:\(?\d{2,5}\)?[\s-]?){2,4}\d{2,5}|(?:91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5})(?![\w/]|[.,]\d)"
+)
+
+# Anyone written with a title ("Dr. K.S. Rao") even if not listed as a team member; place and company names stay
+_TITLED_PERSON_RE = re.compile(
+    r"(?<!\w)(?:Dr|Mr|Mrs|Ms|Smt|Prof)\.?\s+(?!(?:B\.?\s*R\.?\s*)?Ambedkar|Reddy['’]s)"
+    r"(?:[A-Z]\.\s*){0,3}[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?(?!\w)"
+)
+
+# "email", "alternate_email", "contactDetails", "personal_phone_2", "linkedin_url" ... but not "mobile_app_users"
+_CONTACT_WORDS = {
+    "email", "emails", "phone", "phones", "telephone", "mobile", "mobiles", "whatsapp", "linkedin", "contact", "contacts",
+}
+_CONTACT_KEY_ENDINGS = {
+    "number", "numbers", "no", "id", "address", "url", "link", "profile", "handle",
+    "details", "detail", "info", "information", "person", "name", "pii", "primary", "secondary",
+}
+_PERSON_KEY_WORDS = {"founder", "cofounder", "founders", "promoter", "director", "owner", "partner", "spouse", "person"}
+_PRIVATE_ADDRESS_KEYS = {"home_address", "residential_address", "personal_address"}
+_BACKUP_PERSON_KEYS = {"interim_operator", "backup_operator"}
+_NOT_A_NAME = {"tbd", "tba", "none", "nil", "pending", "team", "staff", "self", "founder", "not provided", "to be hired"}
+
+
+def can_see_founder_identity(max_allowed_rank: int) -> bool:
+    return max_allowed_rank >= CONFIDENTIALITY_RANK["POST_CONSENT"]
+
+
+def _key_words(key: Any) -> List[str]:
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(key))
+    return [w for w in re.split(r"[^a-z0-9]+", spaced.lower()) if w]
+
+
+def _is_contact_key(key: Any) -> bool:
+    words = _key_words(key)
+    if "_".join(words) in _PRIVATE_ADDRESS_KEYS:
+        return True
+    while words and (words[-1] in _CONTACT_KEY_ENDINGS or words[-1].isdigit()):
+        words.pop()
+    return bool(words) and words[-1] in _CONTACT_WORDS
+
+
+def _is_person_name_key(key: Any) -> bool:
+    words = _key_words(key)
+    if words == ["full", "name"] or words == ["founder", "title"]:
+        return True
+    return len(words) > 1 and words[-1] == "name" and bool(_PERSON_KEY_WORDS & set(words[:-1]))
+
+
+def _bare_name(name: Any) -> str:
+    return re.sub(rf"^\s*{_HONORIFICS}\s+", "", str(name or "").strip(), flags=re.IGNORECASE)
+
+
+def _name_patterns(name: Any) -> List["re.Pattern[str]"]:
+    words = _bare_name(name).split()
+    if not words or " ".join(words).lower() in _NOT_A_NAME:
+        return []
+    if len(words) == 1:
+        if len(words[0]) < 3:
+            return []
+        return [re.compile(rf"(?<!\w)(?:(?i:{_HONORIFICS})\s+)?{re.escape(words[0])}(?!\w)")]
+    # Full name, also when written with an extra middle initial
+    full = r"\s+(?:\w\.?\s+)?".join(re.escape(w) for w in words)
+    patterns = [re.compile(rf"(?<!\w)(?:{_HONORIFICS}\s+)?{full}(?!\w)", re.IGNORECASE)]
+    # "H. Varma"
+    if len(words[-1]) > 2:
+        patterns.append(
+            re.compile(rf"(?<!\w)(?:(?i:{_HONORIFICS})\s+)?{re.escape(words[0][0])}\.?\s*{re.escape(words[-1])}(?!\w)")
+        )
+    # "Dr. Varma" / "Mr Rao": a title followed by one part of the name
+    parts = "|".join(re.escape(w) for w in words if len(w) > 2)
+    if parts:
+        patterns.append(re.compile(rf"(?<!\w){_HONORIFICS}\s+(?:{parts})(?!\w)", re.IGNORECASE))
+    return patterns
+
+
+def _single_name_pattern(names: List[Any]) -> Optional["re.Pattern[str]"]:
+    """Any one part of the given names; used only where text is about the team ("Lakshmi runs billing")."""
+    parts = {w for n in names if _bare_name(n).lower() not in _NOT_A_NAME for w in _bare_name(n).split() if len(w) > 2}
+    if not parts:
+        return None
+    options = "|".join(re.escape(w) for w in sorted(parts, key=len, reverse=True))
+    return re.compile(rf"(?<!\w)(?:(?i:{_HONORIFICS})\s+)?(?:{options})(?!\w)")
+
+
+def _team_members(continuity: Any) -> List[Any]:
+    fg = continuity.get("founder_governance") if isinstance(continuity, dict) else None
+    team = fg.get("management_team") if isinstance(fg, dict) else None
+    members = team.get("members") if isinstance(team, dict) else None
+    return members if isinstance(members, list) else []
+
+
+def _other_people(v: Venture) -> List[str]:
+    """Names of team members and other people recorded in the venture, longest first."""
+    names = [m.get("name") if isinstance(m, dict) else m for m in _team_members(v.continuity_plan)]
+
+    def walk(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            has_contact = any(_is_contact_key(k) for k in node)
+            for key, value in node.items():
+                words = _key_words(key)
+                if isinstance(value, str) and words and words[-1] == "name" and (has_contact or _is_person_name_key(key)):
+                    names.append(value)
+                walk(value)
+
+    for blob in (
+        v.continuity_plan, v.custom_answers, v.venture_story, v.arrangement_details,
+        v.operating_track_record, v.growth_plan, v.due_diligence_findings, v.diligence_brief,
+    ):
+        walk(blob)
+    founder = _bare_name(v.founder.full_name).lower() if v.founder else ""
+    unique = {n.strip() for n in names if isinstance(n, str) and n.strip() and _bare_name(n).lower() != founder}
+    return sorted(unique, key=len, reverse=True)
+
+
+def scrub_founder_identity(obj: Any, v: Optional[Venture], max_allowed_rank: int) -> Any:
+    """Remove people's names and contact details for callers without an approved connection.
+
+    Works at every depth: drops contact fields, and cleans names, any email address, phone number and
+    personal profile link out of free text.
+    """
+    if can_see_founder_identity(max_allowed_rank):
+        return obj
+    founder = v.founder if v else None
+    founder_patterns = _name_patterns(founder.full_name) if founder else []
+    people = _other_people(v) if v else []
+    team_patterns = [p for name in people for p in _name_patterns(name)]
+    team_part = _single_name_pattern(people)
+    founder_part = _single_name_pattern([founder.full_name]) if founder else None
+
+    def clean_text(value: str, about_team: bool) -> str:
+        value = _EMAIL_RE.sub(_CONTACT_IN_TEXT, value)
+        value = _PROFILE_LINK_RE.sub(_CONTACT_IN_TEXT, value)
+        value = _PHONE_RE.sub(_CONTACT_IN_TEXT, value)
+        for pattern in founder_patterns:
+            value = pattern.sub(_FOUNDER_IN_TEXT, value)
+        for pattern in team_patterns:
+            value = pattern.sub(_TEAM_MEMBER_IN_TEXT, value)
+        value = _TITLED_PERSON_RE.sub("(name withheld)", value)
+        if about_team:
+            if team_part:
+                value = team_part.sub(_TEAM_MEMBER_IN_TEXT, value)
+            if founder_part:
+                value = founder_part.sub(_FOUNDER_IN_TEXT, value)
+        return value
+
+    def clean(value: Any, about_team: bool = False) -> Any:
+        if isinstance(value, str):
+            return clean_text(value, about_team)
+        if isinstance(value, list):
+            return [clean(item, about_team) for item in value]
+        if isinstance(value, dict):
+            is_person = any(_is_contact_key(k) for k in value)
+            result = {}
+            for key, item in value.items():
+                if _is_contact_key(key) or _is_person_name_key(key) or (is_person and _key_words(key) == ["name"]):
+                    continue
+                if key in _BACKUP_PERSON_KEYS and isinstance(item, str) and item.strip():
+                    result[key] = _SHARED_LATER
+                    continue
+                result[key] = clean(item, about_team or key == "management_team")
+            return result
+        return value
+
+    return clean(obj)
+
+
+def _withhold_team_names(continuity: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep roles and responsibilities, but not people's names, before the connection is approved."""
+    if not _team_members(continuity):
+        return continuity
+    fg = continuity["founder_governance"]
+    members = []
+    for m in _team_members(continuity):
+        if isinstance(m, dict) and m.get("name"):
+            members.append({**m, "name": "Team member", "name_redacted": True})
+        elif isinstance(m, str):
+            members.append("Team member")
+        else:
+            members.append(m)
+    return {**continuity, "founder_governance": {**fg, "management_team": {**fg["management_team"], "members": members}}}
 
 
 def get_max_confidentiality_rank(v: Venture, current_user: Optional[User], db: Session) -> int:
@@ -263,6 +509,9 @@ def redact_custom_answers(
     if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
         return data
 
+    # Founder/admin working material never goes to investors (contact details: see scrub_founder_identity)
+    data = {k: val for k, val in data.items() if str(k).strip().lower() not in FOUNDER_ADMIN_ONLY_KEYS}
+
     if isinstance(data.get("entity_metadata"), dict) and max_allowed_rank < CONFIDENTIALITY_RANK["POST_CONSENT"]:
         meta = dict(data["entity_metadata"])
         if meta.get("cin_llpin"):
@@ -307,6 +556,16 @@ def redact_custom_answers(
 
     return data
 
+
+FOUNDER_ADMIN_ONLY_KEYS = {
+    "raw_transcripts",
+    "template_answers",
+    "template_answers_v2",
+    "v2_template_qa",
+    "correction_requests",
+    "private_source_documents",
+    "copilot_extraction_drafts",
+}
 
 RESTRICTED_REVIEWER_SUBKEYS = {
     "internal_notes",
@@ -399,6 +658,8 @@ def apply_level_visibility_envelopes(
                 "founder_ownership_pct": None,
                 "founder_ownership_redacted": True,
             }
+
+        safe_cont = _withhold_team_names(safe_cont)
 
         gre = safe_story.get("governance_risk_exit")
         if isinstance(gre, dict) and gre.get("exit_conditions_and_dependencies"):

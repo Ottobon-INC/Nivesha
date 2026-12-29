@@ -85,7 +85,7 @@ def ticket_env(monkeypatch):
             ticket_max=2000000.0,
             capital_structures=["LOAN"],
             proposed_arrangement="LOAN",
-            verification_status=VerificationStatus.UNDER_REVIEW,
+            verification_status=VerificationStatus.PARTIALLY_VERIFIED,
             version=1,
         )
         v_missing_tickets = Venture(
@@ -100,7 +100,7 @@ def ticket_env(monkeypatch):
             ticket_max=None,
             capital_structures=["LOAN"],
             proposed_arrangement="LOAN",
-            verification_status=VerificationStatus.UNDER_REVIEW,
+            verification_status=VerificationStatus.PARTIALLY_VERIFIED,
             version=1,
         )
         v_invalid_bounds = Venture(
@@ -115,7 +115,7 @@ def ticket_env(monkeypatch):
             ticket_max=3000000.0,  # exceeds capital_target
             capital_structures=["LOAN"],
             proposed_arrangement="LOAN",
-            verification_status=VerificationStatus.UNDER_REVIEW,
+            verification_status=VerificationStatus.PARTIALLY_VERIFIED,
             version=1,
         )
         db.add_all([v_valid, v_missing_tickets, v_invalid_bounds])

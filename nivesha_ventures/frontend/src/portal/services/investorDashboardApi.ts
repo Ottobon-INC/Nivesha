@@ -12,6 +12,8 @@ import type {
 export interface InvestorDashboardSnapshot {
   ventures: VentureDetail[];
   mandate: InvestorMandate | null;
+  /** True only when the backend confirmed that this investor has not saved preferences yet. */
+  preferencesNotSet?: boolean;
   investorProfile: InvestorProfile | null;
   matches: MatchCase[];
   recommendedMatches: RecommendedVentureMatch[];
@@ -64,6 +66,14 @@ async function fetchOptionalJson<T>(url: string, token: string): Promise<T | nul
   return (await res.json()) as T;
 }
 
+/** Null means the investor has not saved any preferences yet; other failures still throw. */
+async function fetchMandate(token: string): Promise<InvestorMandate | null> {
+  const res = await fetch('/api/mandates/me', { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Could not load your investment preferences (error ${res.status}).`);
+  return (await res.json()) as InvestorMandate;
+}
+
 export async function fetchInvestorDashboardSnapshot(
   token: string,
   authMode: 'backend' | 'demo-local' | null,
@@ -96,7 +106,7 @@ export async function fetchInvestorDashboardSnapshot(
       appointmentsRes,
     ] = await Promise.allSettled([
       authorizedJson<VentureDetail[]>('/api/ventures', token),
-      authorizedJson<InvestorMandate>('/api/mandates/me', token),
+      fetchMandate(token),
       fetchOptionalJson<InvestorProfile>('/api/mandates/investor-profile', token),
       authorizedJson<MatchCase[]>('/api/matches', token),
       authorizedJson<RecommendedVentureMatch[]>('/api/matches/recommended?limit=10', token),
@@ -116,6 +126,7 @@ export async function fetchInvestorDashboardSnapshot(
     return {
       ventures: venturesRes.status === 'fulfilled' ? venturesRes.value : [],
       mandate: mandateRes.status === 'fulfilled' ? mandateRes.value : null,
+      preferencesNotSet: mandateRes.status === 'fulfilled' && mandateRes.value === null,
       investorProfile: investorProfile.status === 'fulfilled' ? investorProfile.value : null,
       matches: matchesRes.status === 'fulfilled' ? matchesRes.value : [],
       recommendedMatches: recommendedRes.status === 'fulfilled' ? recommendedRes.value : [],

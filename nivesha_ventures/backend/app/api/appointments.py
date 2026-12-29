@@ -17,6 +17,13 @@ from app.models.models import (
 )
 from app.schemas.schemas import AppointmentRequestCreate, AppointmentRequestResponse
 from app.services.matching_service import is_match_case_stale
+from app.services.confidentiality_service import (
+    WITHHELD_FOUNDER_NAME,
+    can_see_founder_identity,
+    get_max_confidentiality_rank,
+    is_venture_visible_to,
+    scrub_founder_identity,
+)
 from app.api.auth import get_current_user
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
@@ -43,11 +50,14 @@ def _is_match_case_eligible_for_appointment(mc: Optional[MatchCase]) -> bool:
     return True
 
 
-def format_appointment(appt: AppointmentRequest) -> AppointmentRequestResponse:
+def format_appointment(appt: AppointmentRequest, viewer: User, db: Session) -> AppointmentRequestResponse:
     v_name = appt.venture.company_name if appt.venture else "Venture"
     inv_name = appt.investor.full_name if appt.investor else "Investor"
     inv_firm = appt.investor.firm_or_company if appt.investor else None
-    fnd_name = appt.founder.full_name if appt.founder else "Founder"
+    # A meeting can be requested before all three approvals, so the founder's identity follows the venture rule
+    rank = get_max_confidentiality_rank(appt.venture, viewer, db) if appt.venture else 0
+    identity_visible = can_see_founder_identity(rank)
+    fnd_name = appt.founder.full_name if appt.founder and identity_visible else WITHHELD_FOUNDER_NAME
 
     return AppointmentRequestResponse(
         id=appt.id,
@@ -57,14 +67,14 @@ def format_appointment(appt: AppointmentRequest) -> AppointmentRequestResponse:
         investor_id=appt.investor_id,
         investor_name=inv_name,
         investor_firm=inv_firm,
-        founder_id=appt.founder_id,
+        founder_id=appt.founder_id if identity_visible else None,
         founder_name=fnd_name,
         requested_by=appt.requested_by,
-        meeting_purpose=appt.meeting_purpose,
+        meeting_purpose=scrub_founder_identity(appt.meeting_purpose, appt.venture, rank),
         sharing_scope=appt.sharing_scope,
         preferred_times=appt.preferred_times or [],
         status=appt.status,
-        notes=appt.notes,
+        notes=scrub_founder_identity(appt.notes, appt.venture, rank),
         created_at=appt.created_at,
     )
 
@@ -139,6 +149,12 @@ def create_appointment(
             detail="Match case must be approved for facilitation before requesting an appointment.",
         )
 
+    if not is_venture_visible_to(venture, current_user, db):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Venture must finish review before scheduling appointments.",
+        )
+
     if is_match_case_stale(mc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -195,7 +211,7 @@ def create_appointment(
 
     db.commit()
     db.refresh(appt)
-    return format_appointment(appt)
+    return format_appointment(appt, current_user, db)
 
 
 @router.get("", response_model=List[AppointmentRequestResponse])
@@ -212,7 +228,7 @@ def list_appointments(
     else:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized role.")
 
-    return [format_appointment(a) for a in appts]
+    return [format_appointment(a, current_user, db) for a in appts]
 
 
 @router.patch("/{id}/status", response_model=AppointmentRequestResponse)
@@ -279,4 +295,4 @@ def update_appointment_status(
 
     db.commit()
     db.refresh(appt)
-    return format_appointment(appt)
+    return format_appointment(appt, current_user, db)

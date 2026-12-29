@@ -61,6 +61,7 @@ function makePreviewTestVenture(): VentureDetail {
     id: 'ven-t2b01-preview',
     founder_id: FOUNDER_USER.id,
     founder_name: FOUNDER_USER.full_name,
+    founder_identity_visible: true,
     founder_title: 'Producer',
     company_name: 'Garuda Pictures Pvt Ltd',
     tag_line: 'Mythological feature film production slate',

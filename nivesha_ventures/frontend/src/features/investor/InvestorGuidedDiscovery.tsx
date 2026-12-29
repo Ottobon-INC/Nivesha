@@ -1,12 +1,44 @@
 import React, { useState, useEffect } from 'react';
 import { VentureCard, InvestorMandate, InvestorProfile, RecommendedVentureMatch, User, MatchCase } from '../../shared/types';
-import { Api } from '../../shared/api';
+import { Api, ApiError } from '../../shared/api';
+import { isFounderVisible } from '../../shared/founderIdentity';
 import { formatINR } from '../../shared/formatters';
 import { getReviewerFindingBadge } from '../../shared/ventureDisplayHelpers';
 import { getRecommendationFitLabel, getRecommendationFitToneColor } from './investorMatchLabels';
 import './VentureSplitCard.css';
 
 // Human-readable enum translation helper
+type PreferencesState = 'LOADING' | 'SET' | 'NOT_SET' | 'ERROR' | 'SIGNED_OUT';
+
+/** Stored by the backend when a question was left unanswered. */
+const NOT_SPECIFIED = 'NOT_SPECIFIED';
+
+const PREFERENCES_MESSAGE: Record<Exclude<PreferencesState, 'SET'>, string> = {
+  LOADING: 'Loading…',
+  NOT_SET: 'Not set yet. Choose what you are looking for to see how each business fits.',
+  ERROR: 'We could not load your preferences. Nothing has been changed.',
+  SIGNED_OUT: 'Sign in as an investor to set your preferences.',
+};
+
+/** Reads only what the investor saved; anything unanswered stays empty. */
+function readSavedPreferences(m: InvestorMandate | null) {
+  const answer = (value?: string | null) => (value && value !== NOT_SPECIFIED ? value : '');
+  return {
+    arrangement: m?.accepted_arrangements?.[0] || m?.acceptable_structures?.[0] || '',
+    involvement: answer(m?.desired_involvement),
+    followUp: answer(m?.willing_to_follow_up),
+    min: m?.ticket_min ?? null,
+    max: m?.ticket_max ?? null,
+  };
+}
+
+function formatBudget(min: number | null, max: number | null): string {
+  if (min !== null && max !== null) return `${formatINR(min)} – ${formatINR(max)}`;
+  if (min !== null) return `from ${formatINR(min)}`;
+  if (max !== null) return `up to ${formatINR(max)}`;
+  return 'not set';
+}
+
 function formatReadableEnum(val?: string | null): string {
   if (!val) return 'Not disclosed';
   const mapping: Record<string, string> = {
@@ -222,6 +254,9 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
   onSelectVenture,
 }) => {
   const [mandate, setMandate] = useState<InvestorMandate | null>(null);
+  const [preferencesState, setPreferencesState] = useState<PreferencesState>('LOADING');
+  const [recommendationsFailed, setRecommendationsFailed] = useState(false);
+  const [preferencesError, setPreferencesError] = useState<string | null>(null);
   const [investorProfile, setInvestorProfile] = useState<InvestorProfile | null>(null);
   const [recommendedMatches, setRecommendedMatches] = useState<RecommendedVentureMatch[]>([]);
   const [ventures, setVentures] = useState<VentureCard[]>([]);
@@ -232,12 +267,22 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
   const [isEditingMandate, setIsEditingMandate] = useState(false);
   const [savingMandate, setSavingMandate] = useState(false);
 
-  // Draft mandate form controls
-  const [selectedArrangement, setSelectedArrangement] = useState<string>('LOAN');
-  const [selectedInvolvement, setSelectedInvolvement] = useState<string>('ACTIVE_ADVISORY');
-  const [selectedFollowUp, setSelectedFollowUp] = useState<string>('MONTHLY_CHECK_IN');
-  const [minContribution, setMinContribution] = useState<number>(500000);
-  const [maxContribution, setMaxContribution] = useState<number>(50000000);
+  // Draft mandate form controls (empty / null = the investor has not chosen anything)
+  const [selectedArrangement, setSelectedArrangement] = useState<string>('');
+  const [selectedInvolvement, setSelectedInvolvement] = useState<string>('');
+  const [selectedFollowUp, setSelectedFollowUp] = useState<string>('');
+  const [minContribution, setMinContribution] = useState<number | null>(null);
+  const [maxContribution, setMaxContribution] = useState<number | null>(null);
+
+  const showSavedPreferences = (m: InvestorMandate | null) => {
+    const saved = readSavedPreferences(m);
+    setMandate(m);
+    setSelectedArrangement(saved.arrangement);
+    setSelectedInvolvement(saved.involvement);
+    setSelectedFollowUp(saved.followUp);
+    setMinContribution(saved.min);
+    setMaxContribution(saved.max);
+  };
 
   // Inline card expandable previews
   const [activeDiligenceVentureId, setActiveDiligenceVentureId] = useState<string | null>(null);
@@ -267,29 +312,22 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
       setMatchCases(caseMap);
 
       if (currentUser?.role === 'INVESTOR' && Api.getToken()) {
-        try {
-          const [m, fp, recs] = await Promise.all([
-            Api.getMyMandate().catch(() => null),
-            Api.getInvestorProfile().catch(() => null),
-            Api.getRecommendedMatches().catch(() => []),
-          ]);
-          if (m) {
-            setMandate(m);
-            if (m.accepted_arrangements && m.accepted_arrangements.length > 0) {
-              setSelectedArrangement(m.accepted_arrangements[0]);
-            } else if (m.acceptable_structures && m.acceptable_structures.length > 0) {
-              setSelectedArrangement(m.acceptable_structures[0]);
-            }
-            if (m.desired_involvement) setSelectedInvolvement(m.desired_involvement);
-            if (m.willing_to_follow_up) setSelectedFollowUp(m.willing_to_follow_up);
-            if (m.ticket_min !== undefined && m.ticket_min !== null) setMinContribution(m.ticket_min);
-            if (m.ticket_max !== undefined && m.ticket_max !== null) setMaxContribution(m.ticket_max);
-          }
-          setInvestorProfile(fp);
-          setRecommendedMatches(Array.isArray(recs) ? recs : []);
-        } catch {
-          // If no stored mandate, fall back to default
+        // Settled one by one, so a failed request is never mistaken for "nothing saved"
+        const [m, fp, recs] = await Promise.allSettled([
+          Api.getMyMandate(),
+          Api.getInvestorProfile(),
+          Api.getRecommendedMatches(),
+        ]);
+        if (m.status === 'fulfilled') {
+          showSavedPreferences(m.value);
+          setPreferencesState('SET');
+        } else {
+          showSavedPreferences(null);
+          setPreferencesState(m.reason instanceof ApiError && m.reason.status === 404 ? 'NOT_SET' : 'ERROR');
         }
+        setInvestorProfile(fp.status === 'fulfilled' ? fp.value : null);
+        setRecommendedMatches(recs.status === 'fulfilled' && Array.isArray(recs.value) ? recs.value : []);
+        setRecommendationsFailed(recs.status === 'rejected');
       }
     } catch (err) {
       console.error('Failed to load investor discovery data', err);
@@ -299,15 +337,33 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
   };
 
   useEffect(() => {
+    // Never carry one person's preferences over to the next signed-in user
+    showSavedPreferences(null);
+    setPreferencesState(currentUser?.role === 'INVESTOR' ? 'LOADING' : 'SIGNED_OUT');
+    setPreferencesError(null);
+    setIsEditingMandate(false);
+    setInvestorProfile(null);
+    setRecommendedMatches([]);
+    setRecommendationsFailed(false);
     loadData();
   }, [currentUser]);
 
   // Determine if draft criteria differ from currently applied mandate
-  const appliedArrangement = mandate?.accepted_arrangements?.[0] || 'LOAN';
-  const appliedInvolvement = mandate?.desired_involvement || 'ACTIVE_ADVISORY';
-  const appliedFollowUp = mandate?.willing_to_follow_up || 'MONTHLY_CHECK_IN';
-  const appliedMin = mandate?.ticket_min ?? 500000;
-  const appliedMax = mandate?.ticket_max ?? 50000000;
+  const {
+    arrangement: appliedArrangement,
+    involvement: appliedInvolvement,
+    followUp: appliedFollowUp,
+    min: appliedMin,
+    max: appliedMax,
+  } = readSavedPreferences(mandate);
+
+  // Someone can accept several deal types (set in the investor dashboard); show all of them
+  const appliedDealTypes = (mandate?.accepted_arrangements?.length
+    ? mandate.accepted_arrangements
+    : mandate?.acceptable_structures || []
+  )
+    .map((a) => formatReadableEnum(a))
+    .join(', ');
 
   const hasUnsavedChanges =
     selectedArrangement !== appliedArrangement ||
@@ -321,21 +377,37 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
       onOpenLogin();
       return;
     }
+    if (preferencesState !== 'SET' && preferencesState !== 'NOT_SET') return;
+    if (!hasUnsavedChanges) {
+      setPreferencesError(mandate ? 'Nothing has changed yet.' : 'Choose at least one preference first.');
+      return;
+    }
+    if (minContribution !== null && maxContribution !== null && minContribution > maxContribution) {
+      setPreferencesError('The minimum amount cannot be more than the maximum.');
+      return;
+    }
     try {
       setSavingMandate(true);
-      const updated = await Api.updateMyMandate({
-        accepted_arrangements: [selectedArrangement],
-        acceptable_structures: [selectedArrangement],
-        desired_involvement: selectedInvolvement,
-        willing_to_follow_up: selectedFollowUp,
-        ticket_min: minContribution,
-        ticket_max: maxContribution,
-      });
-      setMandate(updated);
+      setPreferencesError(null);
+      // Send only what the investor changed; everything else stays exactly as saved, or not set
+      const changes: Partial<InvestorMandate> = {
+        firm_name: mandate?.firm_name || currentUser.firm_or_company || currentUser.full_name,
+      };
+      if (selectedArrangement !== appliedArrangement) {
+        changes.accepted_arrangements = selectedArrangement ? [selectedArrangement] : [];
+        changes.acceptable_structures = changes.accepted_arrangements;
+      }
+      if (selectedInvolvement !== appliedInvolvement) changes.desired_involvement = selectedInvolvement || NOT_SPECIFIED;
+      if (selectedFollowUp !== appliedFollowUp) changes.willing_to_follow_up = selectedFollowUp || NOT_SPECIFIED;
+      if (minContribution !== appliedMin) changes.ticket_min = minContribution;
+      if (maxContribution !== appliedMax) changes.ticket_max = maxContribution;
+      const updated = await Api.updateMyMandate(changes);
+      showSavedPreferences(updated);
+      setPreferencesState('SET');
       await loadData();
       setIsEditingMandate(false);
     } catch (err: any) {
-      alert(`Error updating preferences: ${err.message}`);
+      setPreferencesError(`Your preferences were not saved: ${err.message}`);
     } finally {
       setSavingMandate(false);
     }
@@ -347,6 +419,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
     setSelectedFollowUp(appliedFollowUp);
     setMinContribution(appliedMin);
     setMaxContribution(appliedMax);
+    setPreferencesError(null);
     setIsEditingMandate(false);
   };
 
@@ -356,7 +429,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
       return;
     }
     setDirectDMModalVenture(v);
-    setDirectDMNote(`Hi ${v.founder_name || v.company_name} team, I reviewed your venture dossier on Nivesha and would like to text directly to discuss your round.`);
+    setDirectDMNote(`Hi ${v.company_name} team, I reviewed your venture dossier on Nivesha and would like to text directly to discuss your round.`);
   };
 
   const handleSendDirectDM = async () => {
@@ -398,7 +471,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                 margin: 0,
               }}
             >
-              Businesses Matched to Your Preferences
+              {preferencesState === 'SET' ? 'Businesses Matched to Your Preferences' : 'Explore Businesses'}
             </h1>
             <p style={{ fontSize: '14.5px', color: '#475569', margin: '6px 0 0 0', maxWidth: '700px' }}>
               Review listed businesses alongside their Nivesha verification status—showing both strengths and open diligence questions.
@@ -450,59 +523,67 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
               Your Preferences:
             </span>
 
-            <span
-              style={{
-                fontSize: '12px',
-                fontWeight: 600,
-                color: '#0f172a',
-                backgroundColor: '#f5f5f7',
-                padding: '4px 10px',
-                borderRadius: '8px',
-              }}
-              title="Applied deal type"
-            >
-              {formatReadableEnum(appliedArrangement)}
-            </span>
+            {preferencesState !== 'SET' ? (
+              <span role="status" style={{ fontSize: '13px', color: '#475569' }}>
+                {PREFERENCES_MESSAGE[preferencesState]}
+              </span>
+            ) : (
+              <>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: '#0f172a',
+                    backgroundColor: '#f5f5f7',
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                  }}
+                  title="Applied deal type"
+                >
+                  {appliedDealTypes || 'Any deal type'}
+                </span>
 
-            <span
-              style={{
-                fontSize: '12px',
-                color: '#475569',
-                backgroundColor: '#f5f5f7',
-                padding: '4px 10px',
-                borderRadius: '8px',
-              }}
-              title="Involvement level"
-            >
-              {formatReadableEnum(appliedInvolvement)}
-            </span>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    color: '#475569',
+                    backgroundColor: '#f5f5f7',
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                  }}
+                  title="Involvement level"
+                >
+                  {appliedInvolvement ? formatReadableEnum(appliedInvolvement) : 'Involvement not set'}
+                </span>
 
-            <span
-              style={{
-                fontSize: '12px',
-                color: '#475569',
-                backgroundColor: '#f5f5f7',
-                padding: '4px 10px',
-                borderRadius: '8px',
-              }}
-              title="Follow-up commitment"
-            >
-              {formatReadableEnum(appliedFollowUp)}
-            </span>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    color: '#475569',
+                    backgroundColor: '#f5f5f7',
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                  }}
+                  title="Follow-up commitment"
+                >
+                  {appliedFollowUp ? formatReadableEnum(appliedFollowUp) : 'Check-ins not set'}
+                </span>
 
-            <span
-              style={{
-                fontSize: '12px',
-                fontWeight: 600,
-                color: '#0f172a',
-                backgroundColor: '#f5f5f7',
-                padding: '4px 10px',
-                borderRadius: '8px',
-              }}
-              title="Your investment budget"
-            >
-              Budget: {formatINR(appliedMin)} – {formatINR(appliedMax)}
-            </span>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: '#0f172a',
+                    backgroundColor: '#f5f5f7',
+                    padding: '4px 10px',
+                    borderRadius: '8px',
+                  }}
+                  title="Your investment budget"
+                >
+                  Budget: {formatBudget(appliedMin, appliedMax)}
+                </span>
+              </>
+            )}
 
             {hasUnsavedChanges && (
               <span
@@ -524,7 +605,12 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
           {/* Edit Preferences Toggle */}
           <button
             type="button"
-            onClick={() => setIsEditingMandate(!isEditingMandate)}
+            disabled={preferencesState === 'LOADING'}
+            onClick={() => {
+              if (preferencesState === 'SIGNED_OUT') onOpenLogin();
+              else if (preferencesState === 'ERROR') void loadData();
+              else setIsEditingMandate(!isEditingMandate);
+            }}
             className="nv-btn-secondary"
             style={{
               padding: '8px 16px',
@@ -532,12 +618,20 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
               whiteSpace: 'nowrap',
             }}
           >
-            {isEditingMandate ? 'Close Editor' : 'Edit Preferences'}
+            {preferencesState === 'SIGNED_OUT'
+              ? 'Sign In'
+              : preferencesState === 'ERROR'
+                ? 'Try Again'
+                : isEditingMandate
+                  ? 'Close Editor'
+                  : preferencesState === 'NOT_SET'
+                    ? 'Set Preferences'
+                    : 'Edit Preferences'}
           </button>
         </div>
 
         {/* INLINE EXPANDABLE PREFERENCES FORM */}
-        {isEditingMandate && (
+        {isEditingMandate && (preferencesState === 'SET' || preferencesState === 'NOT_SET') && (
           <div
             style={{
               marginTop: '18px',
@@ -556,6 +650,10 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                   onChange={(e) => setSelectedArrangement(e.target.value)}
                   style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid rgba(15, 23, 42, 0.12)', background: '#f5f5f7', fontSize: '13px', color: '#0f172a' }}
                 >
+                  <option value="">Any deal type</option>
+                  {selectedArrangement && !['LOAN', 'SECURED_COLLATERAL_DEBT', 'REVENUE_SHARE', 'EQUITY', 'FRACTIONAL_EQUITY_UNITS', 'GROWTH_EQUITY_WITH_REV_SHARE'].includes(selectedArrangement) && (
+                    <option value={selectedArrangement}>{formatReadableEnum(selectedArrangement)}</option>
+                  )}
                   <option value="LOAN">Loan / Fixed Debt</option>
                   <option value="SECURED_COLLATERAL_DEBT">Secured Collateral Debt</option>
                   <option value="REVENUE_SHARE">Revenue Share / Royalty</option>
@@ -575,6 +673,10 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                   onChange={(e) => setSelectedInvolvement(e.target.value)}
                   style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid rgba(15, 23, 42, 0.12)', background: '#f5f5f7', fontSize: '13px', color: '#0f172a' }}
                 >
+                  <option value="">Not chosen</option>
+                  {selectedInvolvement && !['ACTIVE_ADVISORY', 'MONTHLY_ADVISORY', 'ACTIVE_HANDS_ON', 'PASSIVE', 'HANDS_OFF'].includes(selectedInvolvement) && (
+                    <option value={selectedInvolvement}>{formatReadableEnum(selectedInvolvement)}</option>
+                  )}
                   <option value="ACTIVE_ADVISORY">Active Advisory</option>
                   <option value="MONTHLY_ADVISORY">Monthly Advisory</option>
                   <option value="ACTIVE_HANDS_ON">Active Operational Lead</option>
@@ -593,6 +695,10 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                   onChange={(e) => setSelectedFollowUp(e.target.value)}
                   style={{ width: '100%', padding: '9px 12px', borderRadius: '10px', border: '1px solid rgba(15, 23, 42, 0.12)', background: '#f5f5f7', fontSize: '13px', color: '#0f172a' }}
                 >
+                  <option value="">Not chosen</option>
+                  {selectedFollowUp && !['MONTHLY_CHECK_IN', 'MONTHLY_OPERATIONAL_REVIEWS', 'PERIODIC_CHECK_IN', 'NO_FOLLOW_UP'].includes(selectedFollowUp) && (
+                    <option value={selectedFollowUp}>{formatReadableEnum(selectedFollowUp)}</option>
+                  )}
                   <option value="MONTHLY_CHECK_IN">Monthly Check-In</option>
                   <option value="MONTHLY_OPERATIONAL_REVIEWS">Monthly Operational Reviews</option>
                   <option value="PERIODIC_CHECK_IN">Periodic Quarterly Check-In</option>
@@ -607,10 +713,14 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                 </label>
                 <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                   <select
-                    value={minContribution}
-                    onChange={(e) => setMinContribution(Number(e.target.value))}
+                    value={minContribution ?? ''}
+                    onChange={(e) => setMinContribution(e.target.value ? Number(e.target.value) : null)}
                     style={{ flex: 1, padding: '9px 10px', borderRadius: '10px', border: '1px solid rgba(15, 23, 42, 0.12)', background: '#f5f5f7', fontSize: '12.5px', color: '#0f172a' }}
                   >
+                    <option value="">No minimum</option>
+                    {minContribution !== null && ![250000, 500000, 1000000, 2000000, 5000000].includes(minContribution) && (
+                      <option value={minContribution}>{formatINR(minContribution)}</option>
+                    )}
                     <option value={250000}>₹2.5 Lakh</option>
                     <option value={500000}>₹5 Lakh</option>
                     <option value={1000000}>₹10 Lakh</option>
@@ -619,10 +729,14 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                   </select>
                   <span style={{ fontSize: '11px', color: '#64748b' }}>to</span>
                   <select
-                    value={maxContribution}
-                    onChange={(e) => setMaxContribution(Number(e.target.value))}
+                    value={maxContribution ?? ''}
+                    onChange={(e) => setMaxContribution(e.target.value ? Number(e.target.value) : null)}
                     style={{ flex: 1, padding: '9px 10px', borderRadius: '10px', border: '1px solid rgba(15, 23, 42, 0.12)', background: '#f5f5f7', fontSize: '12.5px', color: '#0f172a' }}
                   >
+                    <option value="">No maximum</option>
+                    {maxContribution !== null && ![2000000, 5000000, 10000000, 50000000].includes(maxContribution) && (
+                      <option value={maxContribution}>{formatINR(maxContribution)}</option>
+                    )}
                     <option value={2000000}>₹20 Lakh</option>
                     <option value={5000000}>₹50 Lakh</option>
                     <option value={10000000}>₹1 Crore</option>
@@ -631,6 +745,12 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                 </div>
               </div>
             </div>
+
+            {preferencesError && (
+              <div role="alert" style={{ marginBottom: '12px', fontSize: '13px', color: '#b91c1c' }}>
+                {preferencesError}
+              </div>
+            )}
 
             {/* Actions: Apply vs Reset */}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', alignItems: 'center' }}>
@@ -698,6 +818,12 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
               >
                 Start Investor Discovery &rarr;
               </button>
+            </div>
+          )}
+
+          {recommendationsFailed && (
+            <div role="alert" style={{ marginBottom: '16px', fontSize: '13.5px', color: '#475569' }}>
+              Recommended ventures could not be loaded right now. You can still browse the businesses below.
             </div>
           )}
 
@@ -1079,7 +1205,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                               {venture.tag_line || venture.business_context}
                             </p>
                             <div style={{ fontSize: '11.5px', color: 'rgba(248, 250, 252, 0.72)', marginTop: '4px' }}>
-                              Producer: {venture.founder_name} &bull; {venture.stage || 'Pre-Production'}
+                              Producer: {isFounderVisible(venture) ? venture.founder_name : 'name shared after approval'} &bull; {venture.stage || 'Pre-Production'}
                             </div>
                           </div>
                         </div>
@@ -1824,7 +1950,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
             </div>
 
             <p style={{ fontSize: '13px', color: '#536074', marginBottom: '16px', lineHeight: 1.45 }}>
-              Directly text founder <strong>{directDMModalVenture.founder_name}</strong>. Sending this message unlocks your private direct chat channel.
+              Directly text the founder of <strong>{directDMModalVenture.company_name}</strong>. Sending this message unlocks your private direct chat channel.
             </p>
 
             <div style={{ marginBottom: '14px' }}>

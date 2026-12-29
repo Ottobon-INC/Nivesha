@@ -27,7 +27,11 @@ export const FounderAndTeamSection: React.FC<FounderAndTeamSectionProps> = ({
         <SectionHeader
           kicker="Founder, Execution History & Team"
           title={data.founderName}
-          subtitle={`${data.founderTitle || 'Founder / Promoter'} · ${companyName}`}
+          subtitle={
+            data.founderIdentityWithheld
+              ? `Name shared once your connection is approved · ${companyName}`
+              : `${data.founderTitle || 'Founder / Promoter'} · ${companyName}`
+          }
           status={status}
           provenance={provenance}
         />

@@ -6,6 +6,10 @@ import { EmptyPanel } from '../dashboard/DashboardShared';
 
 interface InvestmentPreferencesSectionProps {
   mandate: InvestorMandate | null;
+  /** True when the backend confirmed that nothing has been saved yet. */
+  preferencesNotSet: boolean;
+  /** Used as the firm name when the investor saves preferences for the first time. */
+  defaultFirmName: string;
   token: string;
   onMandateUpdated: (updated: InvestorMandate) => Promise<void> | void;
 }
@@ -66,6 +70,8 @@ function formatArrangementLabel(code: string): string {
 
 export function InvestmentPreferencesSection({
   mandate,
+  preferencesNotSet,
+  defaultFirmName,
   token,
   onMandateUpdated,
 }: InvestmentPreferencesSectionProps) {
@@ -107,7 +113,7 @@ export function InvestmentPreferencesSection({
     setTicketMaxInput(mandate.ticket_max != null ? String(mandate.ticket_max) : '');
   }, [mandate]);
 
-  if (!mandate) {
+  if (!mandate && !preferencesNotSet) {
     return (
       <div className="nv-surface">
         <EmptyPanel
@@ -139,19 +145,29 @@ export function InvestmentPreferencesSection({
       return;
     }
 
+    if (!mandate && targetSectors.length === 0 && parsedMin == null && parsedMax == null) {
+      setErrorMsg('Choose at least one industry or an investment amount first.');
+      return;
+    }
+
     setSaving(true);
     try {
       const updated = await updateMyInvestorMandate(
         {
-          firm_name: mandate.firm_name,
-          locations: mandate.locations,
-          currency: mandate.currency,
-          time_horizon: mandate.time_horizon,
-          desired_involvement: mandate.desired_involvement,
-          willing_to_follow_up: mandate.willing_to_follow_up,
-          thesis_summary: mandate.thesis_summary ?? null,
-          preferences: mandate.preferences,
-          flexible_preferences: mandate.flexible_preferences,
+          // On the first save only the answers on this page are sent; nothing else is assumed
+          ...(mandate
+            ? {
+                firm_name: mandate.firm_name,
+                locations: mandate.locations,
+                currency: mandate.currency,
+                time_horizon: mandate.time_horizon,
+                desired_involvement: mandate.desired_involvement,
+                willing_to_follow_up: mandate.willing_to_follow_up,
+                thesis_summary: mandate.thesis_summary ?? null,
+                preferences: mandate.preferences,
+                flexible_preferences: mandate.flexible_preferences,
+              }
+            : { firm_name: defaultFirmName }),
           target_sectors: targetSectors,
           mandatory_sectors: mandatorySectors,
           target_stages: targetStages,
@@ -198,6 +214,14 @@ export function InvestmentPreferencesSection({
   return (
     <section className="nv-surface">
       <form onSubmit={handleSave} className="nv-pref-form">
+        {!mandate && (
+          <div className="nv-pref-field" role="status">
+            <span className="nv-subhead">You have not set your preferences yet</span>
+            <span className="nv-muted-sm">
+              Choose what you are looking for and save. Recommended ventures appear only after that.
+            </span>
+          </div>
+        )}
         {/* Preferred Industries + Mandatory Sector Constraints */}
         <div className="nv-pref-field">
           <span className="nv-subhead">Preferred Industries</span>

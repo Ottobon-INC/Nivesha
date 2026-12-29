@@ -71,6 +71,7 @@ import type {
   UseOfFundsData,
   VentureOverviewData,
 } from './universalTypes';
+import { getFounderDisplay, isFounderVisible } from '../../../shared/founderIdentity';
 
 const MAX_GALLERY_IMAGES = 6;
 
@@ -1113,8 +1114,9 @@ export function buildUniversalVentureModel(
       : null;
 
   const teamData: FounderAndTeamData = {
-    founderName: venture.founder_name,
-    founderTitle: venture.founder_title ?? null,
+    founderName: getFounderDisplay(venture).name,
+    founderTitle: getFounderDisplay(venture).title,
+    founderIdentityWithheld: !isFounderVisible(venture),
     industryExperienceYears:
       typeof fg.industry_experience_years === 'number' ? fg.industry_experience_years : null,
     executionHistory: execItems.map((it: any) => ({

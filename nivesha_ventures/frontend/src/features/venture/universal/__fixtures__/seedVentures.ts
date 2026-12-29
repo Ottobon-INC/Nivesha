@@ -15,6 +15,7 @@ export const SEED_VENTURE_FILM: VentureDetail = {
   id: 'ven-film-01',
   founder_id: 'usr-founder-film',
   founder_name: 'Raghavendra Rao',
+  founder_identity_visible: true,
   founder_title: 'Managing Producer & Director',
   company_name: "Vayuputra Productions - 'Garuda'",
   tag_line: 'Pan-Indian mythological action feature film seeking fractional equity co-producers.',
@@ -160,6 +161,7 @@ export const SEED_VENTURE_SHOE: VentureDetail = {
   id: 'ven-shoe-02',
   founder_id: 'usr-founder-shoe',
   founder_name: 'Vikramaditya Sahni',
+  founder_identity_visible: true,
   founder_title: 'Chief Executive & Founder',
   company_name: 'StrideCraft Footwear (Aethel Brand)',
   tag_line:
@@ -273,6 +275,7 @@ export const SEED_VENTURE_DEBT: VentureDetail = {
   id: 'ven-debt-03',
   founder_id: 'usr-founder-debt',
   founder_name: 'Suresh Chandra Patra',
+  founder_identity_visible: true,
   founder_title: 'Managing Director',
   company_name: 'Apex Precision Engineering',
   tag_line:
@@ -385,6 +388,7 @@ export const SEED_VENTURE_LOGISTICS: VentureDetail = {
   id: 'ven-logistics-04',
   founder_id: 'usr-founder-logistics',
   founder_name: 'Sravani Reddy',
+  founder_identity_visible: true,
   founder_title: 'Founder & CEO',
   company_name: 'GramaBlink Hyperlocal Logistics',
   tag_line:
@@ -498,6 +502,7 @@ export const SEED_VENTURE_HEALTH: VentureDetail = {
   id: 'ven-health-05',
   founder_id: 'usr-founder-healthcare',
   founder_name: 'Dr. Hariprasad Varma',
+  founder_identity_visible: true,
   founder_title: 'Medical Director & Senior Surgeon',
   company_name: 'Varma Multispeciality Care',
   tag_line:
@@ -609,6 +614,7 @@ export const SEED_VENTURE_REALESTATE: VentureDetail = {
   id: 'ven-re-06',
   founder_id: 'usr-founder-realestate',
   founder_name: 'Karthik Narayana',
+  founder_identity_visible: true,
   founder_title: 'Managing Partner',
   company_name: 'Suryam Meadows Plotted Layout (Phase 2)',
   tag_line:
@@ -718,6 +724,7 @@ export const SEED_VENTURE_MALABAR: VentureDetail = {
   id: 'ven-malabar-01',
   founder_id: 'usr-founder-restaurant',
   founder_name: 'Arvind Nair',
+  founder_identity_visible: true,
   founder_title: 'Founder & Managing Operator',
   company_name: 'The Malabar Coast Kitchen',
   tag_line: 'High-repeat coastal Indian casual dining expanding from Indiranagar to Koramangala.',

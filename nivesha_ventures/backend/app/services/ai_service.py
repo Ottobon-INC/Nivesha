@@ -24,7 +24,10 @@ from app.services.confidentiality_service import (
     apply_level_visibility_envelopes,
     get_max_confidentiality_rank,
     has_valid_post_consent_access,
+    is_venture_visible_to,
     redact_calculated_metrics,
+    scrub_founder_identity,
+    visible_ventures_filter,
     strip_restricted_reviewer_subfields,
 )
 from app.services.financial_metrics_service import CONFIDENTIALITY_RANK, compute_all_financial_metrics
@@ -110,7 +113,7 @@ class AIAssistantService:
             is_accessible = (
                 role_val == UserRole.REVIEWER.value
                 or (role_val == UserRole.FOUNDER.value and v.founder_id == user.id)
-                or (role_val == UserRole.INVESTOR.value and v.verification_status != VerificationStatus.DRAFT)
+                or (role_val == UserRole.INVESTOR.value and is_venture_visible_to(v, user, db))
             )
             if is_accessible:
                 accessible_ventures.append(v)
@@ -269,19 +272,7 @@ class AIAssistantService:
                     "update_cadence": cls._sanitize_text(fp.update_cadence, 80),
                 }
 
-            v_ids = [v.id for v in own_ventures]
-            if v_ids:
-                mcs = db.query(MatchCase).filter(MatchCase.venture_id.in_(v_ids)).limit(5).all()
-                for mc in mcs:
-                    match_cases_ctx.append({
-                        "venture_id": mc.venture_id,
-                        "outcome": mc.outcome.value if hasattr(mc.outcome, "value") else str(mc.outcome),
-                        "venture_version": mc.venture_version,
-                        "mandate_version": mc.mandate_version,
-                        "compatibility_reasons": mc.compatibility_reasons or [],
-                        "trade_offs": mc.trade_offs or [],
-                        "missing_information": mc.missing_information or [],
-                    })
+            # Match results belong to the investor and the reviewer, so they never enter the founder's chat
 
         elif role_val == UserRole.INVESTOR.value:
             mandate = db.query(InvestorMandate).filter(InvestorMandate.investor_id == user.id).first()
@@ -313,13 +304,13 @@ class AIAssistantService:
                     "expected_evidence": ip.expected_evidence or [],
                 }
 
-            # Top-K relevant ventures (exclude DRAFT ventures for investors; prioritize focused venture, budget fit, and keyword matches)
+            # Top-K relevant ventures (published ventures only; prioritize focused venture, budget fit, and keyword matches)
             all_ventures = (
                 db.query(Venture)
-                .filter(Venture.verification_status != VerificationStatus.DRAFT)
+                .filter(visible_ventures_filter(user, db))
                 .all()
             )
-            non_draft_ids = {v.id for v in all_ventures}
+            visible_ids = {v.id for v in all_ventures}
             scored_ventures = []
             for v in all_ventures:
                 haystack = f"{v.company_name} {v.sector} {v.location} {v.stage} {v.proposed_arrangement} {v.tag_line}".lower()
@@ -362,7 +353,7 @@ class AIAssistantService:
                     .all()
                 )
                 for mc in mcs:
-                    if mc.venture_id not in non_draft_ids:
+                    if mc.venture_id not in visible_ids:
                         continue
                     match_cases_ctx.append({
                         "venture_id": mc.venture_id,
@@ -444,7 +435,10 @@ class AIAssistantService:
             custom=v.custom_answers or {},
             max_allowed_rank=max_rank,
         )
-        story = envelopes["venture_story"]
+        # Clean before shortening, so a name cut in half cannot slip through
+        story = scrub_founder_identity(envelopes["venture_story"], v, max_rank)
+        tag_line = scrub_founder_identity(v.tag_line, v, max_rank)
+        business_context = scrub_founder_identity(v.business_context, v, max_rank)
         safe_track = envelopes["operating_track_record"]
         safe_growth = envelopes["growth_plan"]
         safe_arr = envelopes["arrangement_details"]
@@ -461,7 +455,7 @@ class AIAssistantService:
         item = {
             "id": v.id,
             "company_name": cls._sanitize_text(v.company_name, 100),
-            "tag_line": cls._sanitize_text(v.tag_line, 180),
+            "tag_line": cls._sanitize_text(tag_line, 180),
             "sector": cls._sanitize_text(v.sector, 64),
             "location": cls._sanitize_text(v.location, 64),
             "stage": cls._sanitize_text(v.stage, 64),
@@ -487,9 +481,9 @@ class AIAssistantService:
             "version": v.version,
         }
         if include_private:
-            item["business_context"] = cls._sanitize_text(v.business_context, 300)
+            item["business_context"] = cls._sanitize_text(business_context, 300)
             item["continuity_plan"] = envelopes["continuity_plan"]
-        return item
+        return scrub_founder_identity(item, v, max_rank)
 
     @classmethod
     def generate_response(
@@ -1027,7 +1021,7 @@ class AIAssistantService:
         contents.append({"role": "user", "parts": [{"text": message}]})
 
         clean_model = model.replace("models/", "")
-        endpoint = f"{api_url}/models/{clean_model}:generateContent?key={api_key}"
+        endpoint = f"{api_url}/models/{clean_model}:generateContent"
 
         payload = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
@@ -1039,7 +1033,7 @@ class AIAssistantService:
         }
 
         with httpx.Client(timeout=25.0) as client:
-            resp = client.post(endpoint, json=payload)
+            resp = client.post(endpoint, json=payload, headers={"x-goog-api-key": api_key})
             if resp.status_code != 200:
                 logger.error(f"Gemini API error {resp.status_code}: {resp.text}")
                 return None
@@ -1521,6 +1515,11 @@ OUTPUT FORMAT (single valid JSON object):
                         detail = f" — {'; '.join(reasons[:2])}" if reasons else ""
                         lines.append(f"• **{v_name}**: `{mc['outcome']}`{detail}")
                     reply = "\n".join(lines)
+                elif authorized_ctx.get("user_role") == UserRole.FOUNDER.value:
+                    reply = (
+                        "Match results are shared with investors and the review team, not in this chat. "
+                        "When an investor asks to connect with your venture, the request appears in your dashboard."
+                    )
                 else:
                     reply = (
                         "No MatchCase evaluation is currently recorded for this selection. "

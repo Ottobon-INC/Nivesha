@@ -11,6 +11,7 @@ import {
   getVentureVerificationBadge,
   resolveStorySectionText,
 } from '../shared/ventureDisplayHelpers';
+import { getFounderDisplay, isFounderVisible } from '../shared/founderIdentity';
 
 interface VentureDetailModalProps {
   venture: VentureDetail | null;
@@ -257,7 +258,8 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
               {venture.company_name}
             </h2>
             <div style={{ fontSize: '13.5px', color: '#0066cc', fontWeight: 600, marginBottom: '10px' }}>
-              {venture.founder_name} {venture.founder_title ? `· ${venture.founder_title}` : ''} · {venture.location}
+              {getFounderDisplay(venture).name} {getFounderDisplay(venture).title ? `· ${getFounderDisplay(venture).title}` : ''}
+              {isFounderVisible(venture) ? '' : '· name shared after approval'} · {venture.location}
             </div>
             <p style={{ margin: 0, fontSize: '14.5px', lineHeight: 1.6, color: '#4c5262' }}>
               {venture.tag_line}
@@ -639,7 +641,7 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <input
                   type="text"
-                  placeholder={`Write direct message to ${venture.founder_name || 'founder'}...`}
+                  placeholder={`Write direct message to ${isFounderVisible(venture) ? venture.founder_name : 'the founder'}...`}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   style={{

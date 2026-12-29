@@ -479,6 +479,17 @@ def test_j4_2_material_edit_drops_post_consent_access_in_api_and_ai(security_env
     patch_resp = client.patch("/api/ventures/sec-ven-pub-1", json={"capital_target": 6200000.0}, headers=fnd_hdr)
     assert patch_resp.status_code == 200
 
+    # The edit sends the venture back to review, so it is hidden until a reviewer publishes it again
+    assert client.get("/api/ventures/sec-ven-pub-1", headers=inv_hdr).status_code == 403
+    db = SessionLocal()
+    try:
+        db.query(Venture).filter(Venture.id == "sec-ven-pub-1").update(
+            {"verification_status": VerificationStatus.PARTIALLY_VERIFIED}
+        )
+        db.commit()
+    finally:
+        db.close()
+
     after_v = client.get("/api/ventures/sec-ven-pub-1", headers=inv_hdr).json()
     assert after_v["connection_status"] == ConnectionStatus.REQUESTED.value
     after_v_str = json.dumps(after_v)

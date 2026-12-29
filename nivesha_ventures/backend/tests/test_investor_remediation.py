@@ -1068,9 +1068,8 @@ def test_founder_venture_patch_stale_blocks_facilitation_and_review_blocks_appt_
         db.close()
 
     # Pre-consent confidentiality must be re-enforced immediately for Investor A
-    inv_v1_detail = client.get("/api/ventures/ven-pub-1", headers=inv_a)
-    assert inv_v1_detail.status_code == 200
-    assert inv_v1_detail.json()["connection_status"] == ConnectionStatus.REQUESTED.value
+    # (the venture is back under review, so an investor without an approved connection cannot open it)
+    assert client.get("/api/ventures/ven-pub-1", headers=inv_a).status_code == 403
 
     # Invariant 3: POST /api/appointments on invalidated mc-approved-a1 stays blocked (409) until Reviewer re-approves
     blocked_appt = client.post(
@@ -1093,6 +1092,30 @@ def test_founder_venture_patch_stale_blocks_facilitation_and_review_blocks_appt_
     )
     assert reapprove.status_code == 200
     assert reapprove.json()["review_stage"] == ReviewStage.APPROVED_FOR_FACILITATION.value
+
+    # ...once the reviewer has also published the edited venture again
+    booking = {
+        "venture_id": "ven-pub-1",
+        "match_case_id": "mc-approved-a1",
+        "meeting_purpose": "Before venture is published again",
+        "preferred_times": ["Mon 10:00 IST"],
+    }
+    assert client.post("/api/appointments", json=booking, headers=inv_a).status_code == 400
+    republish = client.patch(
+        "/api/ventures/ven-pub-1",
+        json={"verification_status": "PARTIALLY_VERIFIED"},
+        headers=rev_1,
+    )
+    assert republish.status_code == 200
+    inv_v1_detail = client.get("/api/ventures/ven-pub-1", headers=inv_a)
+    assert inv_v1_detail.status_code == 200
+    assert inv_v1_detail.json()["connection_status"] == ConnectionStatus.REQUESTED.value
+    # Publishing is a new venture version, so the match is approved once more against it
+    assert client.patch(
+        "/api/matches/mc-approved-a1/review",
+        params={"stage": ReviewStage.APPROVED_FOR_FACILITATION.value},
+        headers=rev_1,
+    ).status_code == 200
 
     rebooked_appt = client.post(
         "/api/appointments",

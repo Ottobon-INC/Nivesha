@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { SectionStatus, UniversalVentureViewModel } from '../universalTypes';
+import { isFounderVisible } from '../../../../shared/founderIdentity';
 
 interface UniversalWalkthroughProps {
   model: UniversalVentureViewModel;
@@ -143,7 +144,10 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
       const conn = s.connectWithFounder.data;
       rawScenes.push({
         label: 'NEXT STEP',
-        title: `Connect with ${model.venture.founder_name}`,
+        title:
+          isFounderVisible(model.venture)
+            ? `Connect with ${model.venture.founder_name}`
+            : 'Connect with the founder',
         copy:
           conn.clarificationItems[0]?.question ||
           'Review open diligence questions or send a clarification enquiry without committing funds.',

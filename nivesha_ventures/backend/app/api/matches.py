@@ -13,7 +13,6 @@ from app.models.models import (
     UserRole,
     ReviewStage,
     MatchOutcome,
-    VerificationStatus,
 )
 from app.schemas.schemas import MatchCaseResponse, MatchRunRequest, RecommendedVentureMatchResponse
 from app.services.matching_service import (
@@ -23,6 +22,7 @@ from app.services.matching_service import (
     reconcile_appointments_on_stage_change,
     upsert_match_case,
 )
+from app.services.confidentiality_service import is_venture_visible_to, visible_ventures_filter
 from app.api.auth import get_current_user
 
 router = APIRouter(prefix="/matches", tags=["matches"])
@@ -53,7 +53,7 @@ ALLOWED_REVIEW_STAGE_TRANSITIONS = {
 }
 
 
-def _assert_match_case_access(mc: MatchCase, current_user: User) -> None:
+def _assert_match_case_access(mc: MatchCase, current_user: User, db: Session) -> None:
     if current_user.role == UserRole.REVIEWER:
         return
     if (
@@ -61,7 +61,7 @@ def _assert_match_case_access(mc: MatchCase, current_user: User) -> None:
         and mc.mandate
         and mc.mandate.investor_id == current_user.id
         and mc.venture
-        and mc.venture.verification_status != VerificationStatus.DRAFT
+        and is_venture_visible_to(mc.venture, current_user, db)
     ):
         return
     if current_user.role == UserRole.FOUNDER and mc.venture and mc.venture.founder_id == current_user.id:
@@ -112,10 +112,10 @@ def run_match_assessment(
     if not venture:
         raise HTTPException(status_code=404, detail="Venture not found.")
 
-    if current_user.role == UserRole.INVESTOR and venture.verification_status == VerificationStatus.DRAFT:
+    if current_user.role == UserRole.INVESTOR and not is_venture_visible_to(venture, current_user, db):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot run match assessment on an unpublished draft venture.",
+            detail="Cannot run match assessment on a venture that is not published yet.",
         )
 
     if current_user.role == UserRole.INVESTOR:
@@ -162,7 +162,7 @@ def list_match_cases(
             .join(Venture, MatchCase.venture_id == Venture.id)
             .filter(
                 InvestorMandate.investor_id == current_user.id,
-                Venture.verification_status != VerificationStatus.DRAFT,
+                visible_ventures_filter(current_user, db),
             )
             .order_by(MatchCase.created_at.desc())
             .all()
@@ -202,7 +202,7 @@ def get_recommended_matches(
     profile = db.query(InvestorProfile).filter(InvestorProfile.investor_id == current_user.id).first()
     ventures = (
         db.query(Venture)
-        .filter(Venture.verification_status != VerificationStatus.DRAFT)
+        .filter(visible_ventures_filter(current_user, db))
         .all()
     )
     ranked = rank_ventures_for_investor(ventures, mandate, profile, limit=limit)
@@ -233,7 +233,7 @@ def get_match_case(
     mc = db.query(MatchCase).filter(MatchCase.id == id).first()
     if not mc:
         raise HTTPException(status_code=404, detail="Match case not found.")
-    _assert_match_case_access(mc, current_user)
+    _assert_match_case_access(mc, current_user, db)
     return format_match_case(mc)
 
 

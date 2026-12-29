@@ -97,9 +97,12 @@ export interface CalculatedMetricsEnvelope {
 
 export interface VentureDetail {
   id: string;
-  founder_id: string;
+  /** Null until the viewer may know who the founder is. */
+  founder_id: string | null;
   founder_name: string;
   founder_title?: string | null;
+  /** False when the backend withheld the founder's name (connection not approved yet). */
+  founder_identity_visible: boolean;
   company_name: string;
   tag_line: string;
   business_context: string;
@@ -171,7 +174,7 @@ export interface AppointmentRequest {
   investor_id: string;
   investor_name?: string | null;
   investor_firm?: string | null;
-  founder_id: string;
+  founder_id: string | null;
   founder_name?: string | null;
   requested_by: UserRole;
   meeting_purpose: string;

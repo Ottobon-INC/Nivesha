@@ -2,6 +2,7 @@ import React from 'react';
 import { VentureCard as VentureCardType } from '../shared/types';
 import { formatINR } from '../shared/formatters';
 import { getVentureVerificationBadge } from '../shared/ventureDisplayHelpers';
+import { getFounderDisplay, isFounderVisible } from '../shared/founderIdentity';
 
 interface VentureCardProps {
   venture: VentureCardType;
@@ -153,11 +154,12 @@ const FilmVentureCard: React.FC<VentureCardProps> = ({ venture, onSelect, onRequ
             flexShrink: 0,
           }}
         >
-          {venture.founder_name.charAt(0)}
+          {getFounderDisplay(venture).name.charAt(0)}
         </div>
         <div style={{ fontSize: '12px', color: '#4c5262', lineHeight: 1.3 }}>
-          <strong style={{ color: '#0c1826' }}>{venture.founder_name}</strong>
-          {venture.founder_title ? <span> · {venture.founder_title}</span> : null}
+          <strong style={{ color: '#0c1826' }}>{getFounderDisplay(venture).name}</strong>
+          {getFounderDisplay(venture).title ? <span> · {getFounderDisplay(venture).title}</span> : null}
+          {isFounderVisible(venture) ? null : <span> · name shared after approval</span>}
           <span style={{ color: '#7a5c2e' }}> · {venture.location}</span>
         </div>
       </div>
@@ -398,7 +400,8 @@ const DefaultVentureCard: React.FC<VentureCardProps> = ({ venture, onSelect, onR
             {venture.company_name}
           </h3>
           <div style={{ fontSize: '12px', color: '#7a5c2e', marginBottom: '10px' }}>
-            {venture.founder_name}{venture.founder_title ? ` · ${venture.founder_title}` : ''} ({venture.location})
+            {getFounderDisplay(venture).name}{getFounderDisplay(venture).title ? ` · ${getFounderDisplay(venture).title}` : ''}
+            {isFounderVisible(venture) ? '' : ' · name shared after approval'} ({venture.location})
           </div>
           <p
             style={{

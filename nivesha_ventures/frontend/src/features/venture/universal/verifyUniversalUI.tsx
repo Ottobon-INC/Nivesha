@@ -22,6 +22,7 @@ function makeFixtureVenture(overrides: Partial<VentureDetail> = {}): VentureDeta
     id: 'ven-ui-test-01',
     founder_id: 'usr-founder-ui',
     founder_name: 'Karthik Rao',
+    founder_identity_visible: true,
     founder_title: 'Producer',
     company_name: 'Garuda Pictures Pvt Ltd',
     tag_line: 'Mythological feature film slate',
@@ -835,6 +836,19 @@ for (const seed of ALL_SEED_VENTURES) {
   assert(revClaimChunk.includes('Restricted by Reviewer'), 'R4-1 UI: reviewer claim stub shows Restricted by Reviewer');
   assert(!revClaimChunk.includes('Disclosed post-consent'), 'R4-1 UI: reviewer claim stub never shows Disclosed post-consent');
   assert(postClaimChunk.includes('Disclosed post-consent'), 'R4-1 UI: POST_CONSENT claim stub shows Disclosed post-consent');
+}
+
+// Founder identity: hidden when the flag is false AND when it is missing from the reply
+for (const flag of [false, undefined] as const) {
+  const v = {
+    ...ALL_SEED_VENTURES[0],
+    founder_name: 'Leaky Founder',
+    founder_title: 'Leaky Title',
+    founder_identity_visible: flag,
+  } as VentureDetail;
+  const html = renderToStaticMarkup(<UniversalVenturePDP venture={v} currentUser={null} {...noopHandlers} />);
+  assert(!html.includes('Leaky'), `Identity UI: founder must stay hidden when the flag is ${String(flag)}`);
+  assert(html.includes('shared once your connection is approved'), 'Identity UI: hidden founder is explained');
 }
 
 console.log('verifyUniversalUI: ALL UI CHECKS PASSED');

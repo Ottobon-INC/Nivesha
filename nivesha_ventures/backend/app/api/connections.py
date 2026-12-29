@@ -12,9 +12,14 @@ from app.schemas.schemas import (
     ConnectionReviewPayload,
     MessageResponse,
 )
+from app.services.confidentiality_service import PUBLISHED_STATUSES, is_venture_visible_to
 from app.api.auth import get_current_user
 
 router = APIRouter(prefix="/connections", tags=["connections"])
+
+
+def _is_published(conn: Connection) -> bool:
+    return bool(conn.venture) and conn.venture.verification_status in PUBLISHED_STATUSES
 
 
 def _finalize_connection_if_ready(conn: Connection, db: Session) -> None:
@@ -25,6 +30,7 @@ def _finalize_connection_if_ready(conn: Connection, db: Session) -> None:
         and conn.founder_consent
         and conn.reviewer_approved
         and conn.status != ConnectionStatus.CONNECTED
+        and _is_published(conn)
     ):
         conn.status = ConnectionStatus.CONNECTED
         conn.connected_at = datetime.now(timezone.utc)
@@ -138,9 +144,6 @@ def request_connection(
     if not venture:
         raise HTTPException(status_code=404, detail="Venture not found.")
 
-    if venture.verification_status == VerificationStatus.DRAFT:
-        raise HTTPException(status_code=400, detail="Draft ventures cannot receive connection requests.")
-
     # Check if connection already exists without mutating revoked/declined or pending states
     existing = (
         db.query(Connection)
@@ -154,6 +157,12 @@ def request_connection(
                 detail="This connection was previously declined or withdrawn and cannot be reopened.",
             )
         return format_connection(existing)
+
+    if not is_venture_visible_to(venture, current_user, db):
+        raise HTTPException(
+            status_code=400,
+            detail="This venture is not published yet and cannot receive connection requests.",
+        )
 
     # Create pending connection requiring founder consent and reviewer approval before chat unlocks
     conn = Connection(
@@ -209,6 +218,9 @@ def submit_consent(
     if not payload.consent:
         conn.status = ConnectionStatus.DECLINED
         conn.connected_at = None
+    elif conn.status != ConnectionStatus.CONNECTED and not _is_published(conn):
+        # Consent is recorded, but nobody connects during a review: the reviewer approves again after publishing
+        conn.reviewer_approved = False
     else:
         _finalize_connection_if_ready(conn, db)
 
@@ -248,6 +260,11 @@ def review_connection(
             )
         if conn.venture and conn.venture.verification_status == VerificationStatus.DRAFT:
             raise HTTPException(status_code=400, detail="Cannot approve a connection for a draft venture.")
+        if conn.status != ConnectionStatus.CONNECTED and not _is_published(conn):
+            raise HTTPException(
+                status_code=400,
+                detail="This venture is under review. Publish it first, then approve the connection.",
+            )
         conn.reviewer_approved = True
         _finalize_connection_if_ready(conn, db)
 

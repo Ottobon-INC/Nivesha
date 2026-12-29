@@ -17,7 +17,7 @@ from app.schemas.schemas import (
     InvestorOnboardingSubmitRequest,
 )
 from app.services.ai_service import AIAssistantService
-from app.services.matching_service import recompute_matches_for_mandate
+from app.services.matching_service import NOT_SPECIFIED, recompute_matches_for_mandate
 from app.api.auth import get_current_user
 from app.api.onboarding import (
     _ANALYZE_MAX_CONTENT_LENGTH_BYTES,
@@ -62,29 +62,8 @@ def get_my_mandate(
 
     mandate = db.query(InvestorMandate).filter(InvestorMandate.investor_id == current_user.id).first()
     if not mandate:
-        # Create a default mandate for the investor
-        mandate = InvestorMandate(
-            investor_id=current_user.id,
-            firm_name=current_user.firm_or_company or f"{current_user.full_name} Capital",
-            target_sectors=["Food & Beverage", "Retail & Hospitality", "FinTech", "Enterprise SaaS"],
-            target_stages=["Expansion", "Post-Revenue", "Seed"],
-            locations=["Bengaluru", "Karnataka", "India"],
-            ticket_min=1000000.0,
-            ticket_max=2500000.0,
-            currency="INR",
-            acceptable_structures=["LOAN", "EQUITY", "REVENUE_SHARE"],
-            thesis_summary="Investing in capital-efficient Indian expansion ventures with verified unit economics and collateral.",
-            accepted_arrangements=["LOAN", "REVENUE_SHARE", "EQUITY"],
-            time_horizon="1_TO_3_YEARS",
-            desired_involvement="MONTHLY_ADVISORY",
-            willing_to_follow_up="MONTHLY_OPERATIONAL_REVIEWS",
-            mandatory_sectors=[],
-            mandatory_arrangements=[],
-            flexible_preferences={"co_lead_preferred": True},
-        )
-        db.add(mandate)
-        db.commit()
-        db.refresh(mandate)
+        # Never invent preferences: nothing is stored or matched until the investor saves their own
+        raise HTTPException(status_code=404, detail="Investment preferences not set yet.")
 
     return InvestorMandateResponse.model_validate(mandate)
 
@@ -103,6 +82,9 @@ def update_my_mandate(
     update_data.pop("investor_id", None)  # Owner always comes from authenticated token
 
     if not mandate:
+        # These columns are required; record "not stated" instead of an assumed answer
+        for field in ("time_horizon", "desired_involvement", "willing_to_follow_up"):
+            update_data[field] = update_data.get(field) or NOT_SPECIFIED
         mandate = InvestorMandate(investor_id=current_user.id, **update_data)
         db.add(mandate)
     else:
