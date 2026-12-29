@@ -19,7 +19,6 @@ import { UniversalWalkthrough } from './UniversalWalkthrough';
 import { UseOfFundsSection } from './UseOfFundsSection';
 import { VentureOverviewSection } from './VentureOverviewSection';
 import '../../VenturePDPView.css';
-import '../../film/FilmVenturePDP.css';
 import './UniversalVenturePDP.css';
 
 export type PreviewAudience = 'INVESTOR_PRE_CONSENT' | 'INVESTOR_POST_CONSENT' | 'FOUNDER_FULL';

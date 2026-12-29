@@ -11,6 +11,18 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+
+# Agent gateway (server-side secrets and dev database)
+server/.env
+server/data/
+*.db
+*.db-journal
+*.sqlite*
+
+# Confidential source documents must never be committed
+*.pdf
+reference/
 
 # Editor directories and files
 .vscode/*
@@ -22,3 +34,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local landing page video masters & review artifacts
+source-video/
+review/

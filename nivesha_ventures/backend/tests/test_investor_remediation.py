@@ -1578,3 +1578,41 @@ def test_draft_venture_excluded_from_recompute_and_investor_match_visibility(iso
     assert "mc-draft-existing-b1" in rev_list_ids
     assert client.get("/api/matches/mc-draft-existing-b1", headers=fnd_2).status_code == 200
     assert client.get("/api/matches/mc-draft-existing-b1", headers=rev_1).status_code == 200
+
+
+def test_investor_onboarding_analyze_auth_size_and_rate_limit(isolated_env):
+    """POST /api/mandates/onboarding/analyze enforces INVESTOR auth, 64KB cap, and 10/60s rate limit."""
+    from app.api.onboarding import reset_analyze_rate_limits
+
+    client, _SessionLocal = isolated_env
+    inv_a = _headers("usr-inv-a", UserRole.INVESTOR)
+    inv_b = _headers("usr-inv-b", UserRole.INVESTOR)
+    fnd_1 = _headers("usr-fnd-1", UserRole.FOUNDER)
+    rev_1 = _headers("usr-rev-1", UserRole.REVIEWER)
+
+    valid_payload = {"answers": {"investor_type": "Angel investor"}}
+    reset_analyze_rate_limits()
+    try:
+        # 1. Unauthenticated -> 401
+        assert client.post("/api/mandates/onboarding/analyze", json=valid_payload).status_code == 401
+        # 2. Founder & Reviewer -> 403
+        assert client.post("/api/mandates/onboarding/analyze", json=valid_payload, headers=fnd_1).status_code == 403
+        assert client.post("/api/mandates/onboarding/analyze", json=valid_payload, headers=rev_1).status_code == 403
+        # 3. Oversized payload (> 64KB) -> 413
+        oversized = {"answers": {}, "natural_language_note": "x" * 70000}
+        assert client.post("/api/mandates/onboarding/analyze", json=oversized, headers=inv_a).status_code == 413
+
+        # 4. Reset limiter and verify 10 investor calls return 200, 11th returns 429
+        reset_analyze_rate_limits()
+        for _ in range(10):
+            r_ok = client.post("/api/mandates/onboarding/analyze", json=valid_payload, headers=inv_a)
+            assert r_ok.status_code == 200
+
+        r_blocked = client.post("/api/mandates/onboarding/analyze", json=valid_payload, headers=inv_a)
+        assert r_blocked.status_code == 429
+        assert "Retry-After" in r_blocked.headers
+
+        # 5. Another investor still has their own bucket -> 200
+        assert client.post("/api/mandates/onboarding/analyze", json=valid_payload, headers=inv_b).status_code == 200
+    finally:
+        reset_analyze_rate_limits()

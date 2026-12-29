@@ -321,6 +321,7 @@ def test_investor_onboarding_and_profile_flow():
     # 2. Analyze natural language + conflicting answers
     analyze_resp = client.post(
         "/api/mandates/onboarding/analyze",
+        headers={"Authorization": f"Bearer {investor_token}"},
         json={
             "natural_language_note": "I have ₹1 crore available for profitable manufacturing companies, no daily ops.",
             "answers": {

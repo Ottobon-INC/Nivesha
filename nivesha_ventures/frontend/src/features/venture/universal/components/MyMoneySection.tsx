@@ -239,6 +239,51 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
           </div>
         )}
 
+        {data.legacySnapshot && status !== 'restricted' && (
+          <div
+            style={{
+              marginTop: '16px',
+              padding: '16px 18px',
+              borderRadius: '14px',
+              background: 'rgba(255, 255, 255, 0.06)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '8px',
+                marginBottom: '10px',
+              }}
+            >
+              <strong style={{ fontSize: '14px', color: '#ffffff' }}>{data.legacySnapshot.label}</strong>
+              <span className="nv-status-pill neutral">Unstructured Terms</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {data.legacySnapshot.items.map((it) => (
+                <div
+                  key={it.label}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    flexWrap: 'wrap',
+                    fontSize: '12.5px',
+                    borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                    paddingTop: '6px',
+                  }}
+                >
+                  <span style={{ color: '#94a3b8' }}>{it.label}</span>
+                  <span style={{ color: '#f8fafc', fontWeight: 500, textAlign: 'right' }}>{it.value}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="nv-univ-mymoney-disclaimer" role="note">
           {MANDATORY_SIMULATION_DISCLAIMER}
         </div>

@@ -18,6 +18,25 @@ export const cleanEnumText = (text: string): string =>
  * Parse a display currency string (e.g. "₹3.8 Cr", "₹40 L") solely for visual bar ratios
  * when structured numeric amountINR is null on legacy string-parsed items.
  */
+export interface RestrictionLabel {
+  pill: string;
+  note: string;
+}
+
+export function getRestrictionLabel(level: unknown): RestrictionLabel {
+  const normalized = typeof level === 'string' ? level.trim().toUpperCase() : '';
+  if (normalized === 'RESTRICTED_REVIEWER') {
+    return {
+      pill: 'Restricted by Reviewer',
+      note: 'Restricted to the platform reviewer. Not unlocked by consent.',
+    };
+  }
+  return {
+    pill: 'Disclosed post-consent',
+    note: 'Unlocks after connection approval.',
+  };
+}
+
 export function parseDisplayAmountINR(raw: string): number {
   const n = parseFloat(raw.replace(/[^0-9.]/g, '')) || 0;
   if (/cr/i.test(raw)) return n * 10000000;

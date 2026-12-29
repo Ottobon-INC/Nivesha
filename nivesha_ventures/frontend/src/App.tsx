@@ -3,10 +3,10 @@ import { User, UserRole, VentureCard as IVentureCard, VentureDetail } from './sh
 import { Api } from './shared/api';
 import { playNotificationChime, showInternetNotification } from './shared/notifications';
 import { Navbar } from './components/Navbar';
-import { LoginModal } from './components/LoginModal';
 import { VentureDetailModal } from './components/VentureDetailModal';
 import { DirectChatView } from './components/DirectChatView';
 import { ChatbotWidget } from './components/ChatbotWidget';
+import { PortalApp } from './portal/PortalApp';
 import { LandingPageView } from './features/landing/LandingPageView';
 import { InvestorGuidedDiscovery } from './features/investor/InvestorGuidedDiscovery';
 import { InvestorOnboarding } from './features/investor/InvestorOnboarding';
@@ -18,16 +18,26 @@ import { PlatformReviewView } from './features/platform/PlatformReviewView';
 import { VenturePDPView } from './features/venture/VenturePDPView';
 import { clearFounderSessionState } from './features/founder/founderSessionStore';
 
-export function App() {
+function isPortalPath(pathname: string, hash: string): boolean {
+  const p = pathname.toLowerCase();
+  const h = hash.toLowerCase();
+  return (
+    /^\/(admin|founder|investor)(\/|$)/.test(p) ||
+    /^#\/?(admin|founder|investor)(\/|$)/.test(h)
+  );
+}
+
+function MainApp({
+  onNavigateToPortal,
+}: {
+  onNavigateToPortal: (role?: UserRole, isRegister?: boolean) => void;
+}) {
   const [currentUser, setCurrentUser] = useState<User | null>(Api.getCurrentUser());
   const [activeTab, setActiveTab] = useState<string>(() => {
     const user = Api.getCurrentUser();
     if (user?.role === 'INVESTOR') return 'INVESTOR_DISCOVERY';
     return 'LANDING';
   });
-  const [loginModalOpen, setLoginModalOpen] = useState(false);
-  const [loginModalRole, setLoginModalRole] = useState<UserRole>('INVESTOR');
-  const [loginModalIsRegister, setLoginModalIsRegister] = useState(false);
 
   const [ventures, setVentures] = useState<IVentureCard[]>([]);
   const [selectedVentureDetail, setSelectedVentureDetail] = useState<VentureDetail | null>(null);
@@ -172,9 +182,7 @@ export function App() {
   // Investor directly messaging founder
   const handleRequestConnection = async (ventureId: string, note?: string) => {
     if (!currentUser) {
-      setLoginModalRole('INVESTOR');
-      setLoginModalIsRegister(false);
-      setLoginModalOpen(true);
+      onNavigateToPortal('INVESTOR', false);
       return;
     }
     try {
@@ -195,27 +203,9 @@ export function App() {
     setDetailModalOpen(false);
   };
 
-  // Handle Login Modal
+  // Route Sign In / Join clicks directly to unified portal routes (/founder, /investor, /admin)
   const handleOpenLogin = (role: UserRole = 'INVESTOR', isRegister: boolean = false) => {
-    setLoginModalRole(role);
-    setLoginModalIsRegister(isRegister);
-    setLoginModalOpen(true);
-  };
-
-  const handleLoginSuccess = (user: User) => {
-    if (!currentUser || currentUser.id !== user.id) {
-      resetSession(user);
-    } else {
-      setCurrentUser(user);
-    }
-    showToast(`Welcome, ${user.full_name} (${user.role})!`);
-    if (user.role === 'INVESTOR') {
-      setActiveTab('INVESTOR_DISCOVERY');
-    } else if (user.role === 'FOUNDER') {
-      setActiveTab('FOUNDER_DASHBOARD');
-    } else if (user.role === 'REVIEWER') {
-      setActiveTab('PLATFORM_REVIEW');
-    }
+    onNavigateToPortal(role, isRegister);
   };
 
   const handleUserChanged = (user: User | null) => {
@@ -284,7 +274,7 @@ export function App() {
                 handleOpenLogin('FOUNDER', true);
               }
             }}
-            onOpenLogin={() => handleOpenLogin('INVESTOR', false)}
+            onOpenLogin={(role, isRegister) => handleOpenLogin(role ?? 'INVESTOR', Boolean(isRegister))}
             onSelectVenture={handleSelectVenture}
             onNavigateToDashboard={() => {
               if (currentUser?.role === 'FOUNDER') setActiveTab('FOUNDER_DASHBOARD');
@@ -429,22 +419,54 @@ export function App() {
         onOpenChat={handleOpenChat}
       />
 
-      {/* Authentication Modal */}
-      <LoginModal
-        isOpen={loginModalOpen}
-        initialRole={loginModalRole}
-        initialIsRegister={loginModalIsRegister}
-        onClose={() => setLoginModalOpen(false)}
-        onLoginSuccess={handleLoginSuccess}
-      />
-
       {/* Floating AI Assistant Chatbot Widget */}
       <ChatbotWidget
         currentUser={currentUser}
         selectedVentureId={activeTab === 'VENTURE_PDP' ? selectedVentureId : null}
         onSelectVenture={(id) => handleSelectVenture(id)}
+        compactOnLanding={!currentUser && activeTab === 'LANDING'}
       />
     </div>
+  );
+}
+
+export function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [hash, setHash] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.hash : ''
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      setPathname(window.location.pathname);
+      setHash(window.location.hash);
+    };
+    window.addEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+    };
+  }, []);
+
+  if (isPortalPath(pathname, hash)) {
+    return <PortalApp />;
+  }
+
+  return (
+    <MainApp
+      onNavigateToPortal={(role = 'INVESTOR', isRegister = false) => {
+        const segment =
+          role === 'FOUNDER' ? 'founder' : role === 'REVIEWER' ? 'admin' : 'investor';
+        const target = isRegister ? `/${segment}?intent=join` : `/${segment}`;
+        window.history.pushState({}, '', target);
+        setPathname(`/${segment}`);
+        setHash('');
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }}
+    />
   );
 }
 
