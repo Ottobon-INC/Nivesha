@@ -20,6 +20,7 @@ import { UseOfFundsSection } from './UseOfFundsSection';
 import { VentureOverviewSection } from './VentureOverviewSection';
 import '../../VenturePDPView.css';
 import './UniversalVenturePDP.css';
+import { getFounderDisplay, isFounderVisible } from '../../../../shared/founderIdentity';
 
 export type PreviewAudience = 'INVESTOR_PRE_CONSENT' | 'INVESTOR_POST_CONSENT' | 'FOUNDER_FULL';
 
@@ -153,9 +154,9 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
           section={s.ventureOverview}
           capitalSection={s.capitalComposition}
           myMoneySection={s.interactiveMyMoney}
-          founderName={venture.founder_name}
-          founderTitle={venture.founder_title}
-          founderIdentityWithheld={venture.founder_identity_visible === false}
+          founderName={getFounderDisplay(venture).name}
+          founderTitle={getFounderDisplay(venture).title}
+          founderIdentityWithheld={!isFounderVisible(venture)}
           declaredTotalBudgetINR={declaredTotalBudgetINR}
           onOpenWalkthrough={() => setWalkthroughOpen(true)}
           onJumpToMyMoney={jumpToMyMoney}
@@ -245,7 +246,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
           myMoney={myMoney}
           ventureId={venture.id}
           companyName={venture.company_name}
-          founderName={venture.founder_identity_visible === false ? 'the Founder' : venture.founder_name}
+          founderName={isFounderVisible(venture) ? venture.founder_name : 'the Founder'}
           currentUser={currentUser}
           selectedUnits={syncedUnits}
           selectedCapital={syncedCapital}

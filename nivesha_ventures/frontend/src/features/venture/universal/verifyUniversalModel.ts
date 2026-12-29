@@ -72,6 +72,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
     id: 'ven-test-01',
     founder_id: 'usr-founder-01',
     founder_name: 'Asha Menon',
+    founder_identity_visible: true,
     founder_title: 'Managing Director',
     company_name: 'Test Venture Pvt Ltd',
     tag_line: 'Real cashflow enterprise in regional India',

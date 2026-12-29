@@ -270,6 +270,7 @@ export function runFounderPureLogicChecks(): void {
       id: 'session-v1',
       founder_id: 'fnd-1',
       founder_name: 'Tester',
+      founder_identity_visible: true,
       company_name: 'Unit One',
       tag_line: '',
       business_context: '',

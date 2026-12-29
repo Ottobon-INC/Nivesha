@@ -70,11 +70,11 @@ def format_appointment(appt: AppointmentRequest, viewer: User, db: Session) -> A
         founder_id=appt.founder_id if identity_visible else None,
         founder_name=fnd_name,
         requested_by=appt.requested_by,
-        meeting_purpose=scrub_founder_identity(appt.meeting_purpose, appt.founder, rank),
+        meeting_purpose=scrub_founder_identity(appt.meeting_purpose, appt.venture, rank),
         sharing_scope=appt.sharing_scope,
         preferred_times=appt.preferred_times or [],
         status=appt.status,
-        notes=scrub_founder_identity(appt.notes, appt.founder, rank),
+        notes=scrub_founder_identity(appt.notes, appt.venture, rank),
         created_at=appt.created_at,
     )
 

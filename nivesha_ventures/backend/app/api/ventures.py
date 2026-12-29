@@ -451,7 +451,7 @@ def _build_card_for_rank(
     safe_findings = strip_restricted_reviewer_subfields(v.due_diligence_findings or {}, caller_role)
 
     def safe(value: Any) -> Any:
-        return scrub_founder_identity(value, v.founder, max_allowed_rank)
+        return scrub_founder_identity(value, v, max_allowed_rank)
 
     return VentureCardResponse(
         id=v.id,
@@ -525,8 +525,8 @@ def _build_detail_for_rank(
         # The full pitch deck and founder video name the founder, so they follow the same approval rule
         pitch_deck_url=v.pitch_deck_url if card.founder_identity_visible else None,
         video_url=v.video_url if card.founder_identity_visible else None,
-        diligence_brief=scrub_founder_identity(safe_brief, v.founder, max_allowed_rank),
-        custom_answers=scrub_founder_identity(envelopes["custom_answers"], v.founder, max_allowed_rank),
+        diligence_brief=scrub_founder_identity(safe_brief, v, max_allowed_rank),
+        custom_answers=scrub_founder_identity(envelopes["custom_answers"], v, max_allowed_rank),
         calculated_metrics=safe_calcs,
         version=v.version,
     )

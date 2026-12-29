@@ -102,7 +102,7 @@ export interface VentureDetail {
   founder_name: string;
   founder_title?: string | null;
   /** False when the backend withheld the founder's name (connection not approved yet). */
-  founder_identity_visible?: boolean;
+  founder_identity_visible: boolean;
   company_name: string;
   tag_line: string;
   business_context: string;

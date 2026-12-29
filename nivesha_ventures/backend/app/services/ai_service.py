@@ -435,7 +435,10 @@ class AIAssistantService:
             custom=v.custom_answers or {},
             max_allowed_rank=max_rank,
         )
-        story = envelopes["venture_story"]
+        # Clean before shortening, so a name cut in half cannot slip through
+        story = scrub_founder_identity(envelopes["venture_story"], v, max_rank)
+        tag_line = scrub_founder_identity(v.tag_line, v, max_rank)
+        business_context = scrub_founder_identity(v.business_context, v, max_rank)
         safe_track = envelopes["operating_track_record"]
         safe_growth = envelopes["growth_plan"]
         safe_arr = envelopes["arrangement_details"]
@@ -452,7 +455,7 @@ class AIAssistantService:
         item = {
             "id": v.id,
             "company_name": cls._sanitize_text(v.company_name, 100),
-            "tag_line": cls._sanitize_text(v.tag_line, 180),
+            "tag_line": cls._sanitize_text(tag_line, 180),
             "sector": cls._sanitize_text(v.sector, 64),
             "location": cls._sanitize_text(v.location, 64),
             "stage": cls._sanitize_text(v.stage, 64),
@@ -478,9 +481,9 @@ class AIAssistantService:
             "version": v.version,
         }
         if include_private:
-            item["business_context"] = cls._sanitize_text(v.business_context, 300)
+            item["business_context"] = cls._sanitize_text(business_context, 300)
             item["continuity_plan"] = envelopes["continuity_plan"]
-        return scrub_founder_identity(item, v.founder, max_rank)
+        return scrub_founder_identity(item, v, max_rank)
 
     @classmethod
     def generate_response(

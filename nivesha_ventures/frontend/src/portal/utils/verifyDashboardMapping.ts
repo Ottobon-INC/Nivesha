@@ -49,6 +49,7 @@ function baseVenture(overrides: Partial<VentureDetail>): VentureDetail {
     id: 'ven-test',
     founder_id: 'f-1',
     founder_name: 'Test Founder',
+    founder_identity_visible: true,
     company_name: 'Test Co',
     tag_line: 'Summary',
     business_context: 'Context',

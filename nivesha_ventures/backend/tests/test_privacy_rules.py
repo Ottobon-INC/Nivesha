@@ -26,7 +26,9 @@ from app.models.models import (
     Venture,
     VerificationStatus,
 )
+from app.schemas.schemas import VentureCardResponse, VentureDetailResponse
 from app.services.ai_service import AIAssistantService
+from app.services.confidentiality_service import scrub_founder_identity
 
 NAME = "Dr. Hariprasad Varma"
 EMAIL = "hariprasad@example.in"
@@ -362,3 +364,154 @@ def test_founder_chat_never_contains_match_results(env, monkeypatch):
     )
     assert reply.status_code == 200
     assert "POTENTIALLY_SUITABLE" not in reply.text and "MATCH_REASON_SECRET" not in reply.text
+
+
+# ── 5. Names and contact details inside other fields (PR review) ────────────────
+
+EXTRA_SECRETS = (
+    "lakshmi", "ravi teja", "meena", "99887 76655", "9988776655", "alt.varma", "private@mail.example",
+    "linkedin.com/in", "suresh kumar", "backup person",
+)
+
+
+def _add_extra_details(Session):
+    db = Session()
+    v = db.get(Venture, "ven-live")
+    v.continuity_plan = {
+        "founder_governance": {
+            "management_team": {
+                "members": [
+                    {
+                        "name": TEAM_MEMBER,
+                        "role": "Co-founder",
+                        "responsibilities": "Lakshmi runs billing with Mr. Teja. Mail private@mail.example",
+                        "contact": {"phone": "99887 76655"},
+                    },
+                    {"name": "Ravi Teja", "role": "Operations", "responsibilities": "Hariprasad and Ravi run theatre."},
+                    "Meena Iyer",
+                ]
+            },
+            "succession_plan": {"interim_operator": "Backup Person", "transition_horizon_months": 6},
+        }
+    }
+    v.venture_story = {
+        "venture_overview": "Lakshmi Varma and Ravi Teja joined H. Varma in 2016. Revenue was 9500000000 rupees.",
+        "governance_risk_exit": {"note": "Write to alt.varma+work@gmail.com, call +91 99887-76655 or 09988776655."},
+    }
+    v.growth_plan = {"references": [{"name": "Suresh Kumar", "alternateEmail": "x@y.in"}], "mobile_app_users": 1200}
+    v.diligence_brief = {"team": {"summary": "Suresh Kumar confirmed. https://www.linkedin.com/in/someone"}}
+    v.custom_answers = {"profile": {"promoter_name": "Lakshmi Varma", "nested": [{"personal_phone_2": "9988776655"}]}}
+    db.commit()
+    db.close()
+
+
+def test_names_and_contacts_are_removed_at_every_depth(env):
+    client, Session = env
+    _add_extra_details(Session)
+    preview = client.get("/api/ventures/ven-live/preview?mode=INVESTOR_PRE_CONSENT", headers=OWNER).json()
+    listed = client.get("/api/ventures", headers=INV).json()
+    detail = client.get("/api/ventures/ven-live", headers=INV).json()
+    db = Session()
+    try:
+        chat = AIAssistantService._retrieve_authorized_context(db, db.get(User, "inv-1"), "Asha Hospital", "ven-live")
+    finally:
+        db.close()
+    for data in (preview, listed, detail, chat):
+        _assert_no_identity(data)
+        text = json.dumps(data, ensure_ascii=False, default=str).lower()
+        for secret in EXTRA_SECRETS:
+            assert secret not in text, f"leaked: {secret}"
+
+    # Useful information stays: roles, amounts, dates and ordinary figures
+    team = detail["continuity_plan"]["founder_governance"]["management_team"]["members"]
+    assert [m["role"] for m in team[:2]] == ["Co-founder", "Operations"]
+    assert "runs billing" in team[0]["responsibilities"]
+    assert "in 2016. Revenue was" in detail["venture_story"]["venture_overview"]
+    assert detail["growth_plan"]["mobile_app_users"] == 1200
+
+    _connect(Session)
+    after = client.get("/api/ventures/ven-live", headers=INV).json()
+    member = after["continuity_plan"]["founder_governance"]["management_team"]["members"][0]
+    assert member["name"] == TEAM_MEMBER and "Lakshmi runs billing" in member["responsibilities"]
+
+
+def test_ordinary_text_and_amounts_are_not_changed():
+    v = _venture("ven-x", "X", VerificationStatus.VERIFIED)
+    text = {
+        "a": "Raising ₹5,00,00,000 at 18% for 24 months; EBITDA ₹9876543210; FY 2024-25; 98.5% occupancy.",
+        "b": "https://images.example.com/photo-9876543210123?w=1600",
+        "c": "Site in Dr. B.R. Ambedkar Konaseema district; supplies Dr. Reddy's Laboratories; MS, MCh surgeons.",
+        "contract_value_inr": 9876543210,
+        "contact_centre_seats": 40,
+    }
+    assert scrub_founder_identity(text, v, 1) == text
+    unlisted = scrub_founder_identity("Buyout of retiring co-founder Dr. K.S. Rao.", v, 1)
+    assert unlisted == "Buyout of retiring co-founder (name withheld)."
+
+
+# ── 6. Connections while a venture is under review (PR review) ──────────────────
+
+def test_connection_cannot_be_approved_during_review(env):
+    client, Session = env
+    _connect(Session, "ven-review", status=ConnectionStatus.REQUESTED, founder_consent=False, reviewer_approved=True)
+    url = "/api/connections/conn-ven-review"
+
+    # Even with an older reviewer approval, the founder's consent does not connect them during the review
+    consent = client.post(f"{url}/consent", json={"consent": True}, headers=OWNER).json()
+    assert consent["status"] == "REQUESTED" and consent["founder_consent"] and not consent["reviewer_approved"]
+    assert client.post(f"{url}/review", json={"approved": True}, headers=REVIEWER).status_code == 400
+    assert client.get("/api/ventures/ven-review", headers=INV).status_code == 403
+
+    client.patch("/api/ventures/ven-review", json={"verification_status": "PARTIALLY_VERIFIED"}, headers=REVIEWER)
+    approved = client.post(f"{url}/review", json={"approved": True}, headers=REVIEWER)
+    assert approved.status_code == 200 and approved.json()["status"] == "CONNECTED"
+
+
+def test_connection_invalidated_by_an_edit_cannot_be_approved_until_published(env):
+    client, Session = env
+    _connect(Session)
+    client.patch("/api/ventures/ven-live", json={"capital_target": 6000000}, headers=OWNER)
+    review = "/api/connections/conn-ven-live/review"
+    assert client.post(review, json={"approved": True}, headers=REVIEWER).status_code == 400
+    assert client.get("/api/connections", headers=INV).json()[0]["status"] == "REQUESTED"
+    assert client.get("/api/ventures/ven-live", headers=INV).status_code == 403
+
+
+def test_connected_investor_is_unaffected_when_a_review_starts(env):
+    client, Session = env
+    _connect(Session, "ven-review")
+    url = "/api/connections/conn-ven-review"
+    assert client.post(f"{url}/review", json={"approved": True}, headers=REVIEWER).json()["status"] == "CONNECTED"
+    assert client.post(f"{url}/consent", json={"consent": True}, headers=INV).json()["status"] == "CONNECTED"
+    assert client.get("/api/ventures/ven-review", headers=INV).json()["founder_name"] == NAME
+
+
+# ── 7. Withdrawing consent and the visibility flag (PR review) ──────────────────
+
+@pytest.mark.parametrize("who", ["investor", "founder", "reviewer"])
+def test_withdrawing_consent_hides_the_founder_immediately(env, who):
+    client, Session = env
+    _connect(Session)
+    assert client.get("/api/ventures/ven-live", headers=INV).json()["founder_name"] == NAME
+    url = "/api/connections/conn-ven-live"
+    if who == "reviewer":
+        response = client.post(f"{url}/review", json={"approved": False}, headers=REVIEWER)
+    else:
+        response = client.post(f"{url}/consent", json={"consent": False}, headers=INV if who == "investor" else OWNER)
+    assert response.json()["status"] == "DECLINED"
+    detail = client.get("/api/ventures/ven-live", headers=INV).json()
+    _assert_no_identity(detail)
+    assert detail["founder_identity_visible"] is False and detail["pitch_deck_url"] is None
+    _assert_no_identity(client.get("/api/ventures", headers=INV).json())
+    db = Session()
+    try:
+        _assert_no_identity(
+            AIAssistantService._retrieve_authorized_context(db, db.get(User, "inv-1"), "Asha Hospital", "ven-live")
+        )
+    finally:
+        db.close()
+
+
+def test_identity_flag_must_always_be_stated():
+    assert VentureCardResponse.model_fields["founder_identity_visible"].is_required()
+    assert VentureDetailResponse.model_fields["founder_identity_visible"].is_required()

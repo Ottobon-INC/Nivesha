@@ -215,7 +215,7 @@ class VentureCardResponse(BaseModel):
     founder_id: Optional[str] = None  # None until the caller may see who the founder is
     founder_name: str
     founder_title: Optional[str] = None
-    founder_identity_visible: bool = True
+    founder_identity_visible: bool  # required on purpose: every caller must decide it explicitly
     company_name: str
     tag_line: str
     business_context: str
