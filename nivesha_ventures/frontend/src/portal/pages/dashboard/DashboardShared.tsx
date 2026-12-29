@@ -42,6 +42,23 @@ export function EmptyPanel({
   );
 }
 
+/** Shown instead of a section whose data could not be loaded, so a failure never looks like "nothing here". */
+export function LoadFailedPanel({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="nv-surface" role="alert">
+      <EmptyPanel
+        title="This could not be loaded"
+        message="We could not reach the server, so we cannot show this right now. Please try again."
+        action={
+          <button type="button" className="nv-btn-primary" onClick={onRetry}>
+            Try Again
+          </button>
+        }
+      />
+    </div>
+  );
+}
+
 export function KeyValueRows({ rows }: { rows: KeyValueRow[] }) {
   if (rows.length === 0) return null;
   return (

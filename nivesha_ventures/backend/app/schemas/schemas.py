@@ -50,16 +50,19 @@ class UserRegisterRequest(BaseModel):
     role: UserRole
     firm_or_company: Optional[str] = None
     title: Optional[str] = None
+    remember: bool = False
 
 
 class UserLoginRequest(BaseModel):
     email: str
     password: str
+    remember: bool = False  # "Keep me signed in on this device"
 
 
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    expires_at: int  # Unix seconds when access_token stops working
     user: UserResponse
 
 

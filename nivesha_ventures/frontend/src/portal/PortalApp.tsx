@@ -6,8 +6,9 @@ import { FounderDashboardPage } from './pages/FounderDashboardPage';
 import { FounderLoginPage } from './pages/FounderLoginPage';
 import { InvestorDashboardPage } from './pages/InvestorDashboardPage';
 import { InvestorLoginPage } from './pages/InvestorLoginPage';
+import { JoinPage } from './pages/JoinPage';
 import { LoginRole, RoleLoginSuccessPayload } from './pages/RoleLoginPage';
-import { clearStoredSession, loadStoredSession, LoginResult } from './services/authClient';
+import { loadStoredSession, LoginResult, onSessionEnded, signOut } from './services/session';
 
 const ROLE_ORDER: { role: LoginRole; label: string; path: string }[] = [
   { role: 'admin', label: 'Admin', path: '/admin' },
@@ -34,12 +35,31 @@ function resolveRouteFromLocation(): AppRoute {
   return 'founder';
 }
 
+const isJoinLocation = () => new URLSearchParams(window.location.search).get('intent') === 'join';
+
+const ROLE_OF: Record<string, LoginRole> = { REVIEWER: 'admin', FOUNDER: 'founder', INVESTOR: 'investor' };
+
+/** Someone already signed in goes straight to their dashboard instead of signing in again. */
+function resolveInitialRoute(): AppRoute {
+  const route = resolveRouteFromLocation();
+  const signedInAs = ROLE_OF[loadStoredSession()?.user.role ?? ''];
+  if (route !== signedInAs || isJoinLocation()) return route;
+  window.history.replaceState({}, '', `/${route}/dashboard`);
+  return `${route}-dashboard`;
+}
+
 export function PortalApp() {
-  const [route, setRoute] = useState<AppRoute>(resolveRouteFromLocation);
+  const [route, setRoute] = useState<AppRoute>(resolveInitialRoute);
   const [session, setSession] = useState<LoginResult | null>(() => loadStoredSession());
+  const [joining, setJoining] = useState(isJoinLocation);
+  const [isNewAccount, setIsNewAccount] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    const syncRoute = () => setRoute(resolveRouteFromLocation());
+    const syncRoute = () => {
+      setRoute(resolveRouteFromLocation());
+      setJoining(isJoinLocation());
+    };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('hashchange', syncRoute);
     return () => {
@@ -48,46 +68,52 @@ export function PortalApp() {
     };
   }, []);
 
-  const selectRole = (role: LoginRole, path: string) => {
+  // The session could not be renewed: back to the right sign-in page, saying why
+  useEffect(
+    () =>
+      onSessionEnded(() => {
+        const current = resolveRouteFromLocation();
+        const role: LoginRole = current.startsWith('admin')
+          ? 'admin'
+          : current.startsWith('investor')
+            ? 'investor'
+            : 'founder';
+        setSession(null);
+        setJoining(false);
+        setRoute(role);
+        setNotice('Your session has ended. Please sign in again to continue.');
+        window.history.pushState({}, '', `/${role}`);
+      }),
+    [],
+  );
+
+  const openAccess = (role: LoginRole, join: boolean) => {
+    setNotice(null);
     setRoute(role);
-    window.history.pushState({}, '', path);
+    setJoining(join);
+    window.history.pushState({}, '', join ? `/${role}?intent=join` : `/${role}`);
   };
 
-  const handleAdminLoginSuccess = (payload: RoleLoginSuccessPayload) => {
+  const openDashboard = (role: LoginRole, result: LoginResult, isNew = false) => {
+    setNotice(null);
+    setJoining(false);
+    setIsNewAccount(isNew);
     setSession({
-      user: payload.user,
-      accessToken: payload.accessToken,
-      authMode: payload.authMode,
+      user: result.user,
+      accessToken: result.accessToken,
+      authMode: result.authMode,
+      expiresAt: result.expiresAt,
     });
-    setRoute('admin-dashboard');
-    window.history.pushState({}, '', '/admin/dashboard');
+    setRoute(`${role}-dashboard`);
+    window.history.pushState({}, '', `/${role}/dashboard`);
   };
 
-  const handleFounderLoginSuccess = (payload: RoleLoginSuccessPayload) => {
-    setSession({
-      user: payload.user,
-      accessToken: payload.accessToken,
-      authMode: payload.authMode,
-    });
-    setRoute('founder-dashboard');
-    window.history.pushState({}, '', '/founder/dashboard');
-  };
-
-  const handleInvestorLoginSuccess = (payload: RoleLoginSuccessPayload) => {
-    setSession({
-      user: payload.user,
-      accessToken: payload.accessToken,
-      authMode: payload.authMode,
-    });
-    setRoute('investor-dashboard');
-    window.history.pushState({}, '', '/investor/dashboard');
-  };
+  const handleLoginSuccess = (payload: RoleLoginSuccessPayload) => openDashboard(payload.portalRole, payload);
 
   const handleSignOut = (redirectRole: LoginRole = 'founder') => {
-    clearStoredSession();
+    signOut();
     setSession(null);
-    setRoute(redirectRole);
-    window.history.pushState({}, '', `/${redirectRole}`);
+    openAccess(redirectRole, false);
   };
 
   if (route === 'admin-dashboard') {
@@ -150,11 +176,14 @@ export function PortalApp() {
         }
         accessToken={investorUser ? session?.accessToken || null : null}
         authMode={session?.authMode ?? null}
+        isNewAccount={isNewAccount}
         onSignOut={() => handleSignOut('investor')}
       />
       </div>
     );
   }
+
+  const showJoin = joining && route !== 'admin';
 
   return (
     <div className="nv-portal-root">
@@ -164,23 +193,48 @@ export function PortalApp() {
         <h1 className="brand-title">Access Portal</h1>
       </header>
 
-      <nav className="role-tabs" aria-label="Select login portal">
-        {ROLE_ORDER.map((item) => (
+      <nav className="role-tabs" aria-label={showJoin ? 'Choose your account type' : 'Select login portal'}>
+        {ROLE_ORDER.filter((item) => !showJoin || item.role !== 'admin').map((item) => (
           <button
             key={item.role}
             type="button"
             className={`role-tab ${route === item.role ? 'is-active' : ''}`}
             aria-current={route === item.role ? 'page' : undefined}
-            onClick={() => selectRole(item.role, item.path)}
+            onClick={() => openAccess(item.role, showJoin)}
           >
             {item.label}
           </button>
         ))}
       </nav>
 
-      {route === 'admin' && <AdminLoginPage onLoginSuccess={handleAdminLoginSuccess} />}
-      {route === 'founder' && <FounderLoginPage onLoginSuccess={handleFounderLoginSuccess} />}
-      {route === 'investor' && <InvestorLoginPage onLoginSuccess={handleInvestorLoginSuccess} />}
+      {notice && (
+        <div className="status-banner status-banner--error access-notice" role="alert">
+          {notice}
+        </div>
+      )}
+
+      {showJoin && (route === 'founder' || route === 'investor') ? (
+        <JoinPage
+          key={route}
+          role={route}
+          onJoined={(result) => openDashboard(route, result, true)}
+          onSignIn={() => openAccess(route, false)}
+        />
+      ) : (
+        <>
+          {route === 'admin' && <AdminLoginPage onLoginSuccess={handleLoginSuccess} />}
+          {route === 'founder' && <FounderLoginPage onLoginSuccess={handleLoginSuccess} />}
+          {route === 'investor' && <InvestorLoginPage onLoginSuccess={handleLoginSuccess} />}
+          {(route === 'founder' || route === 'investor') && (
+            <p className="access-switch">
+              New here?{' '}
+              <button type="button" className="access-link" onClick={() => openAccess(route, true)}>
+                Create an account
+              </button>
+            </p>
+          )}
+        </>
+      )}
     </main>
     </div>
   );

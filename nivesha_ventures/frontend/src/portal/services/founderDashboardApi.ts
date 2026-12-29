@@ -6,6 +6,13 @@ import type {
   Message,
   VentureDetail,
 } from '../types/nivesha';
+import {
+  authorizedJson,
+  describeFailedParts,
+  loadParts,
+  OFFLINE_DEMO_MESSAGE,
+  optionalJson,
+} from './session';
 
 export interface FounderDashboardSnapshot {
   ventures: VentureDetail[];
@@ -14,46 +21,20 @@ export interface FounderDashboardSnapshot {
   unreadMessages: Message[];
   appointments: AppointmentRequest[];
   matches: MatchCase[];
+  /** Parts that could not be loaded. Their lists are empty only because of that. */
+  failedParts: string[];
   backendReachable: boolean;
   errorMessage?: string | null;
 }
 
-async function authorizedJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...init?.headers,
-    },
-  });
-
-  if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const data = (await res.json()) as { detail?: string };
-      if (data?.detail) detail = data.detail;
-    } catch {
-      // ignore non-JSON error body
-    }
-    const err = new Error(detail) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-
-  return (await res.json()) as T;
-}
-
-async function fetchOptionalJson<T>(url: string, token: string): Promise<T | null> {
-  try {
-    return await authorizedJson<T>(url, token);
-  } catch (err) {
-    if ((err as { status?: number })?.status === 404) {
-      return null;
-    }
-    return null;
-  }
-}
+const PART_LABELS = {
+  ventures: 'your venture',
+  founderProfile: 'your founder profile',
+  connections: 'investor interest',
+  unreadMessages: 'new messages',
+  appointments: 'meetings',
+  matches: 'updates',
+};
 
 export async function fetchFounderDashboardSnapshot(
   token: string,
@@ -67,50 +48,39 @@ export async function fetchFounderDashboardSnapshot(
       unreadMessages: [],
       appointments: [],
       matches: [],
+      failedParts: Object.keys(PART_LABELS),
       backendReachable: false,
-      errorMessage:
-        'Signed in using offline demo fallback because the Nivesha backend at http://localhost:8000 was unavailable. Start the backend server and sign in again to load real venture, connection, message, and meeting records.',
+      errorMessage: OFFLINE_DEMO_MESSAGE,
     };
   }
 
-  try {
-    const ventures = await authorizedJson<VentureDetail[]>('/api/ventures/me', token);
-
-    const [founderProfile, connectionsRes, unreadRes, appointmentsRes, matchesRes] =
-      await Promise.all([
-        fetchOptionalJson<FounderProfile>('/api/onboarding/founder-profile', token),
-        authorizedJson<Connection[]>('/api/connections', token).catch(() => []),
-        authorizedJson<Message[]>('/api/connections/messages/unread', token).catch(() => []),
-        authorizedJson<AppointmentRequest[]>('/api/appointments', token).catch(() => []),
-        authorizedJson<MatchCase[]>('/api/matches', token).catch(() => []),
-      ]);
-
-    return {
-      ventures,
-      founderProfile,
-      connections: connectionsRes,
-      unreadMessages: unreadRes,
-      appointments: appointmentsRes,
-      matches: matchesRes,
-      backendReachable: true,
-      errorMessage: null,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unable to reach Nivesha backend API.';
-    const isNetwork = err instanceof TypeError;
-    return {
-      ventures: [],
-      founderProfile: null,
-      connections: [],
-      unreadMessages: [],
-      appointments: [],
-      matches: [],
-      backendReachable: !isNetwork,
-      errorMessage: isNetwork
-        ? 'Could not connect to Nivesha backend at http://localhost:8000. Start uvicorn and reload.'
-        : message,
-    };
-  }
+  const { data, failed } = await loadParts<{
+    ventures: VentureDetail[];
+    founderProfile: FounderProfile | null;
+    connections: Connection[];
+    unreadMessages: Message[];
+    appointments: AppointmentRequest[];
+    matches: MatchCase[];
+  }>({
+    ventures: authorizedJson('/api/ventures/me', token),
+    founderProfile: optionalJson('/api/onboarding/founder-profile', token),
+    connections: authorizedJson('/api/connections', token),
+    unreadMessages: authorizedJson('/api/connections/messages/unread', token),
+    appointments: authorizedJson('/api/appointments', token),
+    matches: authorizedJson('/api/matches', token),
+  });
+  const total = Object.keys(PART_LABELS).length;
+  return {
+    ventures: data.ventures ?? [],
+    founderProfile: data.founderProfile ?? null,
+    connections: data.connections ?? [],
+    unreadMessages: data.unreadMessages ?? [],
+    appointments: data.appointments ?? [],
+    matches: data.matches ?? [],
+    failedParts: failed,
+    backendReachable: failed.length < total,
+    errorMessage: describeFailedParts(failed, PART_LABELS, total),
+  };
 }
 
 export async function fetchVenturePreview(

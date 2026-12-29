@@ -17,6 +17,7 @@ import type {
   MatchCase,
   VentureDetail,
 } from '../types/nivesha';
+import { authorizedJson, describeFailedParts, loadParts } from './session';
 
 export interface AdminDashboardSnapshot {
   ventures: VentureDetail[];
@@ -24,6 +25,8 @@ export interface AdminDashboardSnapshot {
   connections: Connection[];
   appointments: AppointmentRequest[];
   mandates: InvestorMandate[];
+  /** Parts that could not be loaded. Their lists are empty only because of that. */
+  failedParts: string[];
   backendReachable: boolean;
   errorMessage?: string | null;
 }
@@ -58,66 +61,39 @@ function safeWriteJson<T>(key: string, value: T): void {
   }
 }
 
-async function authorizedJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...init?.headers,
-    },
-  });
-  if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const data = (await res.json()) as { detail?: string };
-      if (data?.detail) detail = data.detail;
-    } catch {
-      // ignore non-JSON body
-    }
-    const err = new Error(detail) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-  return (await res.json()) as T;
-}
+const PART_LABELS = {
+  ventures: 'ventures',
+  matches: 'matches',
+  connections: 'connections',
+  appointments: 'meetings',
+  mandates: 'investor preferences',
+};
 
 export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminDashboardSnapshot> {
-  try {
-    const [venturesRes, matchesRes, connectionsRes, apptsRes, mandatesRes] =
-      await Promise.allSettled([
-        authorizedJson<VentureDetail[]>('/api/ventures', token),
-        authorizedJson<MatchCase[]>('/api/matches', token),
-        authorizedJson<Connection[]>('/api/connections', token),
-        authorizedJson<AppointmentRequest[]>('/api/appointments', token),
-        authorizedJson<InvestorMandate[]>('/api/mandates', token),
-      ]);
-
-    if (venturesRes.status === 'rejected' && matchesRes.status === 'rejected') {
-      throw venturesRes.reason;
-    }
-
-    return {
-      ventures: venturesRes.status === 'fulfilled' ? venturesRes.value : [],
-      matches: matchesRes.status === 'fulfilled' ? matchesRes.value : [],
-      connections: connectionsRes.status === 'fulfilled' ? connectionsRes.value : [],
-      appointments: apptsRes.status === 'fulfilled' ? apptsRes.value : [],
-      mandates: mandatesRes.status === 'fulfilled' ? mandatesRes.value : [],
-      backendReachable: true,
-      errorMessage: null,
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to reach Nivesha backend API.';
-    return {
-      ventures: [],
-      matches: [],
-      connections: [],
-      appointments: [],
-      mandates: [],
-      backendReachable: !(err instanceof TypeError),
-      errorMessage: msg,
-    };
-  }
+  const { data, failed } = await loadParts<{
+    ventures: VentureDetail[];
+    matches: MatchCase[];
+    connections: Connection[];
+    appointments: AppointmentRequest[];
+    mandates: InvestorMandate[];
+  }>({
+    ventures: authorizedJson('/api/ventures', token),
+    matches: authorizedJson('/api/matches', token),
+    connections: authorizedJson('/api/connections', token),
+    appointments: authorizedJson('/api/appointments', token),
+    mandates: authorizedJson('/api/mandates', token),
+  });
+  const total = Object.keys(PART_LABELS).length;
+  return {
+    ventures: data.ventures ?? [],
+    matches: data.matches ?? [],
+    connections: data.connections ?? [],
+    appointments: data.appointments ?? [],
+    mandates: data.mandates ?? [],
+    failedParts: failed,
+    backendReachable: failed.length < total,
+    errorMessage: describeFailedParts(failed, PART_LABELS, total),
+  };
 }
 
 export async function fetchAdminVentureDetail(

@@ -28,7 +28,7 @@ import {
   extractStructuredDraftFromSource,
 } from '../utils/adminCopilotEngine';
 import { detectVentureCategory } from '../utils/ventureMapping';
-import { BadgePill, EmptyPanel } from './dashboard/DashboardShared';
+import { BadgePill, EmptyPanel, LoadFailedPanel } from './dashboard/DashboardShared';
 import { AdminCopilotPanel } from './admin/AdminCopilotPanel';
 import { AdminMeetingsSection } from './admin/AdminMeetingsSection';
 import { AdminOverviewSection } from './admin/AdminOverviewSection';
@@ -59,6 +59,17 @@ const SIDEBAR_ITEMS: Array<{ key: AdminNavKey; label: string; subtitle: string }
   { key: 'meetings', label: 'Meetings', subtitle: 'Step 6 · Discovery & Investor Facilitation' },
 ];
 
+/** What each section cannot be shown without. */
+const SECTION_NEEDS: Record<string, string[] | undefined> = {
+  overview: ['ventures', 'matches', 'connections', 'appointments'],
+  'investor-enquiries': ['mandates'],
+  ventures: ['ventures'],
+  templates: ['ventures'],
+  'review-publish': ['ventures'],
+  connections: ['connections', 'matches'],
+  meetings: ['appointments'],
+};
+
 export function AdminDashboardPage({
   adminUser,
   accessToken,
@@ -85,6 +96,7 @@ export function AdminDashboardPage({
     connections: [],
     appointments: [],
     mandates: [],
+    failedParts: [],
     backendReachable: true,
     errorMessage: null,
   });
@@ -542,6 +554,8 @@ export function AdminDashboardPage({
             <div className="nv-surface">
               <p className="nv-muted">Loading Nivesha Admin Operations...</p>
             </div>
+          ) : (SECTION_NEEDS[activeNav] ?? []).some((part) => snapshot.failedParts.includes(part)) ? (
+            <LoadFailedPanel onRetry={() => void loadSnapshot()} />
           ) : (
             <>
               {activeNav === 'overview' && (

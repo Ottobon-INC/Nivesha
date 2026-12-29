@@ -12,7 +12,7 @@ import type {
   InvestorMandate,
   User,
 } from '../types/nivesha';
-import { BadgePill, EmptyPanel } from './dashboard/DashboardShared';
+import { BadgePill, EmptyPanel, LoadFailedPanel } from './dashboard/DashboardShared';
 import { ExploreVenturesSection } from './investor/ExploreVenturesSection';
 import { InvestmentPreferencesSection } from './investor/InvestmentPreferencesSection';
 import { InvestorConversationsSection } from './investor/InvestorConversationsSection';
@@ -29,6 +29,8 @@ interface InvestorDashboardPageProps {
   investorUser: User | null;
   accessToken: string | null;
   authMode?: 'backend' | 'demo-local' | null;
+  /** True right after creating an account: start with the preferences. */
+  isNewAccount?: boolean;
   onSignOut: () => void;
 }
 
@@ -125,15 +127,26 @@ function writeVentureParamToLocation(ventureId: string | null) {
   window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
 }
 
+/** What each section cannot be shown without. */
+const SECTION_NEEDS: Partial<Record<InvestorNavKey, string[]>> = {
+  overview: ['ventures', 'matches', 'recommendedMatches', 'connections', 'appointments'],
+  preferences: ['mandate'],
+  explore: ['ventures'],
+  interests: ['connections'],
+  conversations: ['connections'],
+  meetings: ['appointments'],
+};
+
 export function InvestorDashboardPage({
   investorUser,
   accessToken,
   authMode,
+  isNewAccount = false,
   onSignOut,
 }: InvestorDashboardPageProps) {
   const initialVentureParam = readVentureParamFromLocation();
   const [activeNav, setActiveNav] = useState<InvestorNavKey>(
-    initialVentureParam ? 'explore' : 'overview',
+    initialVentureParam ? 'explore' : isNewAccount ? 'preferences' : 'overview',
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -154,6 +167,7 @@ export function InvestorDashboardPage({
     connections: [],
     unreadMessages: [],
     appointments: [],
+    failedParts: [],
     backendReachable: true,
     errorMessage: null,
   });
@@ -415,6 +429,8 @@ export function InvestorDashboardPage({
             <div className="nv-surface">
               <p className="nv-muted">Loading...</p>
             </div>
+          ) : (SECTION_NEEDS[activeNav] ?? []).some((part) => snapshot.failedParts.includes(part)) ? (
+            <LoadFailedPanel onRetry={() => void loadSnapshot()} />
           ) : (
             <>
               {activeNav === 'overview' && (

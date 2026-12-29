@@ -4,70 +4,58 @@ import {
   DEMO_PASSWORD,
   PORTAL_TO_BACKEND_ROLE,
 } from '../data/demoAccounts';
-import { LoginRole } from '../pages/RoleLoginPage';
+import type { LoginRole } from '../pages/RoleLoginPage';
+import { persistSession, toSession } from './session';
+import type { LoginResult, TokenReply } from './session';
 
-export interface AuthenticatedUser {
-  id: string;
-  email: string;
-  full_name: string;
-  role: BackendRole;
-  firm_or_company?: string | null;
-  title?: string | null;
-  bio?: string | null;
-  avatar_url?: string | null;
-  created_at?: string;
-}
+export { clearStoredSession, loadStoredSession, signOut } from './session';
+export type { AuthenticatedUser, LoginResult } from './session';
 
-export interface LoginResult {
-  user: AuthenticatedUser;
-  accessToken: string;
-  authMode: 'backend' | 'demo-local';
-}
+const UNREACHABLE = 'We cannot reach the server right now. Please try again in a moment.';
 
-const SESSION_USER_KEY = 'nv_login_ws_user';
-const SESSION_TOKEN_KEY = 'nv_login_ws_token';
-const SESSION_MODE_KEY = 'nv_login_ws_mode';
-
-function persistSession(result: LoginResult, remember: boolean) {
-  const storage = remember ? window.localStorage : window.sessionStorage;
-  window.localStorage.removeItem(SESSION_USER_KEY);
-  window.localStorage.removeItem(SESSION_TOKEN_KEY);
-  window.localStorage.removeItem(SESSION_MODE_KEY);
-  window.sessionStorage.removeItem(SESSION_USER_KEY);
-  window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
-  window.sessionStorage.removeItem(SESSION_MODE_KEY);
-
-  storage.setItem(SESSION_TOKEN_KEY, result.accessToken);
-  storage.setItem(SESSION_USER_KEY, JSON.stringify(result.user));
-  storage.setItem(SESSION_MODE_KEY, result.authMode);
-}
-
-export function loadStoredSession(): LoginResult | null {
-  for (const storage of [window.sessionStorage, window.localStorage]) {
-    const rawUser = storage.getItem(SESSION_USER_KEY);
-    const token = storage.getItem(SESSION_TOKEN_KEY);
-    const mode = storage.getItem(SESSION_MODE_KEY);
-    if (rawUser && token && (mode === 'backend' || mode === 'demo-local')) {
-      try {
-        return {
-          user: JSON.parse(rawUser) as AuthenticatedUser,
-          accessToken: token,
-          authMode: mode,
-        };
-      } catch {
-        return null;
-      }
+async function readAuthReply(response: Response, fallback: string): Promise<TokenReply> {
+  if (!response.ok) {
+    let detail = fallback;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body?.detail === 'string') detail = body.detail;
+    } catch {
+      // non-JSON response
     }
+    // The development proxy answers 5xx when the backend is not running
+    if (response.status === 502 || response.status === 504) detail = UNREACHABLE;
+    throw new Error(detail);
   }
-  return null;
+  return (await response.json()) as TokenReply;
 }
 
-export function clearStoredSession() {
-  for (const storage of [window.sessionStorage, window.localStorage]) {
-    storage.removeItem(SESSION_USER_KEY);
-    storage.removeItem(SESSION_TOKEN_KEY);
-    storage.removeItem(SESSION_MODE_KEY);
+/** Creates a founder or investor account and signs the person in. */
+export async function registerWithNiveshaAuth(params: {
+  portalRole: Exclude<LoginRole, 'admin'>;
+  fullName: string;
+  firmOrCompany: string;
+  email: string;
+  password: string;
+}): Promise<LoginResult> {
+  let response: Response;
+  try {
+    response = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        full_name: params.fullName.trim(),
+        firm_or_company: params.firmOrCompany.trim() || undefined,
+        email: params.email.trim().toLowerCase(),
+        password: params.password,
+        role: PORTAL_TO_BACKEND_ROLE[params.portalRole],
+      }),
+    });
+  } catch {
+    throw new Error(UNREACHABLE);
   }
+  const result = toSession(await readAuthReply(response, 'Your account could not be created. Please try again.'));
+  persistSession(result, false);
+  return result;
 }
 
 export async function loginWithNiveshaAuth(params: {
@@ -83,36 +71,27 @@ export async function loginWithNiveshaAuth(params: {
     const response = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: cleanEmail, password: params.password }),
+      body: JSON.stringify({
+        email: cleanEmail,
+        password: params.password,
+        remember: params.rememberSession,
+      }),
     });
 
-    if (!response.ok) {
-      let detail = 'Authentication failed. Please check your credentials.';
-      try {
-        const errBody = (await response.json()) as { detail?: string };
-        if (errBody?.detail) detail = errBody.detail;
-      } catch {
-        // non-JSON response fallback
-      }
-      throw new Error(detail);
-    }
-
-    const data = (await response.json()) as {
-      access_token: string;
-      user: AuthenticatedUser;
-    };
+    const data = await readAuthReply(
+      response,
+      'Authentication failed. Please check your credentials.',
+    );
 
     if (data.user.role !== expectedBackendRole) {
+      // The server has already started a session for this account: end it, because it is not used here
+      void fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
       throw new Error(
         `This account has role ${data.user.role}, which cannot sign in through the ${params.portalRole.toUpperCase()} portal.`,
       );
     }
 
-    const result: LoginResult = {
-      user: data.user,
-      accessToken: data.access_token,
-      authMode: 'backend',
-    };
+    const result = toSession(data);
     persistSession(result, params.rememberSession);
     return result;
   } catch (err) {
@@ -137,9 +116,7 @@ export async function loginWithNiveshaAuth(params: {
         persistSession(fallbackResult, params.rememberSession);
         return fallbackResult;
       }
-      throw new Error(
-        'Backend server at localhost:8000 is unreachable. Start the backend or use a Quick Login demo account.',
-      );
+      throw new Error(UNREACHABLE);
     }
     throw err;
   }
