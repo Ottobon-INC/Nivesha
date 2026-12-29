@@ -158,6 +158,7 @@ const FilmVentureCard: React.FC<VentureCardProps> = ({ venture, onSelect, onRequ
         <div style={{ fontSize: '12px', color: '#4c5262', lineHeight: 1.3 }}>
           <strong style={{ color: '#0c1826' }}>{venture.founder_name}</strong>
           {venture.founder_title ? <span> · {venture.founder_title}</span> : null}
+          {venture.founder_identity_visible === false ? <span> · name shared after approval</span> : null}
           <span style={{ color: '#7a5c2e' }}> · {venture.location}</span>
         </div>
       </div>
@@ -398,7 +399,8 @@ const DefaultVentureCard: React.FC<VentureCardProps> = ({ venture, onSelect, onR
             {venture.company_name}
           </h3>
           <div style={{ fontSize: '12px', color: '#7a5c2e', marginBottom: '10px' }}>
-            {venture.founder_name}{venture.founder_title ? ` · ${venture.founder_title}` : ''} ({venture.location})
+            {venture.founder_name}{venture.founder_title ? ` · ${venture.founder_title}` : ''}
+            {venture.founder_identity_visible === false ? ' · name shared after approval' : ''} ({venture.location})
           </div>
           <p
             style={{

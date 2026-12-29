@@ -12,6 +12,7 @@ from app.schemas.schemas import (
     ConnectionReviewPayload,
     MessageResponse,
 )
+from app.services.confidentiality_service import is_venture_visible_to
 from app.api.auth import get_current_user
 
 router = APIRouter(prefix="/connections", tags=["connections"])
@@ -138,9 +139,6 @@ def request_connection(
     if not venture:
         raise HTTPException(status_code=404, detail="Venture not found.")
 
-    if venture.verification_status == VerificationStatus.DRAFT:
-        raise HTTPException(status_code=400, detail="Draft ventures cannot receive connection requests.")
-
     # Check if connection already exists without mutating revoked/declined or pending states
     existing = (
         db.query(Connection)
@@ -154,6 +152,12 @@ def request_connection(
                 detail="This connection was previously declined or withdrawn and cannot be reopened.",
             )
         return format_connection(existing)
+
+    if not is_venture_visible_to(venture, current_user, db):
+        raise HTTPException(
+            status_code=400,
+            detail="This venture is not published yet and cannot receive connection requests.",
+        )
 
     # Create pending connection requiring founder consent and reviewer approval before chat unlocks
     conn = Connection(

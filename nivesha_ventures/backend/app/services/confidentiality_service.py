@@ -6,12 +6,14 @@ until valid mutual consent + reviewer_approved == True (or owning founder / revi
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from app.models.models import Connection, ConnectionStatus, User, UserRole, Venture
+from app.models.models import Connection, ConnectionStatus, User, UserRole, Venture, VerificationStatus
 from app.services.financial_metrics_service import CONFIDENTIALITY_RANK
 
 _POST_CONSENT_PNL_KEYS = {
@@ -61,6 +63,118 @@ def has_valid_post_consent_access(v: Venture, current_user: Optional[User], db: 
         )
         return conn is not None
     return False
+
+
+# Only ventures a reviewer has finished checking are published to investors and to other founders.
+PUBLISHED_STATUSES = (VerificationStatus.VERIFIED, VerificationStatus.PARTIALLY_VERIFIED)
+
+
+def is_venture_visible_to(v: Venture, current_user: Optional[User], db: Session) -> bool:
+    """Published ventures are visible to signed-in users; DRAFT and UNDER_REVIEW only to owner/reviewer.
+
+    An investor who already holds a fully approved connection keeps access while a venture is UNDER_REVIEW.
+    """
+    if not current_user:
+        return False
+    if current_user.role == UserRole.REVIEWER or v.founder_id == current_user.id:
+        return True
+    if v.verification_status in PUBLISHED_STATUSES:
+        return True
+    if v.verification_status == VerificationStatus.UNDER_REVIEW:
+        return has_valid_post_consent_access(v, current_user, db)
+    return False
+
+
+def visible_ventures_filter(current_user: User, db: Session):
+    """SQL condition with the same rule as is_venture_visible_to, for list queries (None = no restriction)."""
+    if current_user.role == UserRole.REVIEWER:
+        return None
+    published = Venture.verification_status.in_(PUBLISHED_STATUSES)
+    if current_user.role == UserRole.INVESTOR:
+        connected_ids = db.query(Connection.venture_id).filter(
+            Connection.investor_id == current_user.id,
+            Connection.status == ConnectionStatus.CONNECTED,
+            Connection.investor_consent == True,
+            Connection.founder_consent == True,
+            Connection.reviewer_approved == True,
+        )
+        return or_(
+            published,
+            and_(
+                Venture.verification_status == VerificationStatus.UNDER_REVIEW,
+                Venture.id.in_(connected_ids),
+            ),
+        )
+    return or_(published, Venture.founder_id == current_user.id)
+
+
+# ── Founder identity ────────────────────────────────────────────────────────────
+
+WITHHELD_FOUNDER_NAME = "Founder"
+_FOUNDER_IN_TEXT = "the founder"
+_HONORIFICS = r"(?:dr|mr|mrs|ms|smt|sri|shri|prof|chef|er|adv|ca)\.?"
+_CONTACT_KEYS = {
+    "founder_name", "founder_full_name", "full_name", "founder_title", "founder_email", "email",
+    "founder_phone", "phone", "phone_number", "mobile", "mobile_number", "whatsapp",
+    "linkedin", "linkedin_url", "founder_contact", "founder_contact_pii", "home_address",
+}
+
+
+def can_see_founder_identity(max_allowed_rank: int) -> bool:
+    return max_allowed_rank >= CONFIDENTIALITY_RANK["POST_CONSENT"]
+
+
+def _founder_text_patterns(founder: Optional[User]) -> List["re.Pattern[str]"]:
+    if not founder:
+        return []
+    patterns = []
+    if founder.email:
+        patterns.append(re.compile(re.escape(founder.email.strip()), re.IGNORECASE))
+    bare = re.sub(rf"^\s*{_HONORIFICS}\s+", "", (founder.full_name or "").strip(), flags=re.IGNORECASE)
+    words = bare.split()
+    if len(words) >= 2:
+        full = r"\s+".join(re.escape(w) for w in words)
+        patterns.append(re.compile(rf"(?<!\w)(?:{_HONORIFICS}\s+)?{full}(?!\w)", re.IGNORECASE))
+        # "Dr. Varma" / "Mr Rao": a title followed by one part of the name.
+        parts = "|".join(re.escape(w) for w in words if len(w) > 2)
+        if parts:
+            patterns.append(re.compile(rf"(?<!\w){_HONORIFICS}\s+(?:{parts})(?!\w)", re.IGNORECASE))
+    elif len(bare) > 2:
+        patterns.append(re.compile(rf"(?<!\w)(?:{_HONORIFICS}\s+)?{re.escape(bare)}(?!\w)", re.IGNORECASE))
+    return patterns
+
+
+def scrub_founder_identity(obj: Any, founder: Optional[User], max_allowed_rank: int) -> Any:
+    """Remove the founder's name and email from free text for callers without an approved connection."""
+    if can_see_founder_identity(max_allowed_rank):
+        return obj
+    patterns = _founder_text_patterns(founder)
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            for pattern in patterns:
+                value = pattern.sub(_FOUNDER_IN_TEXT, value)
+            return value
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {k: clean(item) for k, item in value.items()}
+        return value
+
+    return clean(obj)
+
+
+def _withhold_team_names(continuity: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep roles and responsibilities, but not people's names, before the connection is approved."""
+    fg = continuity.get("founder_governance")
+    team = fg.get("management_team") if isinstance(fg, dict) else None
+    if not isinstance(team, dict) or not isinstance(team.get("members"), list):
+        return continuity
+    members = [
+        {**m, "name": "Team member", "name_redacted": True} if isinstance(m, dict) and m.get("name") else m
+        for m in team["members"]
+    ]
+    return {**continuity, "founder_governance": {**fg, "management_team": {**team, "members": members}}}
 
 
 def get_max_confidentiality_rank(v: Venture, current_user: Optional[User], db: Session) -> int:
@@ -263,6 +377,12 @@ def redact_custom_answers(
     if max_allowed_rank >= CONFIDENTIALITY_RANK["RESTRICTED_REVIEWER"]:
         return data
 
+    # Founder/admin working material never goes to investors; contact details only after approval
+    hidden_keys = set(FOUNDER_ADMIN_ONLY_KEYS)
+    if not can_see_founder_identity(max_allowed_rank):
+        hidden_keys |= _CONTACT_KEYS
+    data = {k: val for k, val in data.items() if str(k).strip().lower() not in hidden_keys}
+
     if isinstance(data.get("entity_metadata"), dict) and max_allowed_rank < CONFIDENTIALITY_RANK["POST_CONSENT"]:
         meta = dict(data["entity_metadata"])
         if meta.get("cin_llpin"):
@@ -307,6 +427,16 @@ def redact_custom_answers(
 
     return data
 
+
+FOUNDER_ADMIN_ONLY_KEYS = {
+    "raw_transcripts",
+    "template_answers",
+    "template_answers_v2",
+    "v2_template_qa",
+    "correction_requests",
+    "private_source_documents",
+    "copilot_extraction_drafts",
+}
 
 RESTRICTED_REVIEWER_SUBKEYS = {
     "internal_notes",
@@ -399,6 +529,8 @@ def apply_level_visibility_envelopes(
                 "founder_ownership_pct": None,
                 "founder_ownership_redacted": True,
             }
+
+        safe_cont = _withhold_team_names(safe_cont)
 
         gre = safe_story.get("governance_risk_exit")
         if isinstance(gre, dict) and gre.get("exit_conditions_and_dependencies"):

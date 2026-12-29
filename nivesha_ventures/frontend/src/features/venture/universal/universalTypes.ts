@@ -312,6 +312,8 @@ export interface ReturnsAndDownsideData {
 export interface FounderAndTeamData {
   founderName: string;
   founderTitle?: string | null;
+  /** True while the founder's name is withheld (connection not approved yet). */
+  founderIdentityWithheld?: boolean;
   industryExperienceYears?: number | null;
   executionHistory: Array<{
     projectOrBusiness: string;

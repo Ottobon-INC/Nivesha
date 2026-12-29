@@ -127,9 +127,10 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
     myMoney.calculationEnabled && selectedCapital !== null ? formatINR(selectedCapital) : null;
 
   const activePrompt = promptItems[questionIdx] || promptItems[0];
+  const greeting = founderName === 'the Founder' ? 'Hello' : `Hi ${founderName}`;
   const defaultNote = activeSelectionLabel
-    ? `Hi ${founderName}, I am evaluating a potential ${activeSelectionLabel} participation in ${companyName}. Could you clarify: ${activePrompt?.question || ''}`
-    : `Hi ${founderName}, I'm exploring ${companyName} and would like to clarify: ${activePrompt?.question || ''}`;
+    ? `${greeting}, I am evaluating a potential ${activeSelectionLabel} participation in ${companyName}. Could you clarify: ${activePrompt?.question || ''}`
+    : `${greeting}, I'm exploring ${companyName} and would like to clarify: ${activePrompt?.question || ''}`;
   const effectiveNote = editedManually ? manualNote : defaultNote;
 
   return (

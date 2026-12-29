@@ -23,6 +23,7 @@ interface ExploreVenturesSectionProps {
   ventures: VentureDetail[];
   matches: MatchCase[];
   recommendedMatches: RecommendedVentureMatch[];
+  preferencesNotSet: boolean;
   connections: Connection[];
   currentUser: User | null;
   token: string;
@@ -38,6 +39,7 @@ export function ExploreVenturesSection({
   ventures,
   matches,
   recommendedMatches,
+  preferencesNotSet,
   connections,
   currentUser,
   token,
@@ -346,12 +348,16 @@ export function ExploreVenturesSection({
           <EmptyPanel
             title={
               scopeFilter === 'RECOMMENDED'
-                ? 'No recommended ventures match current mandate'
+                ? preferencesNotSet
+                  ? 'Set your preferences first'
+                  : 'No recommended ventures match current mandate'
                 : 'No ventures match your filters'
             }
             message={
               scopeFilter === 'RECOMMENDED'
-                ? 'Update your Investment Preferences or switch to All Ventures to browse every published opportunity.'
+                ? preferencesNotSet
+                  ? 'Recommended ventures appear after you save your Investment Preferences. You can still browse All Ventures.'
+                  : 'Update your Investment Preferences or switch to All Ventures to browse every published opportunity.'
                 : 'Adjust search or filter criteria to view approved opportunities.'
             }
             action={

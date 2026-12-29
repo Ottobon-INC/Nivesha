@@ -1115,6 +1115,7 @@ export function buildUniversalVentureModel(
   const teamData: FounderAndTeamData = {
     founderName: venture.founder_name,
     founderTitle: venture.founder_title ?? null,
+    founderIdentityWithheld: venture.founder_identity_visible === false,
     industryExperienceYears:
       typeof fg.industry_experience_years === 'number' ? fg.industry_experience_years : null,
     executionHistory: execItems.map((it: any) => ({

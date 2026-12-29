@@ -214,6 +214,16 @@ def test_pdp_pii_and_post_consent_redaction_until_three_party_approval(investor_
     f_hdr = _hdr("usr-inv-pdp-founder", "FOUNDER")
     rev_hdr = _hdr("usr-inv-pdp-reviewer", "REVIEWER")
 
+    # 0. Under review: hidden from an investor who is not connected
+    assert investor_pdp_client.get(f"/api/ventures/{vid}", headers=inv_hdr).status_code == 403
+    # A reviewer finishes checking the venture before investors can see it
+    published = investor_pdp_client.patch(
+        f"/api/ventures/{vid}",
+        json={"verification_status": "PARTIALLY_VERIFIED"},
+        headers=rev_hdr,
+    )
+    assert published.status_code == 200
+
     # 1. Pre-consent investor sees AUTHORIZED_INVESTOR metrics but POST_CONSENT & PII are redacted
     pre = investor_pdp_client.get(f"/api/ventures/{vid}", headers=inv_hdr)
     assert pre.status_code == 200
@@ -306,6 +316,11 @@ def test_pdp_pii_and_post_consent_redaction_until_three_party_approval(investor_
     # 4. Material edit by founder invalidates connection approval and immediately re-locks disclosures
     patch_resp = investor_pdp_client.patch(f"/api/ventures/{vid}", json={"capital_target": 5500000}, headers=f_hdr)
     assert patch_resp.status_code == 200
+    # Back under review: hidden until a reviewer publishes the edited venture again, and then still redacted
+    assert investor_pdp_client.get(f"/api/ventures/{vid}", headers=inv_hdr).status_code == 403
+    investor_pdp_client.patch(
+        f"/api/ventures/{vid}", json={"verification_status": "PARTIALLY_VERIFIED"}, headers=rev_hdr
+    )
     relocked = investor_pdp_client.get(f"/api/ventures/{vid}", headers=inv_hdr).json()
     assert relocked["custom_answers"]["entity_metadata"]["cin_llpin"] is None
     assert relocked["calculated_metrics"]["metrics"]["net_profit_margin_pct"]["status"] == "REDACTED_PRE_CONSENT"
@@ -318,6 +333,13 @@ def test_ai_grounding_requires_three_party_consent_and_redacts_private_fields(in
     v = _create_rich_venture(investor_pdp_client)
     vid = v["id"]
     f_hdr = _hdr("usr-inv-pdp-founder", "FOUNDER")
+    # A reviewer finishes checking the venture before investors can see it
+    published = investor_pdp_client.patch(
+        f"/api/ventures/{vid}",
+        json={"verification_status": "PARTIALLY_VERIFIED"},
+        headers=_hdr("usr-inv-pdp-reviewer", "REVIEWER"),
+    )
+    assert published.status_code == 200
 
     # Also create a DRAFT venture to ensure Investor AI context excludes drafts
     draft_resp = investor_pdp_client.post(
@@ -408,6 +430,13 @@ def test_ai_grounding_requires_three_party_consent_and_redacts_private_fields(in
     db = TestingSessionLocal()
     try:
         inv_user = db.query(User).filter(User.id == "usr-inv-pdp-investor").first()
+        ctx_after_edit = AIAssistantService._retrieve_authorized_context(db, inv_user, "Deccan Precision", vid)
+        assert vid not in ctx_after_edit["authorized_venture_ids"]  # under review again: not in the chat at all
+
+        db.query(Venture).filter(Venture.id == vid).update(
+            {"verification_status": VerificationStatus.PARTIALLY_VERIFIED}
+        )
+        db.commit()
         ctx_after_edit = AIAssistantService._retrieve_authorized_context(db, inv_user, "Deccan Precision", vid)
         v_ctx_after = next(item for item in ctx_after_edit["authorized_ventures"] if item["id"] == vid)
         assert "business_context" not in v_ctx_after

@@ -205,6 +205,14 @@ def test_reviewer_confidentiality_and_recursive_subkey_stripping(rev_conf_client
     f_other_hdr = _hdr("usr-t2a-founder-other", "FOUNDER")
     rev_hdr = _hdr("usr-t2a-reviewer", "REVIEWER")
 
+    # A reviewer finishes checking the venture before investors can see it
+    published = rev_conf_client.patch(
+        f"/api/ventures/{vid}",
+        json={"verification_status": "PARTIALLY_VERIFIED"},
+        headers=rev_hdr,
+    )
+    assert published.status_code == 200
+
     # 1. Investor BEFORE 3-party consent: POST_CONSENT redacted & zero restricted subkeys at any depth
     pre_resp = rev_conf_client.get(f"/api/ventures/{vid}", headers=inv_hdr)
     assert pre_resp.status_code == 200

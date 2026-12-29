@@ -194,7 +194,7 @@ export function InvestorDashboardPage({
   };
 
   const handleMandateUpdated = async (updated: InvestorMandate) => {
-    setSnapshot((prev) => ({ ...prev, mandate: updated }));
+    setSnapshot((prev) => ({ ...prev, mandate: updated, preferencesNotSet: false }));
     if (!accessToken) return;
     try {
       const [recommended, matches] = await Promise.all([
@@ -422,6 +422,7 @@ export function InvestorDashboardPage({
                   ventures={snapshot.ventures}
                   matches={snapshot.matches}
                   recommendedMatches={snapshot.recommendedMatches}
+                  preferencesNotSet={Boolean(snapshot.preferencesNotSet)}
                   connections={snapshot.connections}
                   appointments={snapshot.appointments}
                   onNavigate={handleNavigate}
@@ -432,6 +433,8 @@ export function InvestorDashboardPage({
               {activeNav === 'preferences' && (
                 <InvestmentPreferencesSection
                   mandate={snapshot.mandate}
+                  preferencesNotSet={Boolean(snapshot.preferencesNotSet)}
+                  defaultFirmName={investorUser.firm_or_company || investorUser.full_name}
                   token={accessToken}
                   onMandateUpdated={handleMandateUpdated}
                 />
@@ -442,6 +445,7 @@ export function InvestorDashboardPage({
                   ventures={snapshot.ventures}
                   matches={snapshot.matches}
                   recommendedMatches={snapshot.recommendedMatches}
+                  preferencesNotSet={Boolean(snapshot.preferencesNotSet)}
                   connections={snapshot.connections}
                   currentUser={investorUser}
                   token={accessToken}

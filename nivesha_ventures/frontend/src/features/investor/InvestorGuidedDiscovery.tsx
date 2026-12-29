@@ -356,7 +356,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
       return;
     }
     setDirectDMModalVenture(v);
-    setDirectDMNote(`Hi ${v.founder_name || v.company_name} team, I reviewed your venture dossier on Nivesha and would like to text directly to discuss your round.`);
+    setDirectDMNote(`Hi ${v.company_name} team, I reviewed your venture dossier on Nivesha and would like to text directly to discuss your round.`);
   };
 
   const handleSendDirectDM = async () => {
@@ -1079,7 +1079,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
                               {venture.tag_line || venture.business_context}
                             </p>
                             <div style={{ fontSize: '11.5px', color: 'rgba(248, 250, 252, 0.72)', marginTop: '4px' }}>
-                              Producer: {venture.founder_name} &bull; {venture.stage || 'Pre-Production'}
+                              Producer: {venture.founder_identity_visible === false ? 'name shared after approval' : venture.founder_name} &bull; {venture.stage || 'Pre-Production'}
                             </div>
                           </div>
                         </div>
@@ -1824,7 +1824,7 @@ export const InvestorGuidedDiscovery: React.FC<InvestorGuidedDiscoveryProps> = (
             </div>
 
             <p style={{ fontSize: '13px', color: '#536074', marginBottom: '16px', lineHeight: 1.45 }}>
-              Directly text founder <strong>{directDMModalVenture.founder_name}</strong>. Sending this message unlocks your private direct chat channel.
+              Directly text the founder of <strong>{directDMModalVenture.company_name}</strong>. Sending this message unlocks your private direct chat channel.
             </p>
 
             <div style={{ marginBottom: '14px' }}>

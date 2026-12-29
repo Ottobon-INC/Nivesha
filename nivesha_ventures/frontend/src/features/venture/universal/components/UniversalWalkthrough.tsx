@@ -143,7 +143,10 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
       const conn = s.connectWithFounder.data;
       rawScenes.push({
         label: 'NEXT STEP',
-        title: `Connect with ${model.venture.founder_name}`,
+        title:
+          model.venture.founder_identity_visible === false
+            ? 'Connect with the founder'
+            : `Connect with ${model.venture.founder_name}`,
         copy:
           conn.clarificationItems[0]?.question ||
           'Review open diligence questions or send a clarification enquiry without committing funds.',

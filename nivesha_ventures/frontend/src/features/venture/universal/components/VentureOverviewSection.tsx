@@ -14,6 +14,7 @@ interface VentureOverviewSectionProps {
   myMoneySection: UniversalSectionEnvelope<MyMoneySimulationOutput>;
   founderName: string;
   founderTitle?: string | null;
+  founderIdentityWithheld?: boolean;
   declaredTotalBudgetINR?: number | null;
   onOpenWalkthrough: () => void;
   onJumpToMyMoney: () => void;
@@ -40,6 +41,7 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
   myMoneySection,
   founderName,
   founderTitle,
+  founderIdentityWithheld = false,
   declaredTotalBudgetINR,
   onOpenWalkthrough,
   onJumpToMyMoney,
@@ -188,7 +190,8 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
           )}
 
           <div className="nv-cine-promoter nv-stagger-3">
-            Founder / Lead: <strong>{founderName}</strong>
+            Founder / Lead:{' '}
+            <strong>{founderIdentityWithheld ? 'name shared once your connection is approved' : founderName}</strong>
             {founderTitle ? ` · ${founderTitle}` : ''}
           </div>
 

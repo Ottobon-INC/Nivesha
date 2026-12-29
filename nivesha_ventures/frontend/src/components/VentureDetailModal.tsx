@@ -257,7 +257,8 @@ export const VentureDetailModal: React.FC<VentureDetailModalProps> = ({
               {venture.company_name}
             </h2>
             <div style={{ fontSize: '13.5px', color: '#0066cc', fontWeight: 600, marginBottom: '10px' }}>
-              {venture.founder_name} {venture.founder_title ? `· ${venture.founder_title}` : ''} · {venture.location}
+              {venture.founder_name} {venture.founder_title ? `· ${venture.founder_title}` : ''}
+              {venture.founder_identity_visible === false ? '· name shared after approval' : ''} · {venture.location}
             </div>
             <p style={{ margin: 0, fontSize: '14.5px', lineHeight: 1.6, color: '#4c5262' }}>
               {venture.tag_line}

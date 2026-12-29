@@ -212,9 +212,10 @@ class VentureCardResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
-    founder_id: str
+    founder_id: Optional[str] = None  # None until the caller may see who the founder is
     founder_name: str
     founder_title: Optional[str] = None
+    founder_identity_visible: bool = True
     company_name: str
     tag_line: str
     business_context: str
@@ -455,7 +456,7 @@ class AppointmentRequestResponse(BaseModel):
     investor_id: str
     investor_name: Optional[str] = None
     investor_firm: Optional[str] = None
-    founder_id: str
+    founder_id: Optional[str] = None
     founder_name: Optional[str] = None
     requested_by: UserRole
     meeting_purpose: str

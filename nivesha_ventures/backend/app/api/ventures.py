@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -32,10 +31,15 @@ from app.schemas.schemas import (
 )
 from app.api.auth import get_current_user
 from app.services.confidentiality_service import (
+    WITHHELD_FOUNDER_NAME,
     apply_level_visibility_envelopes,
+    can_see_founder_identity,
     get_max_confidentiality_rank,
     has_valid_post_consent_access,
+    is_venture_visible_to,
     redact_calculated_metrics,
+    scrub_founder_identity,
+    visible_ventures_filter,
     strip_restricted_reviewer_subfields,
 )
 from app.services.financial_metrics_service import (
@@ -441,18 +445,23 @@ def _build_card_for_rank(
         custom=v.custom_answers or {},
         max_allowed_rank=max_allowed_rank,
     )
-    founder_name = v.founder.full_name if v.founder else "Founder"
-    founder_title = v.founder.title if v.founder else "Co-founder & CEO"
+    identity_visible = can_see_founder_identity(max_allowed_rank)
+    founder_name = v.founder.full_name if v.founder and identity_visible else WITHHELD_FOUNDER_NAME
+    founder_title = v.founder.title if v.founder and identity_visible else None
     safe_findings = strip_restricted_reviewer_subfields(v.due_diligence_findings or {}, caller_role)
+
+    def safe(value: Any) -> Any:
+        return scrub_founder_identity(value, v.founder, max_allowed_rank)
 
     return VentureCardResponse(
         id=v.id,
-        founder_id=v.founder_id,
+        founder_id=v.founder_id if identity_visible else None,
         founder_name=founder_name,
         founder_title=founder_title,
+        founder_identity_visible=identity_visible,
         company_name=v.company_name,
-        tag_line=v.tag_line,
-        business_context=v.business_context,
+        tag_line=safe(v.tag_line),
+        business_context=safe(v.business_context),
         sector=v.sector,
         location=v.location,
         stage=v.stage,
@@ -462,20 +471,20 @@ def _build_card_for_rank(
         currency=v.currency,
         capital_structures=v.capital_structures or [],
         verification_status=v.verification_status,
-        traction_metrics=v.traction_metrics or [],
+        traction_metrics=safe(v.traction_metrics or []),
         created_at=v.created_at,
         connection_status=conn_status,
         connection_id=conn_id,
         hero_image_url=v.hero_image_url,
         gallery_urls=v.gallery_urls or [],
         proposed_arrangement=v.proposed_arrangement or "LOAN",
-        arrangement_details=envelopes["arrangement_details"],
-        operating_track_record=envelopes["operating_track_record"],
-        growth_plan=envelopes["growth_plan"],
-        continuity_plan=envelopes["continuity_plan"],
-        due_diligence_findings=safe_findings,
-        missing_information=v.missing_information or [],
-        venture_story=envelopes["venture_story"],
+        arrangement_details=safe(envelopes["arrangement_details"]),
+        operating_track_record=safe(envelopes["operating_track_record"]),
+        growth_plan=safe(envelopes["growth_plan"]),
+        continuity_plan=safe(envelopes["continuity_plan"]),
+        due_diligence_findings=safe(safe_findings),
+        missing_information=safe(v.missing_information or []),
+        venture_story=safe(envelopes["venture_story"]),
     )
 
 
@@ -513,10 +522,11 @@ def _build_detail_for_rank(
     safe_brief = strip_restricted_reviewer_subfields(v.diligence_brief or {}, caller_role)
     return VentureDetailResponse(
         **card.model_dump(),
-        pitch_deck_url=v.pitch_deck_url,
-        video_url=v.video_url,
-        diligence_brief=safe_brief,
-        custom_answers=envelopes["custom_answers"],
+        # The full pitch deck and founder video name the founder, so they follow the same approval rule
+        pitch_deck_url=v.pitch_deck_url if card.founder_identity_visible else None,
+        video_url=v.video_url if card.founder_identity_visible else None,
+        diligence_brief=scrub_founder_identity(safe_brief, v.founder, max_allowed_rank),
+        custom_answers=scrub_founder_identity(envelopes["custom_answers"], v.founder, max_allowed_rank),
         calculated_metrics=safe_calcs,
         version=v.version,
     )
@@ -580,16 +590,10 @@ def list_ventures(
 ):
     query = db.query(Venture)
 
-    # Exclude private DRAFT ventures from investors and non-owning founders
-    if current_user.role == UserRole.INVESTOR:
-        query = query.filter(Venture.verification_status != VerificationStatus.DRAFT)
-    elif current_user.role == UserRole.FOUNDER:
-        query = query.filter(
-            or_(
-                Venture.verification_status != VerificationStatus.DRAFT,
-                Venture.founder_id == current_user.id,
-            )
-        )
+    # Investors and other founders only see ventures a reviewer has finished checking
+    visibility = visible_ventures_filter(current_user, db)
+    if visibility is not None:
+        query = query.filter(visibility)
 
     if sector and sector.lower() != "all":
         query = query.filter(Venture.sector.ilike(f"%{sector}%"))
@@ -610,7 +614,16 @@ def list_ventures(
         )
 
     ventures = query.order_by(Venture.created_at.desc()).all()
-    return [build_card_response(v, current_user, db) for v in ventures]
+    cards = [build_card_response(v, current_user, db) for v in ventures]
+    if search:
+        # Match only on text the caller can see, so searching a founder's name does not reveal their venture
+        term = search.lower()
+        cards = [
+            c for c in cards
+            if c.founder_identity_visible
+            or any(term in (text or "").lower() for text in (c.company_name, c.tag_line, c.business_context, c.sector, c.location))
+        ]
+    return cards
 
 
 @router.get("/me", response_model=List[VentureDetailResponse])
@@ -708,14 +721,10 @@ def get_venture_detail(
     if not v:
         raise HTTPException(status_code=404, detail="Venture not found.")
 
-    if (
-        v.verification_status == VerificationStatus.DRAFT
-        and current_user.role != UserRole.REVIEWER
-        and v.founder_id != current_user.id
-    ):
+    if not is_venture_visible_to(v, current_user, db):
         raise HTTPException(
             status_code=403,
-            detail="Draft ventures are only visible to the owning founder and authorized reviewers.",
+            detail="Draft and under-review ventures are only visible to the owning founder and authorized reviewers.",
         )
 
     return _build_detail_response(v, current_user, db)

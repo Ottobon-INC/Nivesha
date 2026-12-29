@@ -73,3 +73,27 @@ jobs:
 
       - name: Build production bundle
         run: npx vite build
+
+  agent-server:
+    name: Agent server (Node 24 + typecheck + tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nivesha_ventures/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: nivesha_ventures/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck agent server
+        run: npm run typecheck:server
+
+      - name: Run agent server tests
+        run: npm run test:server

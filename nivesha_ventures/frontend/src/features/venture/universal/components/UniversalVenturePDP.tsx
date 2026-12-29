@@ -155,6 +155,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
           myMoneySection={s.interactiveMyMoney}
           founderName={venture.founder_name}
           founderTitle={venture.founder_title}
+          founderIdentityWithheld={venture.founder_identity_visible === false}
           declaredTotalBudgetINR={declaredTotalBudgetINR}
           onOpenWalkthrough={() => setWalkthroughOpen(true)}
           onJumpToMyMoney={jumpToMyMoney}
@@ -244,7 +245,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
           myMoney={myMoney}
           ventureId={venture.id}
           companyName={venture.company_name}
-          founderName={venture.founder_name}
+          founderName={venture.founder_identity_visible === false ? 'the Founder' : venture.founder_name}
           currentUser={currentUser}
           selectedUnits={syncedUnits}
           selectedCapital={syncedCapital}

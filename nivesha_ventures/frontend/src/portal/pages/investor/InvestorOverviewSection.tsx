@@ -18,6 +18,7 @@ interface InvestorOverviewSectionProps {
   ventures: VentureDetail[];
   matches: MatchCase[];
   recommendedMatches: RecommendedVentureMatch[];
+  preferencesNotSet: boolean;
   connections: Connection[];
   appointments: AppointmentRequest[];
   onNavigate: (tab: InvestorNavKey) => void;
@@ -28,6 +29,7 @@ export function InvestorOverviewSection({
   ventures,
   matches,
   recommendedMatches,
+  preferencesNotSet,
   connections,
   appointments,
   onNavigate,
@@ -86,8 +88,12 @@ export function InvestorOverviewSection({
 
         {recommendedVentures.length === 0 ? (
           <EmptyPanel
-            title="No matching ventures yet"
-            message="No published ventures satisfy your current Investment Preferences and mandatory constraints. Review your preferences or browse all published ventures."
+            title={preferencesNotSet ? 'Set your preferences first' : 'No matching ventures yet'}
+            message={
+              preferencesNotSet
+                ? 'Tell us what you are looking for, and ventures that fit will appear here.'
+                : 'No published ventures satisfy your current Investment Preferences and mandatory constraints. Review your preferences or browse all published ventures.'
+            }
             action={
               <div className="nv-inline-actions" style={{ justifyContent: 'center' }}>
                 <button
@@ -95,7 +101,7 @@ export function InvestorOverviewSection({
                   className="nv-btn-secondary"
                   onClick={() => onNavigate('preferences')}
                 >
-                  Review Preferences
+                  {preferencesNotSet ? 'Set Preferences' : 'Review Preferences'}
                 </button>
                 <button
                   type="button"

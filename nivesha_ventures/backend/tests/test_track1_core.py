@@ -392,6 +392,23 @@ def test_dep07_three_party_consent_review_and_messaging_lockout(isolated_track1_
         == 403
     )
 
+    # Investors cannot ask to connect while the venture is still under review
+    assert (
+        isolated_track1_client.post(
+            "/api/connections/request",
+            json={"venture_id": pub_v["id"]},
+            headers=inv_hdr,
+        ).status_code
+        == 400
+    )
+    # A reviewer finishes checking the venture before investors can see it
+    published = isolated_track1_client.patch(
+        f"/api/ventures/{pub_v['id']}",
+        json={"verification_status": "PARTIALLY_VERIFIED"},
+        headers=rev_hdr,
+    )
+    assert published.status_code == 200
+
     req = isolated_track1_client.post(
         "/api/connections/request",
         json={"venture_id": pub_v["id"], "note": "Interested in facility tour."},
