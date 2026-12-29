@@ -80,6 +80,7 @@ export const LANDING_HERO_COPY = {
   methodLine:
     'Before anyone decides, we look closely at both sides: the business behind the plan, and the capital behind the interest.',
   scrollCue: 'Scroll down',
+  swipeCue: 'Swipe up',
   playStory: 'Play the story',
   pauseStory: 'Pause the story',
   corridorFirst: 'An idea on one side. Capital on the other.',
