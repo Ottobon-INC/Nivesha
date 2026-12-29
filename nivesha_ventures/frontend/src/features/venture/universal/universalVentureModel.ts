@@ -3,7 +3,7 @@ import type {
   CapitalAndValuationData,
   VentureDetail,
 } from '../../../shared/types';
-import { formatINR } from '../../../shared/formatters';
+import { formatINR, plainNote } from '../../../shared/formatters';
 import {
   extractFounderSubmittedClaims,
   formatCalculatedMetricDisplay,
@@ -310,7 +310,7 @@ export function buildUniversalVentureModel(
         reasons: mc.compatibility_reasons || [],
         mandatoryMismatches: mc.mandatory_mismatches || [],
         tradeOffs: mc.trade_offs || [],
-        missingInformation: mc.missing_information || [],
+        missingInformation: (mc.missing_information || []).map(plainNote),
         ruleResults: mc.rule_results || [],
       }
     : {
@@ -1442,7 +1442,7 @@ export function buildUniversalVentureModel(
       detailsRedacted: legalDetailsRedacted,
       details: legalDetailsRedacted ? null : (gre.legal_disputes?.details ?? null),
     },
-    missingInformation: Array.isArray(venture.missing_information) ? venture.missing_information : [],
+    missingInformation: Array.isArray(venture.missing_information) ? venture.missing_information.map((m) => plainNote(String(m))) : [],
     contradictions: Array.isArray((ddf as any).contradictions) ? (ddf as any).contradictions : [],
     legacySnapshot: legalDetailsRedacted || riskRegister.length > 0 ? null : extractLegacyTrustSnapshot(venture),
   };

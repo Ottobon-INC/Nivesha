@@ -1,5 +1,6 @@
 export type AdminNavKey =
   | 'overview'
+  | 'accounts'
   | 'founder-enquiries'
   | 'investor-enquiries'
   | 'ventures'
@@ -7,6 +8,18 @@ export type AdminNavKey =
   | 'review-publish'
   | 'connections'
   | 'meetings';
+
+/** One founder or investor account. */
+export interface AccountSummary {
+  id: string;
+  full_name: string;
+  email: string;
+  role: 'FOUNDER' | 'INVESTOR';
+  firm_or_company?: string | null;
+  created_at: string;
+  ventures: Array<{ id: string; company_name: string; verification_status: string }>;
+  preferences_saved: boolean;
+}
 
 export type VentureWorkspaceTab =
   | 'overview'

@@ -31,6 +31,7 @@ import { detectVentureCategory } from '../utils/ventureMapping';
 import { BadgePill, EmptyPanel, LoadFailedPanel } from './dashboard/DashboardShared';
 import { AdminCopilotPanel } from './admin/AdminCopilotPanel';
 import { AdminMeetingsSection } from './admin/AdminMeetingsSection';
+import { AccountsSection } from './admin/AccountsSection';
 import { AdminOverviewSection } from './admin/AdminOverviewSection';
 import { AdminVenturesSection } from './admin/AdminVenturesSection';
 import { AdminVentureWorkspace } from './admin/AdminVentureWorkspace';
@@ -50,6 +51,7 @@ interface AdminDashboardPageProps {
 
 const SIDEBAR_ITEMS: Array<{ key: AdminNavKey; label: string; subtitle: string }> = [
   { key: 'overview', label: 'Overview', subtitle: 'What needs your attention' },
+  { key: 'accounts', label: 'Accounts', subtitle: 'Founders and investors who signed up' },
   { key: 'founder-enquiries', label: 'Founder Enquiries', subtitle: 'New founders who contacted you' },
   { key: 'investor-enquiries', label: 'Investor Enquiries', subtitle: 'New investors who contacted you' },
   { key: 'templates', label: 'Templates', subtitle: 'Questions to ask in the first meeting' },
@@ -62,6 +64,7 @@ const SIDEBAR_ITEMS: Array<{ key: AdminNavKey; label: string; subtitle: string }
 /** What each section cannot be shown without. */
 const SECTION_NEEDS: Record<string, string[] | undefined> = {
   overview: ['ventures', 'matches', 'connections', 'appointments'],
+  accounts: ['accounts'],
   'investor-enquiries': ['mandates'],
   ventures: ['ventures'],
   templates: ['ventures'],
@@ -96,6 +99,7 @@ export function AdminDashboardPage({
     connections: [],
     appointments: [],
     mandates: [],
+    accounts: [],
     failedParts: [],
     backendReachable: true,
     errorMessage: null,
@@ -564,10 +568,19 @@ export function AdminDashboardPage({
                   matches={snapshot.matches}
                   connections={snapshot.connections}
                   appointments={snapshot.appointments}
+                  accounts={snapshot.failedParts.includes('accounts') ? null : snapshot.accounts}
                   founderEnquiries={founderEnquiries}
                   investorEnquiries={investorEnquiries}
                   discoveryMeetings={discoveryMeetings}
                   onNavigate={handleNavigate}
+                  onOpenVenture={handleOpenVenture}
+                />
+              )}
+
+              {activeNav === 'accounts' && (
+                <AccountsSection
+                  accounts={snapshot.accounts}
+                  mandates={snapshot.mandates}
                   onOpenVenture={handleOpenVenture}
                 />
               )}

@@ -28,6 +28,8 @@ import {
   formatFounderExperience,
   resolveStoryText,
 } from '../../utils/ventureMapping';
+import { plainNote } from '../../../shared/formatters';
+import { canFounderEdit, STAGES } from '../../utils/ventureDetails';
 import { BadgePill, EmptyPanel, KeyValueRows } from './DashboardShared';
 
 const REQUEST_STATUS: Record<string, string> = {
@@ -44,6 +46,7 @@ interface MyVentureSectionProps {
   currentUser: User | null;
   token: string;
   initialCorrectionContext?: string | null;
+  onEditDetails: () => void;
 }
 
 export function MyVentureSection({
@@ -52,7 +55,9 @@ export function MyVentureSection({
   currentUser,
   token,
   initialCorrectionContext,
+  onEditDetails,
 }: MyVentureSectionProps) {
+  const editable = canFounderEdit(venture);
   const v2QaRecords = useMemo(
     () => buildCanonicalV2QuestionAnswers(venture, founderProfile, currentUser),
     [venture, founderProfile, currentUser],
@@ -74,7 +79,7 @@ export function MyVentureSection({
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequestRecord[]>([]);
   // Change requests can only be sent once the server can store them; the form stays hidden until that is confirmed
   const [changeRequests, setChangeRequests] = useState<'checking' | 'open' | 'closed' | 'failed'>('checking');
-  const canRequest = changeRequests === 'open';
+  const canRequest = changeRequests === 'open' && !editable;
   const [resubmittingId, setResubmittingId] = useState<string | null>(null);
   const [clarificationReply, setClarificationReply] = useState('');
   const [clarificationProposed, setClarificationProposed] = useState('');
@@ -245,8 +250,13 @@ export function MyVentureSection({
         <div className="nv-inline-actions">
           <h2 className="nv-section-title" style={{ margin: 0 }}>{venture.company_name}</h2>
           <BadgePill label={pubBadge.label} tone={pubBadge.tone} />
-          <BadgePill label="Approved information" tone="locked" />
+          {!editable && <BadgePill label="Approved information" tone="locked" />}
         </div>
+        {editable && (
+          <button type="button" className="nv-btn-primary" onClick={onEditDetails}>
+            Edit details
+          </button>
+        )}
         {canRequest && (
           <button
             type="button"
@@ -262,7 +272,19 @@ export function MyVentureSection({
         )}
       </div>
 
-      {(changeRequests === 'closed' || changeRequests === 'failed') && (
+      {editable && (
+        <div className="status-banner status-banner--info" role="status">
+          {initialCorrectionContext && (
+            <>
+              <strong>Still needed:</strong> {initialCorrectionContext}
+              <br />
+            </>
+          )}
+          Our team is checking your venture. Investors cannot see it yet, and you can still change the details.
+        </div>
+      )}
+
+      {!editable && (changeRequests === 'closed' || changeRequests === 'failed') && (
         <div className="status-banner status-banner--info" role="status">
           {initialCorrectionContext && (
             <>
@@ -373,15 +395,37 @@ export function MyVentureSection({
         </section>
       )}
 
+      {editable && (
+        <section className="nv-surface">
+          <h3 className="nv-section-title" style={{ margin: '0 0 10px' }}>Your details</h3>
+          <KeyValueRows
+            rows={[
+              { label: 'In one line', value: venture.tag_line },
+              { label: 'What the business does', value: venture.business_context },
+              { label: 'Industry', value: venture.sector },
+              { label: 'City or town', value: venture.location },
+              { label: 'Business today', value: STAGES.find((s) => s.value === venture.stage)?.label ?? venture.stage },
+              { label: 'Money needed', value: formatINR(venture.capital_target) },
+              { label: 'What it is for', value: String(venture.venture_story?.use_of_capital || 'Not added yet') },
+              { label: 'Offer to investors', value: humanizeArrangement(venture.proposed_arrangement) },
+              { label: 'Smallest amount per investor', value: venture.ticket_min ? formatINR(venture.ticket_min) : 'Not added yet' },
+              { label: 'Largest amount per investor', value: venture.ticket_max ? formatINR(venture.ticket_max) : 'Not added yet' },
+            ]}
+          />
+        </section>
+      )}
+
       {/* Authoritative Approved 9-Question Meeting Summary (Strictly Read-Only) */}
       <section className="nv-surface">
         <div className="nv-surface-head">
           <div>
             <h3 className="nv-section-title" style={{ margin: 0 }}>
-              What you told us
+              {editable ? 'What our team will ask you next' : 'What you told us'}
             </h3>
             <span className="nv-muted">
-              Our team prepared this from your meeting and documents.
+              {editable
+                ? 'You do not have to fill this in. Our team adds your answers after talking to you.'
+                : 'Our team prepared this from your meeting and documents.'}
               {canRequest ? ' Choose Request change next to anything that is not right.' : ''}
             </span>
           </div>
@@ -434,7 +478,7 @@ export function MyVentureSection({
                   marginTop: 8,
                 }}
               >
-                {qa.approvedAnswer}
+                {plainNote(qa.approvedAnswer)}
               </div>
             </article>
           ))}

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { FounderClarificationsSection } from './dashboard/FounderClarificationsSection';
 import { PortalVenturePage } from '../components/PortalVenturePage';
 import { fetchFounderDashboardSnapshot, FounderDashboardSnapshot } from '../services/founderDashboardApi';
-import type { Connection, User } from '../types/nivesha';
+import type { Connection, User, VentureDetail } from '../types/nivesha';
+import { canFounderEdit } from '../utils/ventureDetails';
 import { getPublicationBadge } from '../utils/formatters';
 import { ConversationsSection } from './dashboard/ConversationsSection';
 import { BadgePill, DashboardFocusTarget, DashboardNavKey, EmptyPanel, LoadFailedPanel } from './dashboard/DashboardShared';
 import { InvestorInterestSection } from './dashboard/InvestorInterestSection';
+import { VentureDetailsForm } from './dashboard/VentureDetailsForm';
 import { InvestorPreviewSection } from './dashboard/InvestorPreviewSection';
 import { MeetingsSection } from './dashboard/MeetingsSection';
 import { MyVentureSection } from './dashboard/MyVentureSection';
@@ -58,6 +60,8 @@ export function FounderDashboardPage({
   const [focusedMeetingId, setFocusedMeetingId] = useState<string | null>(null);
   const [correctionContext, setCorrectionContext] = useState<string | null>(null);
   const [showingExactPdp, setShowingExactPdp] = useState(false);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [savedNote, setSavedNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [snapshot, setSnapshot] = useState<FounderDashboardSnapshot>({
     ventures: [],
@@ -95,6 +99,8 @@ export function FounderDashboardPage({
     setFocusedConnectionId(null);
     setFocusedInvestorName(null);
     setFocusedMeetingId(null);
+    setEditingDetails(false);
+    setSavedNote(null);
     setActiveNav(tab);
     setMobileNavOpen(false);
   };
@@ -113,6 +119,19 @@ export function FounderDashboardPage({
     }
     setActiveNav(target.tab);
     setMobileNavOpen(false);
+  };
+
+  const handleDetailsSaved = (saved: VentureDetail) => {
+    const isNew = !snapshot.ventures.some((v) => v.id === saved.id);
+    setSnapshot((prev) => ({
+      ...prev,
+      ventures: isNew ? [saved, ...prev.ventures] : prev.ventures.map((v) => (v.id === saved.id ? saved : v)),
+    }));
+    setSelectedVentureId(saved.id);
+    setEditingDetails(false);
+    setActiveNav('my-venture');
+    setSavedNote(isNew ? 'Thank you. Our team has your details and will check them.' : 'Your changes are saved.');
+    window.scrollTo({ top: 0 });
   };
 
   const handleConnectionUpdated = (updated: Connection) => {
@@ -160,8 +179,13 @@ export function FounderDashboardPage({
   const renderVentureRequiredFallback = (sectionLabel: string) => (
     <div className="nv-surface">
       <EmptyPanel
-        title="No venture profile yet"
-        message={`Our team prepares each venture profile together with its founder. When yours is ready, ${sectionLabel} will appear here.`}
+        title="Your venture is not here yet"
+        message={`Tell us the basics first. After that, ${sectionLabel} will appear here.`}
+        action={
+          <button type="button" className="nv-btn-primary" onClick={() => handleNavigate('my-venture')}>
+            Add your venture details
+          </button>
+        }
       />
     </div>
   );
@@ -354,19 +378,36 @@ export function FounderDashboardPage({
                   renderVentureRequiredFallback('your venture overview')
                 ))}
 
+              {activeNav === 'my-venture' && savedNote && (
+                <div className="status-banner status-banner--success" role="status" style={{ marginBottom: 16 }}>
+                  {savedNote}
+                </div>
+              )}
+
               {activeNav === 'my-venture' &&
-                (activeVenture ? (
+                (!activeVenture || (editingDetails && canFounderEdit(activeVenture)) ? (
+                  <VentureDetailsForm
+                    key={activeVenture?.id ?? 'new'}
+                    venture={activeVenture}
+                    companyName={founderUser.firm_or_company ?? ''}
+                    token={accessToken}
+                    onSaved={handleDetailsSaved}
+                    onCancel={activeVenture ? () => setEditingDetails(false) : undefined}
+                  />
+                ) : (
                   <MyVentureSection
                     venture={activeVenture}
                     founderProfile={snapshot.founderProfile}
                     currentUser={founderUser}
                     token={accessToken}
                     initialCorrectionContext={correctionContext}
+                    onEditDetails={() => {
+                      setSavedNote(null);
+                      setEditingDetails(true);
+                    }}
                   />
-                ) : (
-                  renderVentureRequiredFallback('your structured venture profile')
                 ))}
-              {activeNav === 'my-venture' && activeVenture && (
+              {activeNav === 'my-venture' && activeVenture && !editingDetails && (
                 <FounderClarificationsSection token={accessToken} />
               )}
 

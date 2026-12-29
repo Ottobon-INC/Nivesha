@@ -1,3 +1,4 @@
+import { plainNote } from '../../shared/formatters';
 import type { FounderProfile, User, VentureDetail } from '../types/nivesha';
 import { formatINR, formatMoneyField, humanizeArrangement } from './formatters';
 
@@ -490,7 +491,7 @@ export function extractCanonicalPendingClarifications(
     pushUnique('question', q);
   }
   for (const m of venture.missing_information || []) {
-    pushUnique('missing', m);
+    pushUnique('missing', plainNote(m));
   }
 
   return items;

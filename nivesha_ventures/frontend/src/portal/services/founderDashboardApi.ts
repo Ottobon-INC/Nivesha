@@ -13,6 +13,8 @@ import {
   OFFLINE_DEMO_MESSAGE,
   optionalJson,
 } from './session';
+import { changedOnly, toPayload } from '../utils/ventureDetails';
+import type { VentureDetailsDraft } from '../utils/ventureDetails';
 
 export interface FounderDashboardSnapshot {
   ventures: VentureDetail[];
@@ -81,6 +83,26 @@ export async function fetchFounderDashboardSnapshot(
     backendReachable: failed.length < total,
     errorMessage: describeFailedParts(failed, PART_LABELS, total),
   };
+}
+
+/** Creates the founder's venture, or saves what they changed. The server keeps it hidden from investors until it is published. */
+export async function saveVentureDetails(
+  draft: VentureDetailsDraft,
+  venture: VentureDetail | null,
+  token: string,
+): Promise<VentureDetail> {
+  if (!venture) {
+    return authorizedJson<VentureDetail>('/api/ventures', token, {
+      method: 'POST',
+      body: JSON.stringify(toPayload(draft, null)),
+    });
+  }
+  const changes = changedOnly(draft, venture);
+  if (Object.keys(changes).length === 0) return venture;
+  return authorizedJson<VentureDetail>(`/api/ventures/${encodeURIComponent(venture.id)}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify(changes),
+  });
 }
 
 export async function fetchVenturePreview(

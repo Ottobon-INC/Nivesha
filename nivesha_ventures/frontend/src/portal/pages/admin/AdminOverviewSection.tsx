@@ -1,4 +1,5 @@
 import type {
+  AccountSummary,
   AdminNavKey,
   DiscoveryMeetingRecord,
   FounderEnquiry,
@@ -18,6 +19,8 @@ interface AdminOverviewSectionProps {
   matches?: MatchCase[];
   connections: Connection[];
   appointments: AppointmentRequest[];
+  /** Null when the list could not be loaded. */
+  accounts: AccountSummary[] | null;
   founderEnquiries: FounderEnquiry[];
   investorEnquiries: InvestorEnquiry[];
   discoveryMeetings: DiscoveryMeetingRecord[];
@@ -30,6 +33,7 @@ export function AdminOverviewSection({
   matches = [],
   connections,
   appointments,
+  accounts,
   founderEnquiries,
   investorEnquiries,
   discoveryMeetings,
@@ -58,6 +62,10 @@ export function AdminOverviewSection({
   return (
     <div className="nv-stack">
       <div className="nv-admin-metrics-row">
+        <button type="button" className="nv-metric-cell" onClick={() => onNavigate('accounts')}>
+          <span className="nv-metric-label">Accounts</span>
+          <strong className="nv-metric-value">{accounts?.length ?? '–'}</strong>
+        </button>
         <button type="button" className="nv-metric-cell" onClick={() => onNavigate('founder-enquiries')}>
           <span className="nv-metric-label">New Founder Enquiries</span>
           <strong className="nv-metric-value">{newFounderEnquiries.length}</strong>
@@ -77,10 +85,6 @@ export function AdminOverviewSection({
         <button type="button" className="nv-metric-cell" onClick={() => onNavigate('review-publish')}>
           <span className="nv-metric-label">Awaiting Publication</span>
           <strong className="nv-metric-value">{awaitingPublication.length}</strong>
-        </button>
-        <button type="button" className="nv-metric-cell" onClick={() => onNavigate('review-publish')}>
-          <span className="nv-metric-label">Correction Queue</span>
-          <strong className="nv-metric-value" style={{ fontSize: 13 }}>Review Desk</strong>
         </button>
         <button type="button" className="nv-metric-cell" onClick={() => onNavigate('connections')}>
           <span className="nv-metric-label">Pending Approvals</span>

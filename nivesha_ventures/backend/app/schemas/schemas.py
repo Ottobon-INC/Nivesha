@@ -43,6 +43,27 @@ class UserResponse(BaseModel):
     created_at: datetime
 
 
+class AccountVentureSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    company_name: str
+    verification_status: VerificationStatus
+
+
+class AccountSummaryResponse(BaseModel):
+    """One founder or investor account, as the review team sees it."""
+
+    id: str
+    full_name: str
+    email: str
+    role: UserRole
+    firm_or_company: Optional[str] = None
+    created_at: datetime
+    ventures: List[AccountVentureSummary] = Field(default_factory=list)
+    preferences_saved: bool = False
+
+
 class UserRegisterRequest(BaseModel):
     email: str
     password: str

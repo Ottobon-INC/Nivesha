@@ -4,7 +4,7 @@ import { LoginResult, registerWithNiveshaAuth } from '../services/authClient';
 const COPY = {
   founder: {
     badge: 'For founders',
-    subtitle: 'Set up your account. Our team prepares your venture profile together with you.',
+    subtitle: 'Set up your account, then tell us about your venture.',
     firmLabel: 'Company name (optional)',
     submit: 'Create Founder Account',
   },

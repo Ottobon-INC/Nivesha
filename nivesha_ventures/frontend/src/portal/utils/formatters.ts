@@ -164,6 +164,7 @@ export function formatCalculatedMetric(metric?: CalculatedMetricItem): {
 
 export function humanizeArrangement(code?: string | null): string {
   if (!code) return 'Not yet specified';
+  if (code === 'NEED_GUIDANCE') return 'Not decided yet';
   return code
     .replace(/_/g, ' ')
     .toLowerCase()

@@ -63,7 +63,7 @@ export function OverviewSection({
       text:
         item.kind === 'question'
           ? `Clarification question: ${item.text}`
-          : `Missing information: ${item.text}`,
+          : `Still needed: ${item.text}`,
       focus: {
         tab: 'my-venture',
         ventureId: venture.id,
@@ -103,7 +103,7 @@ export function OverviewSection({
     {
       id: `v-${venture.id}`,
       timestamp: venture.created_at,
-      label: `${pubBadge.label}: ${venture.company_name} (v${venture.version})`,
+      label: `${pubBadge.label}: ${venture.company_name}`,
       focus: { tab: 'my-venture' as const, ventureId: venture.id },
     },
     ...ventureConnections.map((c) => {
@@ -161,7 +161,7 @@ export function OverviewSection({
         <KeyValueRows
           rows={[
             { label: 'Venture Name', value: venture.company_name },
-            { label: 'Category', value: `${category} (${venture.sector})` },
+            { label: 'Category', value: venture.sector || category },
             { label: 'Current Business Stage', value: venture.stage || 'Not yet provided' },
             { label: 'Funding Requirement', value: formatINR(venture.capital_target) },
             { label: 'Profile Status', value: pubBadge.label },

@@ -1,4 +1,5 @@
 import type {
+  AccountSummary,
   AdminActivityEvent,
   AdminCopilotMessage,
   DiscoveryMeetingRecord,
@@ -25,6 +26,7 @@ export interface AdminDashboardSnapshot {
   connections: Connection[];
   appointments: AppointmentRequest[];
   mandates: InvestorMandate[];
+  accounts: AccountSummary[];
   /** Parts that could not be loaded. Their lists are empty only because of that. */
   failedParts: string[];
   backendReachable: boolean;
@@ -67,6 +69,7 @@ const PART_LABELS = {
   connections: 'connections',
   appointments: 'meetings',
   mandates: 'investor preferences',
+  accounts: 'accounts',
 };
 
 export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminDashboardSnapshot> {
@@ -76,12 +79,14 @@ export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminD
     connections: Connection[];
     appointments: AppointmentRequest[];
     mandates: InvestorMandate[];
+    accounts: AccountSummary[];
   }>({
     ventures: authorizedJson('/api/ventures', token),
     matches: authorizedJson('/api/matches', token),
     connections: authorizedJson('/api/connections', token),
     appointments: authorizedJson('/api/appointments', token),
     mandates: authorizedJson('/api/mandates', token),
+    accounts: authorizedJson('/api/accounts', token),
   });
   const total = Object.keys(PART_LABELS).length;
   return {
@@ -90,6 +95,7 @@ export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminD
     connections: data.connections ?? [],
     appointments: data.appointments ?? [],
     mandates: data.mandates ?? [],
+    accounts: data.accounts ?? [],
     failedParts: failed,
     backendReachable: failed.length < total,
     errorMessage: describeFailedParts(failed, PART_LABELS, total),

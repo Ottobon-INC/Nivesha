@@ -53,7 +53,7 @@ export function UpdatesSection({
       id: `v-${v.id}`,
       timestamp: v.created_at,
       title: `${getPublicationBadge(v.verification_status).label}: ${v.company_name}`,
-      detail: `Version v${v.version}`,
+      detail: v.tag_line,
       focus: { tab: 'my-venture' as const, ventureId: v.id },
     })),
     ...connections.map((c) => {

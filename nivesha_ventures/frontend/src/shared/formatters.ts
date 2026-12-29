@@ -22,3 +22,17 @@ export function formatDate(dateStr?: string | null): string {
     minute: '2-digit',
   });
 }
+
+const SYSTEM_NOTES: Array<[RegExp, string]> = [
+  [/Missing investment ticket range \([^)]*\)/g, 'Smallest and largest amount per investor not added yet'],
+  [/Missing minimum investment ticket \([^)]*\)/g, 'Smallest amount per investor not added yet'],
+  [/Missing maximum investment ticket \([^)]*\)/g, 'Largest amount per investor not added yet'],
+  [/Not yet provided in canonical record\./g, 'Not added yet.'],
+  [/Ticket Range: Not configured/g, 'Amount per investor: not added yet'],
+  [/\(Need Guidance\)/g, '(type of deal not decided yet)'],
+];
+
+/** The server's own notes, in words a founder or investor understands. */
+export function plainNote(text: string): string {
+  return SYSTEM_NOTES.reduce((out, [pattern, words]) => out.replace(pattern, words), text);
+}
