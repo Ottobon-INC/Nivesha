@@ -104,3 +104,28 @@ export function uploadAgentDocument(ventureId: string, token: string, file: File
   if (meta.recordedAt) q.set('recordedAt', meta.recordedAt);
   return agentJson<UploadResult>(`${v(ventureId)}/documents/upload?${q.toString()}`, token, undefined, file);
 }
+
+// ---- Founder Intelligence: clarifications, report, extensions and research (Admin), and founder clarifications. ----
+export type ClarificationRow = Record<string, string | number | null>;
+export interface ReportItem { label: string; value: string; evidenceClass: string; refs: string[] }
+export interface IntelligenceReport { version: string; runId: string | null; generatedAt: string; provider: { name: string | null; model: string | null; developmentMock: boolean }; sections: Array<{ number: number; title: string; note?: string; items: ReportItem[] }> }
+export const fetchClarifications = (ventureId: string, token: string) =>
+  agentJson<{ ready: boolean; items: ClarificationRow[]; revisions: ClarificationRow[] }>(`${v(ventureId)}/clarifications`, token);
+export const clarificationsFromPlan = (ventureId: string, token: string) => agentJson<{ created: number; skippedDuplicates: string[] }>(`${v(ventureId)}/clarifications/from-plan`, token, {});
+export const clarificationAction = (ventureId: string, token: string, id: string, action: string, note?: string) =>
+  agentJson<ClarificationRow>(`${v(ventureId)}/clarifications/${encodeURIComponent(id)}/${action}`, token, note ? { note } : {});
+export const proposeFromClarification = (ventureId: string, token: string, id: string, canonicalPath: string, displayValue: string) =>
+  agentJson<{ staged: unknown[] }>(`${v(ventureId)}/clarifications/${encodeURIComponent(id)}/propose-update`, token, { canonicalPath, displayValue });
+export const fetchIntelligenceReport = (ventureId: string, token: string) => agentJson<IntelligenceReport>(`${v(ventureId)}/founder-intelligence/report`, token);
+export const fetchExtensions = (ventureId: string, token: string) =>
+  agentJson<{ runId: string | null; records: Array<Record<string, unknown>>; gaps: Array<Record<string, unknown>>; note: string }>(`${v(ventureId)}/extensions`, token);
+export const fetchResearch = (ventureId: string, token: string) =>
+  agentJson<{ externalResearchEnabled: boolean; note: string; tasks: Array<Record<string, unknown>>; permission: { allowed: boolean; state: string } }>(`${v(ventureId)}/research`, token);
+
+export interface FounderClarification { id: string; question: string; status: 'Pending' | 'Submitted' | 'Closed'; lifecycleStatus: string; releasedAt: string | null; response: string | null; respondedAt: string | null }
+export const fetchFounderClarifications = (token: string) =>
+  agentJson<{ ventures: Array<{ id: string; name: string | null; clarifications: FounderClarification[] }> }>(`/founder/clarifications`, token);
+export const fetchFounderApprovedProfile = (token: string) =>
+  agentJson<{ ventures: Array<{ id: string; name: string | null; approved: Array<{ field: string; value: string; period: string | null; approvedAt: string | null }> }> }>(`/founder/profile`, token);
+export const respondToClarification = (token: string, id: string, response: string) =>
+  agentJson<{ ok: true }>(`/founder/clarifications/${encodeURIComponent(id)}/respond`, token, { response });

@@ -1,6 +1,12 @@
 // HTTP surface of the agent gateway: storage, review, and the Founder Intelligence agent (Admin-only).
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { AuthError, requireReviewer, requireVenture } from './auth.ts';
+import { AuthError, requireFounder, requireReviewer, requireVenture } from './auth.ts';
+import { ClarificationError, isClarificationAction } from './clarificationStore.ts';
+import { MockProvider } from './providers/mockProvider.ts';
+import { buildIntelligenceReport } from './contracts/intelligenceReport.ts';
+import { extensionGapSummary } from './contracts/extensionFields.ts';
+import { getFieldSpec, isKnownFieldPath } from './contracts/fieldSchema.ts';
+import type { AcceptedClaim } from './contracts/agentContracts.ts';
 import { describeConfig } from './config.ts';
 import type { ServerConfig } from './config.ts';
 import { allRegisteredTemplates, listRegisteredTemplates, mappingGapReport } from './contracts/templateRegistry.ts';
@@ -73,7 +79,8 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 
 export function createHandler(deps: HandlerDeps) {
   const { cfg, store, fetchImpl } = deps;
-  const gateway = (): JsonGenerator => deps.gateway ?? LlmGateway.fromConfig(cfg);
+  // The development mock is only reachable when config validation allowed AI_PROVIDER=mock (never in production).
+  const gateway = (): JsonGenerator => deps.gateway ?? (cfg.provider === 'mock' ? new MockProvider() : LlmGateway.fromConfig(cfg));
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const origin = req.headers.origin;
@@ -101,6 +108,36 @@ export function createHandler(deps: HandlerDeps) {
       if (req.method === 'GET' && parts[1] === 'templates' && parts[2] === 'mapping-gaps' && parts.length === 3) {
         await requireReviewer(req.headers.authorization, cfg.backendUrl, fetchImpl);
         return send(res, 200, allRegisteredTemplates().filter((r) => r.status !== 'legacy').map(mappingGapReport));
+      }
+
+      // ----- Founder-facing clarification routes: venture identity is derived server-side from the backend. -----
+      if (parts[1] === 'founder') {
+        const founder = await requireFounder(req.headers.authorization, cfg.backendUrl, fetchImpl);
+        const frest = parts.slice(2).join('/');
+        if (req.method === 'GET' && frest === 'clarifications') {
+          return send(res, 200, { ventures: founder.ventures.map((v) => ({ ...v, clarifications: store.clarifications.listForFounder(v.id) })) });
+        }
+        if (req.method === 'GET' && frest === 'profile') {
+          // Only Admin-approved, non-internal values of the founder's own ventures.
+          return send(res, 200, { ventures: founder.ventures.map((v) => ({ ...v, approved: store.listDrafts(v.id).filter((d) => d.review_status === 'Approved' && d.confidentiality_level !== 'INTERNAL_ADMIN')
+            .map((d) => ({ field: d.canonical_path, value: d.display_value, period: d.period, approvedAt: d.decided_at })) })) });
+        }
+        const fr = frest.match(/^clarifications\/([0-9a-f-]{36})\/respond$/);
+        if (req.method === 'POST' && fr) {
+          const body = await readJson(req, cfg.maxBodyBytes);
+          const owner = founder.ventureIds.find((vid) => store.clarifications.listForFounder(vid).some((c) => c.id === fr[1]));
+          if (!owner) throw new HttpError(404, 'clarification not found');
+          const text = String(body.response ?? '').trim();
+          // The response is kept as founder-authored evidence (Admin-only source) so any profile update cites it.
+          let sourceId: string | null = null;
+          if (text) {
+            const src = store.addSource({ ventureId: owner, kind: 'founder_questionnaire', confidentialityLevel: 'FOUNDER_PRIVATE', fileName: `clarification-${fr[1]}-${Date.now()}.txt`, text }, founder.id);
+            sourceId = src.id;
+          }
+          store.clarifications.respond(owner, fr[1], text, founder.id, sourceId);
+          return send(res, 200, { ok: true, clarifications: store.clarifications.listForFounder(owner) });
+        }
+        throw new HttpError(404, 'not found');
       }
 
       // /agent-api/ventures/:ventureId/...
@@ -206,6 +243,8 @@ export function createHandler(deps: HandlerDeps) {
           mode,
           sources,
           asOfDate: typeof body.asOfDate === 'string' ? body.asOfDate : undefined,
+          // Approved fields are never asked of the founder again.
+          clarificationInputs: { approvedPaths: new Set(store.listDrafts(ventureId).filter((d) => d.review_status === 'Approved').map((d) => String(d.canonical_path))) },
           pages: body.pages === undefined ? undefined : body.pages && typeof body.pages === 'object' && !Array.isArray(body.pages) ? (body.pages as Record<string, unknown>) : (() => { throw new HttpError(400, 'pages must map source IDs to page selections'); })(),
         });
         if (!result.ok) return send(res, 422, { error: 'model output failed validation', errors: result.errors });
@@ -263,6 +302,87 @@ export function createHandler(deps: HandlerDeps) {
         const body = await readJson(req, cfg.maxBodyBytes);
         return send(res, 201, store.permissions.withdraw(ventureId, permEvent[1], body, reviewer.id));
       }
+      // ----- Clarification workflow (Admin) -----
+      if (req.method === 'GET' && rest === 'clarifications') {
+        if (!store.clarifications.ready) return send(res, 200, { ready: false, items: [], revisions: [] });
+        return send(res, 200, { ready: true, items: store.clarifications.list(ventureId), revisions: store.clarifications.revisions(ventureId) });
+      }
+      if (req.method === 'POST' && rest === 'clarifications') {
+        const body = await readJson(req, cfg.maxBodyBytes);
+        return send(res, 201, store.clarifications.create(ventureId, {
+          questionText: String(body.questionText ?? ''), reason: String(body.reason ?? ''), adminNote: typeof body.adminNote === 'string' ? body.adminNote : null,
+          fieldPath: typeof body.fieldPath === 'string' && isKnownFieldPath(body.fieldPath) ? body.fieldPath : null,
+        }, reviewer.id));
+      }
+      if (req.method === 'POST' && rest === 'clarifications/from-plan') {
+        // Creates Draft requests from the latest run's clarification plan; duplicates of open requests are skipped.
+        const latest = store.getFounderIntelligence(ventureId).latest as { runId: string; templateKey: string; output: { clarificationPlan?: { founderDrafts: Array<{ section: string; questions: Array<{ questionId: string; dataPointIndex: number; ask: string; why: string }> }> } } } | null;
+        const created: unknown[] = [];
+        const skipped: string[] = [];
+        for (const g of latest?.output.clarificationPlan?.founderDrafts ?? []) for (const q of g.questions) {
+          try {
+            created.push(store.clarifications.create(ventureId, { runId: latest!.runId, templateKey: latest!.templateKey, questionId: q.questionId, dataPointIndex: q.dataPointIndex, questionText: q.ask, reason: `${g.section}: ${q.why}` }, reviewer.id));
+          } catch (e) {
+            if (e instanceof ClarificationError && e.status === 409) skipped.push(`${q.questionId}:${q.dataPointIndex}`);
+            else throw e;
+          }
+        }
+        return send(res, 201, { created: created.length, skippedDuplicates: skipped });
+      }
+      const cl = rest.match(/^clarifications\/([0-9a-f-]{36})\/([a-z_-]+)$/);
+      if (req.method === 'POST' && cl && cl[2] === 'propose-update') {
+        // Turns a reviewed founder response into a reviewable Draft (never an approval). The value must be stated in the
+        // founder's own response, which is the cited evidence; approved values are protected by the normal staging rules.
+        const body = await readJson(req, cfg.maxBodyBytes);
+        const c = store.clarifications.list(ventureId).find((x) => x.id === cl[1]);
+        if (!c) throw new HttpError(404, 'clarification not found');
+        if (c.status !== 'Under Admin review' && c.status !== 'Resolved') throw new HttpError(409, 'review the founder response before proposing an update');
+        const path = String(body.canonicalPath ?? c.field_path ?? '');
+        const spec = getFieldSpec(path);
+        if (!spec || !isKnownFieldPath(path)) throw new HttpError(400, 'an approved canonical field is required');
+        const response = String(c.founder_response ?? '');
+        const displayValue = String(body.displayValue ?? '').trim();
+        if (!displayValue || !response.includes(displayValue)) throw new HttpError(400, 'displayValue must appear verbatim in the founder response');
+        const m = displayValue.match(/^(?:₹|rs\.?\s?|inr\s?)?([\d,]+(?:\.\d+)?)\s*(crore|lakh)?$/i);
+        if (spec.kind === 'money' && !m) throw new HttpError(400, 'a money value such as "₹12 crore" is required for this field');
+        const amount = m ? Number(m[1].replace(/,/g, '')) : 0;
+        const scale = (m?.[2] ?? 'units').toLowerCase();
+        const claim = {
+          questionId: String(c.question_id ?? 'CLARIFICATION'), dataPointIndex: (c.data_point_index as number | null) ?? null, canonicalPath: path, fieldLabel: String(c.question_text).slice(0, 200),
+          metric: null, displayValue, typedValue: spec.kind === 'money' ? { kind: 'money', amount, scale, currency: 'INR', amountInr: amount * (scale === 'crore' ? 1e7 : scale === 'lakh' ? 1e5 : 1) } : { kind: 'text', value: displayValue },
+          period: typeof body.period === 'string' ? body.period : null, periodNature: spec.periodNatures[0] ?? 'Not Applicable', classification: 'Founder Declared', coverage: 'full',
+          confidentialityLevel: 'FOUNDER_PRIVATE', evidence: { sourceId: String(c.response_source_id), sourceKind: 'founder_questionnaire', quote: displayValue, location: 'Founder clarification response' },
+          evidenceCheck: { quoteLocated: true, figuresLocated: true, metricTermsLocated: false, semanticallyVerified: false }, reviewStatus: 'Draft', requiresAdminReview: true,
+        } as unknown as AcceptedClaim;
+        if (!c.response_source_id) throw new HttpError(409, 'the founder response has no stored evidence');
+        const summary = store.stageValidatedOutput({ agent: 'founder_intelligence', ventureId, templateKey: String(c.template_key ?? 'CLARIFICATION'), mode: 'production', claims: [claim], internalDrafts: [], completeness: [], summary: [] }, { actor: reviewer.id });
+        return send(res, 201, summary);
+      }
+      if (req.method === 'POST' && cl && isClarificationAction(cl[2].replace(/-/g, '_'))) {
+        const body = await readJson(req, cfg.maxBodyBytes);
+        return send(res, 200, store.clarifications.transition(ventureId, cl[1], cl[2].replace(/-/g, '_') as never, reviewer.id, typeof body.note === 'string' ? body.note : undefined));
+      }
+      if (req.method === 'GET' && rest === 'founder-intelligence/report') {
+        const fiState = store.getFounderIntelligence(ventureId) as { latest: { runId: string; output: never } | null; research: Array<Record<string, unknown>> };
+        const registry = new Map(allRegisteredTemplates().map((r) => [r.key, r]));
+        const drafts = store.listDrafts(ventureId).map((d) => {
+          const q = registry.get(String(d.template_key))?.questionsById.get(String(d.question_id));
+          const idx = typeof d.data_point_index === 'number' ? d.data_point_index : null;
+          return { ...d, fieldLabel: (idx && q?.expectedDataPoints[idx - 1]) || d.canonical_path };
+        });
+        return send(res, 200, buildIntelligenceReport({
+          ventureId, ventureRecord, runId: fiState.latest?.runId ?? null, fi: fiState.latest?.output ?? null, drafts,
+          clarifications: store.clarifications.ready ? store.clarifications.list(ventureId) : [], research: fiState.research,
+        }));
+      }
+      if (req.method === 'GET' && rest === 'extensions') {
+        const latest = store.getFounderIntelligence(ventureId).latest as { runId: string; output: { extensions?: unknown[] } } | null;
+        return send(res, 200, { runId: latest?.runId ?? null, records: latest?.output.extensions ?? [], gaps: extensionGapSummary(), note: 'Admin-only extension information. These are not approved canonical fields.' });
+      }
+      if (req.method === 'GET' && rest === 'research') {
+        const fiState = store.getFounderIntelligence(ventureId) as { research: unknown[] };
+        return send(res, 200, { externalResearchEnabled: false, note: 'External research is disabled until authorised. Tasks list what an authorised researcher must check; no results are mock or simulated.', tasks: fiState.research, permission: store.permissions.check(ventureId, 'EXTERNAL_RESEARCH') });
+      }
       if (req.method === 'POST' && rest === 'corrections') {
         const body = await readJson(req, cfg.maxBodyBytes);
         const id = store.addCorrection(
@@ -278,6 +398,7 @@ export function createHandler(deps: HandlerDeps) {
         const status = err.code === 'LIVE_CALLS_DISABLED' || err.code === 'CONFIG' ? 503 : err.code === 'TIMEOUT' ? 504 : 502;
         return send(res, status, { error: err.message, code: err.code });
       }
+      if (err instanceof ClarificationError) return send(res, err.status, { error: err.message });
       if (err instanceof HttpError || err instanceof AuthError || err instanceof StoreError || err instanceof IngestError || err instanceof AgentError || err instanceof PermissionError) {
         return send(res, err.status, { error: err.message });
       }

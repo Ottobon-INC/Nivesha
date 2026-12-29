@@ -2,12 +2,14 @@
 // Append-only for decisions: approved drafts are immutable (enforced by triggers); a new value for an approved
 // field becomes a separate "Proposed Change" that supersedes nothing until an Admin approves it.
 import { createHash, randomUUID } from 'node:crypto';
+import { applyClarificationMigration, ClarificationStore } from './clarificationStore.ts';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AcceptedClaim, ConfidentialityLevel, SourceKind, ValidatedAgentOutput } from './contracts/agentContracts.ts';
 import { SOURCE_KINDS, toKnownLevel } from './contracts/agentContracts.ts';
 import type { FiSource, ValidatedFounderIntelligence } from './contracts/founderIntelligence.ts';
+import { factEvidenceRecords } from './contracts/founderIntelligence.ts';
 import type { IngestedDocument } from './ingest/types.ts';
 import type { LlmAttachment } from './providers/types.ts';
 import { PERMISSION_SCHEMA, PermissionStore } from './permissions.ts';
@@ -153,6 +155,10 @@ export interface StageSummary {
   staged: Array<{ draftId: string; status: 'Draft' | 'Proposed Change' }>;
   unchanged: string[];
   internalFacts: string[];
+  /** Claims identical (value and evidence) to an Admin-rejected draft: not restored; the rejection stands. */
+  suppressedRejected: string[];
+  /** Claims repeating a rejected value with new evidence: staged as new drafts that cite the earlier rejection. */
+  reproposed: Array<{ draftId: string; rejectedDraftId: string }>;
 }
 
 /** A validated output; templateKey is null only for runs with no matching template (then claims are empty). */
@@ -180,14 +186,18 @@ export class AgentStore {
   readonly db: DatabaseSync;
   /** Founder permissions (append-only history, effective-state resolution, reusable checks). */
   readonly permissions: PermissionStore;
+  /** FI clarification tracking (available only after the opt-in migration). */
+  readonly clarifications: ClarificationStore;
 
-  constructor(path: string, clock?: () => string) {
+  constructor(path: string, clock?: () => string, opts: { applyMigrations?: boolean } = {}) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
     this.db.exec(FI_SCHEMA);
     this.db.exec(PERMISSION_SCHEMA);
     this.permissions = new PermissionStore(this.db, clock);
+    if (opts.applyMigrations) applyClarificationMigration(this.db);
+    this.clarifications = new ClarificationStore(this.db, clock);
   }
 
   close(): void {
@@ -291,7 +301,7 @@ export class AgentStore {
   ): StageSummary {
     if (output.mode !== 'production') throw new StoreError(409, 'review_only output cannot be staged');
     const runId = randomUUID();
-    const summary: StageSummary = { runId, staged: [], unchanged: [], internalFacts: [] };
+    const summary: StageSummary = { runId, staged: [], unchanged: [], internalFacts: [], suppressedRejected: [], reproposed: [] };
     this.db.exec('BEGIN');
     try {
       this.db
@@ -309,13 +319,25 @@ export class AgentStore {
           summary.unchanged.push(approved.id);
           continue;
         }
+        // Rejection memory: an Admin-rejected value is never silently restored. The same value with the same evidence is
+        // suppressed; with new evidence it becomes a new reviewable draft that cites the earlier rejection.
+        const rejected = approved ? undefined : this.db
+          .prepare(`SELECT id, decided_by, decided_at FROM drafts WHERE venture_id = ? AND canonical_path = ? AND IFNULL(period,'') = ?
+                    AND IFNULL(metric,'') = ? AND value_key = ? AND review_status = 'Rejected' ORDER BY decided_at DESC LIMIT 1`)
+          .get(output.ventureId, c.canonicalPath, c.period ?? '', c.metric ?? '', key) as { id: string; decided_by: string | null; decided_at: string | null } | undefined;
+        if (rejected && this.db.prepare('SELECT 1 FROM evidence WHERE draft_id = ? AND source_id = ? AND quote = ?').get(rejected.id, c.evidence.sourceId, c.evidence.quote)) {
+          summary.suppressedRejected.push(rejected.id);
+          continue;
+        }
         const status = approved ? 'Proposed Change' : 'Draft';
         const id = randomUUID();
+        if (rejected) summary.reproposed.push({ draftId: id, rejectedDraftId: rejected.id });
         this.db
           .prepare('INSERT INTO drafts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
           .run(id, output.ventureId, runId, output.templateKey, c.questionId, c.dataPointIndex, c.canonicalPath, c.metric, c.period, c.periodNature,
             c.displayValue, JSON.stringify(c.typedValue), key, c.classification, c.coverage, c.confidentialityLevel, status,
-            approved ? `Differs from approved value "${approved.display_value}"; approved answer preserved` : null,
+            approved ? `Differs from approved value "${approved.display_value}"; approved answer preserved`
+              : rejected ? `Previously rejected by ${rejected.decided_by ?? 'an Admin'} on ${rejected.decided_at ?? 'an earlier date'} (draft ${rejected.id}); proposed again only because new evidence is cited` : null,
             approved?.id ?? null, meta.actor, now(), null, null);
         this.db
           .prepare('INSERT INTO evidence VALUES (?,?,?,?,?,?,?,?)')
@@ -337,6 +359,8 @@ export class AgentStore {
         staged: summary.staged.length,
         unchanged: summary.unchanged.length,
         internal: summary.internalFacts.length,
+        rejectedNotRestored: summary.suppressedRejected,
+        reproposedAfterRejection: summary.reproposed,
       });
       extra?.(runId);
       this.db.exec('COMMIT');
@@ -456,6 +480,7 @@ export class AgentStore {
       | undefined;
     const rows = (sql: string) => this.db.prepare(sql).all(ventureId) as Array<Record<string, unknown>>;
     return {
+      evidenceRecords: latest ? factEvidenceRecords(JSON.parse(latest.payload_json), latest.run_id) : [],
       latest: latest ? { runId: latest.run_id, templateKey: latest.template_key, coverage: latest.coverage, createdAt: latest.created_at, output: JSON.parse(latest.payload_json) } : null,
       conflicts: rows('SELECT * FROM conflicts WHERE venture_id = ? ORDER BY created_at'),
       research: rows('SELECT id, run_id, subject_type, subject, category, priority, origin, status, payload_json FROM research_tasks WHERE venture_id = ? ORDER BY created_at'),

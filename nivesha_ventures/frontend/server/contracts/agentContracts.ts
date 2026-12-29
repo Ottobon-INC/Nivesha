@@ -502,9 +502,15 @@ function evaluateClaim(
     },
   });
 
-  if (!q) return draft('no template question proposed');
-  if (!path) return draft('no canonical field proposed');
+  // A server-set hold explains why no field was proposed (e.g. a mapping abstention); it is kept as the retain reason.
+  const holdReason = str(c.fieldHold, 1000);
+  if (!q) return draft(holdReason ?? 'no template question proposed');
+  if (!path) return draft(holdReason ?? 'no canonical field proposed');
   if (!isValidQuestionPath(q, path)) return draft(`field "${path}" is not a schema field mapped by ${q.questionId}`);
+  // Server-set hold (Founder Intelligence evidence validation): the evidence does not fully support the value, so it
+  // may never populate a field; it is preserved as an Admin-only internal draft with the reason.
+  const hold = str(c.fieldHold, 1000);
+  if (hold) return draft(hold);
   const spec = getFieldSpec(path)!;
   if (spec.reviewerOnly) return reject(`field ${path} is reviewer-owned and cannot be staged by an agent`);
   if (!spec.periodNatures.includes(periodNature)) {

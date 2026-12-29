@@ -26,6 +26,7 @@ import { MainVenturePdpWrapper } from '../../main_pdp/MainVenturePdpWrapper';
 import { VentureProfilePanel } from './VentureProfilePanel';
 import { PermissionsPanel } from './PermissionsPanel';
 import { FounderIntelligencePanel } from './FounderIntelligencePanel';
+import { FounderIntelligenceReviewPanel } from './FounderIntelligenceReviewPanel';
 import { selectV2TemplateForVenture } from '../../data/meetingTemplates';
 import {
   extractStructuredDraftFromSource,
@@ -886,6 +887,7 @@ export function AdminVentureWorkspace({
         <div className="nv-stack">
           {/* Founder Intelligence via the agent server (Admin-only; permission-enforced; drafts never published) */}
           <FounderIntelligencePanel venture={venture} token={token} />
+          <FounderIntelligenceReviewPanel venture={venture} token={token} />
 
           <section className="nv-surface">
             <div className="nv-surface-head">

@@ -1,4 +1,5 @@
 import type { LlmAttachment } from '../providers/types.ts';
+import type { OcrResult } from './ocr.ts';
 
 export type IngestFormat = 'pdf' | 'pptx' | 'transcript' | 'image';
 
@@ -24,6 +25,10 @@ export interface IngestUnit {
   render?: { width: number; height: number; quality: number; detailed: boolean; minTextPx: number | null };
   /** Explicit Admin manual-review flags (reduced resolution, small text). */
   flags?: string[];
+  /** Unverified local OCR transcription of image text on this unit (kept apart from the text layer). */
+  ocr?: OcrResult;
+  /** Text-layer glyphs that may not represent what is printed (e.g. symbol-font letters before figures). */
+  glyphWarnings?: string[];
 }
 
 /**

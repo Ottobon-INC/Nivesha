@@ -62,3 +62,36 @@ export async function requireVenture(
   if (venture.id !== ventureId) throw new AuthError(503, 'venture service returned a different venture');
   return venture;
 }
+
+export interface AuthenticatedFounder {
+  id: string;
+  role: 'FOUNDER';
+  token: string;
+  /** Venture IDs owned by this founder, as returned by the backend (never supplied by the client). */
+  ventureIds: string[];
+  ventures: Array<{ id: string; name: string | null }>;
+}
+
+/** Validates the caller as a FOUNDER via GET /api/auth/me and derives their ventures from GET /api/ventures/me. */
+export async function requireFounder(authorization: string | undefined, backendUrl: string, fetchImpl: FetchLike): Promise<AuthenticatedFounder> {
+  const token = bearer(authorization);
+  if (!token) throw new AuthError(401, 'missing bearer token');
+  const get = async (path: string) => {
+    try {
+      return await fetchImpl(`${backendUrl}${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+    } catch {
+      throw new AuthError(503, 'authentication service unavailable');
+    }
+  };
+  const me = await get('/api/auth/me');
+  if (me.status === 401 || me.status === 403) throw new AuthError(401, 'invalid or expired token');
+  if (!me.ok) throw new AuthError(503, `authentication service error (${me.status})`);
+  const user = (await me.json()) as { id?: unknown; role?: unknown };
+  if (typeof user.id !== 'string') throw new AuthError(503, 'malformed authentication response');
+  if (user.role !== 'FOUNDER') throw new AuthError(403, 'founder role required');
+  const vr = await get('/api/ventures/me');
+  if (!vr.ok) throw new AuthError(vr.status === 403 ? 403 : 503, 'founder ventures unavailable');
+  const list = (await vr.json()) as Array<{ id?: unknown; company_name?: unknown; name?: unknown }>;
+  const ventures = (Array.isArray(list) ? list : []).filter((v) => typeof v.id === 'string').map((v) => ({ id: String(v.id), name: typeof v.company_name === 'string' ? v.company_name : typeof v.name === 'string' ? v.name : null }));
+  return { id: user.id, role: 'FOUNDER', token, ventureIds: ventures.map((v) => v.id), ventures };
+}

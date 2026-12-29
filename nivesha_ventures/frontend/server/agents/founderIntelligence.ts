@@ -9,6 +9,16 @@ import { validateAgentOutput } from '../contracts/agentContracts.ts';
 import type { ValidationResult } from '../contracts/agentContracts.ts';
 import { validateFounderIntelligence } from '../contracts/founderIntelligence.ts';
 import type { FiSource, ValidatedFounderIntelligence } from '../contracts/founderIntelligence.ts';
+import type { TrustedEntity } from '../contracts/evidence.ts';
+import { mapFounderIntelligence } from '../contracts/fieldMapping.ts';
+import type { MappingDecision } from '../contracts/fieldMapping.ts';
+import { informationCompleteness } from '../contracts/informationCompleteness.ts';
+import { factProvenance } from '../contracts/provenance.ts';
+import { reconcileFacts, unresolvedFactIds } from '../contracts/crossDocument.ts';
+import { planClarifications } from '../contracts/clarifications.ts';
+import { applyIndependentVerification } from '../contracts/independentVerification.ts';
+import { extensionRecords } from '../contracts/extensionFields.ts';
+import type { ClarificationInputs } from '../contracts/clarifications.ts';
 import { allRegisteredTemplates, applicableQuestions, EXPECTED_QUESTION_COUNTS } from '../contracts/templateRegistry.ts';
 import type { RegisteredTemplate } from '../contracts/templateRegistry.ts';
 import type { LlmAttachment, LlmJsonRequest, LlmJsonResult } from '../providers/types.ts';
@@ -17,7 +27,14 @@ export { MAX_ATTACHMENT_B64_CHARS } from '../ingest/types.ts';
 
 /** SHA-256 of the approved runtime prompt (server/prompts/founderIntelligence.v3.md). Changing the prompt needs re-approval. */
 export const FI_PROMPT_SHA256 = '698b675b511b3abb94bd6df7a72b85da8a1d47effc409a5e8d1c6b03ab6a476e';
+export const FI_PROMPT_VERSION = 'founderIntelligence.v3';
 const PROMPT_URL = new URL('../prompts/founderIntelligence.v3.md', import.meta.url);
+
+/** The venture record (from the authenticated backend) is the only trusted entity source. Nothing is invented. */
+export function trustedEntitiesFrom(ventureId: string, record: Record<string, unknown>): TrustedEntity[] {
+  const name = [record.company_name, record.companyName, record.name].find((x): x is string => typeof x === 'string' && x.trim().length > 0);
+  return name ? [{ id: ventureId, name: name.trim(), type: 'venture' }] : [];
+}
 /** Model input budgets. Exceeding them is refused (413) with a request to select pages; nothing is truncated silently. */
 export const MAX_SOURCE_CHARS = 400_000;
 type RunSource = FiSource & { attachments: LlmAttachment[] };
@@ -177,12 +194,28 @@ export function buildRequest(input: {
 const SCALES = new Set(['units', 'thousand', 'lakh', 'crore', 'million']);
 
 /** Bridges validated FI facts into the existing claim contract so field-level checks and approved-answer protection apply. */
-export function toAgentClaims(fi: ValidatedFounderIntelligence, template: RegisteredTemplate, sourceKinds: Map<string, string>): Record<string, unknown> {
+export function toAgentClaims(fi: ValidatedFounderIntelligence, template: RegisteredTemplate, sourceKinds: Map<string, string>, decisions?: MappingDecision[]): Record<string, unknown> {
   const claims: Record<string, unknown>[] = [];
-  const emit = (factId: string, questionId: string | null, dataPointIndex: number | null, fieldLabel: string, partial: boolean, path: string | null) => {
+  // Context-aware mapping decides each destination; a question's path list alone never populates a field.
+  const mapping = decisions ?? mapFounderIntelligence(fi, template, {
+    ventureId: fi.run.ventureId ?? '', recordIndustry: fi.profile.industryRecord,
+    sources: new Map([...sourceKinds].map(([id, kind]) => [id, { ventureId: fi.run.ventureId ?? '', kind }])), conflictingFactIds: new Set(),
+  });
+  const byId = new Map(mapping.map((d) => [d.decisionId, d]));
+  const emit = (factId: string, questionId: string | null, dataPointIndex: number | null, fieldLabel: string, partial: boolean, _questionPath: string | null) => {
     const f = fi.facts.find((x) => x.id === factId)!;
+    const decision = byId.get(questionId ? `MAP:${template.key}:${questionId}:${dataPointIndex}|${factId}` : `UNMAPPED:${template.key}|${factId}`) ?? null;
+    const path = decision?.destination ?? null;
     const ev = f.evidence.find((e) => e.support === 'text_located');
     if (!ev) return; // visual-only and calculated facts stay in the FI record, never in fields
+    // Only facts whose evidence deterministically supports the value, entity, period and classification may populate a
+    // field. Ambiguous, conflicting and unverifiable facts are preserved as Admin-only internal drafts (never fields).
+    // Independent reasons are kept together: evidence validation and the mapping decision.
+    const holds = [
+      f.validation.result !== 'supported' ? `evidence ${f.validation.result.replace(/_/g, ' ')}: ${f.validation.reasons.join('; ') || 'not deterministically supported'}; kept as an internal draft for Admin review` : null,
+      decision && decision.outcome !== 'auto_populate' ? `mapping ${decision.outcome.replace(/_/g, ' ')} (${decision.ruleId ?? 'no rule'}): ${decision.reason}` : null,
+    ].filter((x): x is string => !!x);
+    const fieldHold = holds.length ? holds.join(' | ').slice(0, 1000) : undefined;
     const documentary = !['meeting_transcript', 'founder_questionnaire', 'pitch_deck', 'founder_document'].includes(sourceKinds.get(ev.sourceId) ?? '');
     const forecast = f.kind === 'forecast';
     const proposal = f.kind === 'proposal';
@@ -203,6 +236,7 @@ export function toAgentClaims(fi: ValidatedFounderIntelligence, template: Regist
       sourceId: ev.sourceId,
       sourceQuote: ev.excerpt,
       location: ev.location,
+      fieldHold,
     });
   };
   for (const a of fi.answers) {
@@ -228,6 +262,8 @@ export async function runFounderIntelligence(input: {
   asOfDate?: string;
   /** Optional page/slide selection per source ID, e.g. { "src-id": "1-12,20" }. */
   pages?: Record<string, unknown>;
+  /** Approved profile paths, previous founder responses and outstanding requests (so founders are never asked twice). */
+  clarificationInputs?: Partial<ClarificationInputs>;
 }): Promise<AgentRunResult> {
   if (!input.sources.length) throw new AgentError(400, 'no sources selected for this venture');
   if (input.sources.some((x) => x.ventureId !== input.ventureId)) throw new AgentError(403, 'sources must belong to the requested venture');
@@ -242,12 +278,34 @@ export async function runFounderIntelligence(input: {
   const llm = await input.gateway.generateJson(request);
 
   const questions = template ? [...applicableQuestions(template, groups).values()] : [];
-  const fi = validateFounderIntelligence(llm.json, { ventureId: input.ventureId, template, questions, recordIndustry, sources });
+  const fi = validateFounderIntelligence(llm.json, {
+    ventureId: input.ventureId, template, questions, recordIndustry, sources,
+    trustedEntities: trustedEntitiesFrom(input.ventureId, input.ventureRecord),
+    provenance: { provider: llm.provider, model: llm.model, promptVersion: FI_PROMPT_VERSION, promptSha256: FI_PROMPT_SHA256, extractedAt: new Date().toISOString() },
+  });
   if (!fi.ok) return { ok: false, errors: fi.errors, provider: llm.provider, model: llm.model, latencyMs: llm.latencyMs };
 
+  fi.value.provenance = fi.value.facts.map((f) => factProvenance(f, sources));
+  fi.value.reconciliation = reconcileFacts(fi.value);
+  for (const c of fi.value.conflicts) {
+    const rel = c.factIds.length === 2 ? fi.value.reconciliation.find((r) => r.factIds.includes(c.factIds[0]) && r.factIds.includes(c.factIds[1])) : undefined;
+    if (rel) c.relation = rel.relation;
+  }
   let claims: ValidationResult | null = null;
   if (template) {
-    claims = validateAgentOutput(toAgentClaims(fi.value, template, new Map(sources.map((x) => [x.id, x.kind]))), {
+    // Mapping decisions are kept with the FI record (saved with it) so every populated value is traceable.
+    const decisions = mapFounderIntelligence(fi.value, template, {
+      ventureId: input.ventureId, recordIndustry, conflictingFactIds: unresolvedFactIds(fi.value.reconciliation),
+      sources: new Map(sources.map((x) => [x.id, { ventureId: x.ventureId, kind: x.kind }])),
+    });
+    fi.value.mappingDecisions = decisions;
+    fi.value.extensions = extensionRecords(fi.value, template, decisions);
+    fi.value.informationCompleteness = informationCompleteness(fi.value, template, decisions, input.clarificationInputs?.outstanding);
+    fi.value.clarificationPlan = planClarifications(fi.value, template, decisions, fi.value.informationCompleteness, {
+      approvedPaths: input.clarificationInputs?.approvedPaths ?? new Set(), previousResponses: input.clarificationInputs?.previousResponses ?? new Set(),
+      outstanding: input.clarificationInputs?.outstanding ?? new Set(),
+    });
+    claims = validateAgentOutput(toAgentClaims(fi.value, template, new Map(sources.map((x) => [x.id, x.kind])), decisions), {
       agent: 'founder_intelligence',
       ventureId: input.ventureId,
       ventureIndustry: String(template.template.applicableIndustry),
@@ -258,6 +316,16 @@ export async function runFounderIntelligence(input: {
       asOfDate: input.asOfDate ?? new Date().toISOString().slice(0, 10),
       sources,
     });
+    // Stage 5: every proposed field is rechecked against the original stored source text before it can be staged.
+    if (claims.ok) {
+      const unresolved = unresolvedFactIds(fi.value.reconciliation ?? []);
+      const v5 = applyIndependentVerification(claims.value, {
+        sourceText: new Map(sources.map((x) => [x.id, x.text])), ventureNames: trustedEntitiesFrom(input.ventureId, input.ventureRecord).map((t) => t.name),
+        unresolvedPaths: new Set(decisions.filter((d) => unresolved.has(d.factId) && d.destination).map((d) => d.destination!)),
+      });
+      claims = { ...claims, value: v5.output };
+      fi.value.verifications = v5.verifications;
+    }
   }
   return { ok: true, mode: input.mode, templateKey: template?.key ?? null, templateStatus: template?.status ?? null, fi: fi.value, claims, provider: llm.provider, model: llm.model, latencyMs: llm.latencyMs };
 }

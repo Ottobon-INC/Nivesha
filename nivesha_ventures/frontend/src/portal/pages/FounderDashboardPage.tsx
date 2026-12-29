@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { FounderClarificationsSection } from './dashboard/FounderClarificationsSection';
 import { MainVenturePdpWrapper } from '../main_pdp/MainVenturePdpWrapper';
 import { fetchFounderDashboardSnapshot, FounderDashboardSnapshot } from '../services/founderDashboardApi';
 import type { Connection, User } from '../types/nivesha';
@@ -355,6 +356,9 @@ export function FounderDashboardPage({
                 ) : (
                   renderVentureRequiredFallback('your structured venture profile')
                 ))}
+              {activeNav === 'my-venture' && activeVenture && (
+                <FounderClarificationsSection token={accessToken} />
+              )}
 
               {activeNav === 'investor-preview' &&
                 (activeVenture ? (

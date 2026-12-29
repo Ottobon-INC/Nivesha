@@ -2,10 +2,11 @@
 // Keys are read from login_workspace/server/.env or the process environment and
 // are never logged, serialised or returned in any response.
 import { existsSync, readFileSync } from 'node:fs';
+import { MOCK_MODEL, MOCK_PROVIDER, mockProviderAllowed } from './providers/mockProvider.ts';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type ProviderName = 'gemini' | 'openai';
+export type ProviderName = 'gemini' | 'openai' | 'mock';
 
 export interface ServerConfig {
   provider: ProviderName;
@@ -25,6 +26,8 @@ export interface ServerConfig {
   maxBodyBytes: number;
   /** Binary document uploads (POST .../documents/upload). Default 30 MiB, hard cap 50 MiB. */
   maxUploadBytes: number;
+  /** Apply the opt-in FI clarification migration (only to an isolated database; refused for the default dev database). */
+  applyMigrations: boolean;
 }
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -54,8 +57,13 @@ function clampInt(raw: string | undefined, fallback: number, min: number, max: n
 
 export function loadConfig(env: Record<string, string | undefined> = readDefaultEnv()): ServerConfig {
   const provider = (env.AI_PROVIDER || 'gemini').toLowerCase();
-  if (provider !== 'gemini' && provider !== 'openai') {
+  if (provider !== 'gemini' && provider !== 'openai' && provider !== 'mock') {
     throw new Error(`Unsupported AI_PROVIDER "${provider}" (expected gemini | openai)`);
+  }
+  // The development mock provider is never silently activated: it needs an explicit flag and is refused in production.
+  if (provider === 'mock') {
+    const gate = mockProviderAllowed(env);
+    if (!gate.allowed) throw new Error(`AI_PROVIDER=mock refused: ${gate.reason}`);
   }
   return {
     provider,
@@ -67,7 +75,8 @@ export function loadConfig(env: Record<string, string | undefined> = readDefault
     openaiBaseUrl: env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
     timeoutMs: clampInt(env.AI_TIMEOUT_MS, 25000, 1000, 120000),
     maxRetries: clampInt(env.AI_MAX_RETRIES, 2, 0, 3),
-    liveCallsEnabled: env.AI_LIVE_CALLS_ENABLED === 'true',
+    liveCallsEnabled: provider === 'mock' ? false : env.AI_LIVE_CALLS_ENABLED === 'true',
+    applyMigrations: env.AGENT_APPLY_MIGRATIONS === 'true',
     backendUrl: (env.BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, ''),
     dbPath: resolve(SERVER_DIR, env.AGENT_DB_PATH || 'data/agents.dev.db'),
     port: clampInt(env.AGENT_SERVER_PORT, 8787, 1024, 65535),
@@ -86,8 +95,9 @@ function readDefaultEnv(): Record<string, string | undefined> {
 /** Safe, key-free view of config for health checks and logs. */
 export function describeConfig(cfg: ServerConfig) {
   return {
-    provider: cfg.provider,
-    model: cfg.provider === 'gemini' ? cfg.geminiModel : cfg.openaiModel,
+    provider: cfg.provider === 'mock' ? MOCK_PROVIDER : cfg.provider,
+    model: cfg.provider === 'mock' ? MOCK_MODEL : cfg.provider === 'gemini' ? cfg.geminiModel : cfg.openaiModel,
+    developmentMock: cfg.provider === 'mock',
     keyConfigured: Boolean(cfg.provider === 'gemini' ? cfg.geminiApiKey : cfg.openaiApiKey),
     liveCallsEnabled: cfg.liveCallsEnabled,
     timeoutMs: cfg.timeoutMs,

@@ -7,6 +7,8 @@ import type { LlmAttachment } from '../providers/types.ts';
 import { analyseLayout, collectShapes, hasDetailedImage } from './pdfLayout.ts';
 import type { ImagePlacement, PageSignals, Shape, TextBox } from './pdfLayout.ts';
 import type { IngestedDocument, IngestUnit } from './types.ts';
+import type { OcrEngine, OcrResult } from './ocr.ts';
+import { toOcrResult } from './ocr.ts';
 import { attachmentB64Chars, base64Len, IngestError, makeUnit, MAX_ATTACHMENT_B64_CHARS, MIN_TEXT_CHARS } from './types.ts';
 
 export interface PdfLimits {
@@ -43,21 +45,25 @@ if (base64Len(PDF_LIMITS.maxWholePdfAttachBytes) > MAX_ATTACHMENT_B64_CHARS || b
 const MAX_GEOMETRY_PER_PAGE = 5000;
 /** Rendered text smaller than this many pixels is flagged as possibly illegible. */
 const MIN_LEGIBLE_TEXT_PX = 9;
+/** A rendered page with pictures and less text layer than this is image-dominant (OCR candidate). */
+const IMAGE_DOMINANT_TEXT_CHARS = 400;
 
 interface PdfTextItem {
   str?: string;
   hasEOL?: boolean;
+  fontName?: string;
   transform?: number[];
   width?: number;
   height?: number;
 }
 interface CanvasAndContext {
-  canvas: { toBuffer(mime: 'image/jpeg', quality?: number): Buffer };
+  canvas: { toBuffer(mime: 'image/jpeg' | 'image/png', quality?: number): Buffer };
   context: unknown;
 }
 interface PdfPageLike {
   getTextContent(): Promise<{ items: PdfTextItem[] }>;
   getOperatorList(): Promise<{ fnArray: number[]; argsArray?: unknown[] }>;
+  commonObjs?: { get(id: string): unknown };
   getViewport?(opts: { scale: number }): { width: number; height: number };
   render?(opts: { canvasContext: unknown; canvas: unknown; viewport: unknown }): { promise: Promise<void> };
   cleanup?(): unknown;
@@ -140,6 +146,26 @@ async function renderPage(doc: PdfDocLike, page: PdfPageLike, limits: PdfLimits,
   return null;
 }
 
+/**
+ * Lossless render for local OCR only (never attached to a model request). JPEG artefacts measurably drop OCR lines
+ * (a figure line on an image-only benchmark page was lost at JPEG quality 85 and read from PNG at the same size).
+ * Returns null when PNG output is unavailable; the caller then OCRs the JPEG.
+ */
+async function renderOcrPng(doc: PdfDocLike, page: PdfPageLike, scale: number): Promise<Buffer | null> {
+  if (!doc.canvasFactory || !page.getViewport || !page.render) return null;
+  const viewport = page.getViewport({ scale });
+  const cc = doc.canvasFactory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  try {
+    await page.render({ canvasContext: cc.context, canvas: cc.canvas, viewport }).promise;
+    const png = cc.canvas.toBuffer('image/png');
+    return png.length > 8 && png[0] === 0x89 && png[1] === 0x50 ? png : null;
+  } catch {
+    return null;
+  } finally {
+    doc.canvasFactory.destroy(cc);
+  }
+}
+
 interface PageScan {
   n: number;
   textChars: number;
@@ -150,9 +176,50 @@ interface PageScan {
   texts: TextBox[];
   placed: ImagePlacement[];
   failed: boolean;
+  /** Single-letter glyphs from a symbol font (or a font used only for such glyphs) placed before a figure. */
+  glyphs?: { chars: string[]; count: number; font: string | null };
 }
 
-export async function extractPdf(buf: Buffer, loader: PdfJsLoader = loadPdfJs, limits: PdfLimits = PDF_LIMITS): Promise<IngestedDocument> {
+/**
+ * Glyphs that a text layer reports as ordinary letters but that come from a symbol font (e.g. a Wingdings "n"
+ * standing where a currency sign was intended) and sit directly before a figure. They are reported, never replaced.
+ */
+export function symbolGlyphs(items: PdfTextItem[], page: PdfPageLike): PageScan['glyphs'] {
+  const fontLabel = (id: string): string | null => {
+    try {
+      const f = page.commonObjs?.get(id) as { name?: string; loadedName?: string; fallbackName?: string } | undefined;
+      return [f?.name, f?.loadedName].find((x) => typeof x === 'string' && x) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const byFont = new Map<string, PdfTextItem[]>();
+  for (const it of items) if (it.fontName) byFont.set(it.fontName, [...(byFont.get(it.fontName) ?? []), it]);
+  const chars = new Set<string>();
+  let count = 0;
+  let font: string | null = null;
+  items.forEach((it, i) => {
+    const ch = (it.str ?? '').trim();
+    if (!/^[A-Za-z]$/.test(ch) || !it.fontName) return;
+    const next = items.slice(i + 1).find((x) => (x.str ?? '').trim());
+    if (!next || !/^\s*\d/.test(next.str ?? '') || next.fontName === it.fontName) return;
+    const label = fontLabel(it.fontName);
+    const symbolFont = !!label && /dingbat|symbol|wingding|webding/i.test(label);
+    const glyphOnlyFont = (byFont.get(it.fontName) ?? []).every((x) => (x.str ?? '').trim().length <= 1);
+    if (!symbolFont && !glyphOnlyFont) return;
+    chars.add(ch);
+    count += 1;
+    font = font ?? label;
+  });
+  return count ? { chars: [...chars], count, font } : undefined;
+}
+
+export interface PdfExtractOptions {
+  /** Local OCR for image-dominant rendered pages (opt-in). The result is stored as an unverified transcription. */
+  ocr?: OcrEngine | null;
+}
+
+export async function extractPdf(buf: Buffer, loader: PdfJsLoader = loadPdfJs, limits: PdfLimits = PDF_LIMITS, options: PdfExtractOptions = {}): Promise<IngestedDocument> {
   if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') throw new IngestError(415, 'not a PDF document');
   if (looksEncrypted(buf)) throw new IngestError(422, 'encrypted PDF; provide an unprotected copy');
   const sha256 = createHash('sha256').update(buf).digest('hex');
@@ -201,10 +268,11 @@ export async function extractPdf(buf: Buffer, loader: PdfJsLoader = loadPdfJs, l
           .slice(0, MAX_GEOMETRY_PER_PAGE)
           .map((it) => ({ x: it.transform![4], y: it.transform![5], w: it.width ?? 0, h: it.height || Math.abs(it.transform![3]), s: it.str! }));
         const ol = await page.getOperatorList();
+        const glyphs = symbolGlyphs(content.items, page);
         const images = ol.fnArray.filter((op) => imageOps.has(op)).length;
         const geo = ol.argsArray && OPS.constructPath !== undefined ? collectShapes(ol.fnArray, ol.argsArray, OPS) : { shapes: [], images: [] };
         const shapes = geo.shapes.slice(0, MAX_GEOMETRY_PER_PAGE);
-        scans.push({ n, textChars: pageLines.join(' ').length, images, w: vp.width, h: vp.height, shapes, texts, placed: geo.images.slice(0, MAX_GEOMETRY_PER_PAGE), failed: false });
+        scans.push({ n, textChars: pageLines.join(' ').length, images, w: vp.width, h: vp.height, shapes, texts, placed: geo.images.slice(0, MAX_GEOMETRY_PER_PAGE), failed: false, ...(glyphs ? { glyphs } : {}) });
         page.cleanup?.();
       } catch {
         warnings.push(`page ${n}: content could not be parsed; Admin manual check required`);
@@ -229,6 +297,7 @@ export async function extractPdf(buf: Buffer, loader: PdfJsLoader = loadPdfJs, l
     const attachments: LlmAttachment[] = [];
     const visualAvailable = new Set<number>();
     const renderInfo = new Map<number, { width: number; height: number; quality: number; detailed: boolean; minTextPx: number | null }>();
+    const ocrResults = new Map<number, OcrResult>();
     const flags = new Map<number, string[]>();
     const flag = (n: number, f: string) => flags.set(n, [...(flags.get(n) ?? []), f]);
     let renderBytes = 0;
@@ -249,6 +318,7 @@ export async function extractPdf(buf: Buffer, loader: PdfJsLoader = loadPdfJs, l
       try {
         const page = await doc.getPage(s.n);
         const r = await renderPage(doc, page, limits, target);
+        const ocrPng = r && options.ocr && s.images > 0 && s.textChars < IMAGE_DOMINANT_TEXT_CHARS ? await renderOcrPng(doc, page, r.scale) : null;
         page.cleanup?.();
         if (r === null && !doc.canvasFactory) {
           renderUnavailable = true;
@@ -265,6 +335,16 @@ export async function extractPdf(buf: Buffer, loader: PdfJsLoader = loadPdfJs, l
         renderInfo.set(s.n, { width: r.width, height: r.height, quality: r.quality, detailed, minTextPx });
         if (Math.max(r.width, r.height) < target - 1) flag(s.n, `rendered at reduced resolution (${Math.max(r.width, r.height)}px of ${target}px) to fit the image limit; Admin manual review`);
         if (minTextPx !== null && minTextPx < MIN_LEGIBLE_TEXT_PX) flag(s.n, `smallest text renders at ${minTextPx}px and may be illegible; Admin manual review`);
+        // Image-dominant page (pictures with little text layer): local OCR, kept apart from the text layer.
+        if (options.ocr && s.images > 0 && s.textChars < IMAGE_DOMINANT_TEXT_CHARS) {
+          const lines = ocrPng ? await options.ocr.recognize(ocrPng, 'png') : await options.ocr.recognize(r.jpg, 'jpg');
+          if (lines === null) warnings.push(`page ${s.n}: local OCR (${options.ocr.name}) unavailable; image text requires an Admin manual check`);
+          else {
+            const res = toOcrResult(options.ocr.name, lines, r.width, r.height);
+            ocrResults.set(s.n, res);
+            flag(s.n, `image text transcribed by local OCR (${res.lines.length} lines${res.lines.some((l) => l.uncertain) ? ', some uncertain' : ''}); unverified, Admin visual verification required`);
+          }
+        }
       } catch {
         // A failure before any page renders means rendering is unavailable here (fall back below).
         if (visualAvailable.size === 0) renderUnavailable = true;
@@ -301,10 +381,16 @@ export async function extractPdf(buf: Buffer, loader: PdfJsLoader = loadPdfJs, l
         visualKinds: [...(s.images ? (['image'] as const) : []), ...vectorKinds],
         ...(info ? { render: info } : {}),
         ...(flags.get(s.n) ? { flags: flags.get(s.n) } : {}),
+        ...(ocrResults.get(s.n) ? { ocr: ocrResults.get(s.n) } : {}),
+        ...(s.glyphs ? { glyphWarnings: [`${s.glyphs.count} single-letter glyph(s) "${s.glyphs.chars.join('", "')}" from ${s.glyphs.font ? `symbol font ${s.glyphs.font}` : 'a glyph-only font'} precede figures; a currency or symbol sign may be unmapped in the text layer. Never substituted: confirm visually`] } : {}),
       };
     });
     const unreadable = units.filter((u) => u.unreadable).map((u) => u.n);
     if (unreadable.length) warnings.push(`unreadable pages (no text, no visual copy): ${unreadable.join(', ')}`);
+    const glyphPages = units.filter((u) => u.glyphWarnings?.length).map((u) => u.n);
+    if (glyphPages.length) warnings.push(`symbol-font glyphs extracted as letters before figures on pages ${glyphPages.join(', ')}; currency signs are not identified from these glyphs`);
+    const ocrPages = units.filter((u) => u.ocr).map((u) => u.n);
+    if (ocrPages.length) warnings.push(`image-only text on pages ${ocrPages.join(', ')} transcribed by local OCR (unverified); Admin visual verification required`);
     const flagged = units.filter((u) => u.flags?.length).map((u) => u.n);
     if (flagged.length) warnings.push(`pages flagged for Admin manual review of rendering quality: ${flagged.join(', ')}`);
     return { format: 'pdf', text: lines.join('\n'), units, attachments, warnings, sha256 };

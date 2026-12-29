@@ -2,6 +2,8 @@
 import { createHash } from 'node:crypto';
 import type { LlmAttachment } from '../providers/types.ts';
 import { extractPdf, loadPdfJs } from './pdf.ts';
+import type { OcrEngine } from './ocr.ts';
+import { configuredOcr } from './ocr.ts';
 import type { PdfJsLoader, PdfLimits } from './pdf.ts';
 import { extractPptx } from './pptx.ts';
 import type { IngestedDocument } from './types.ts';
@@ -38,16 +40,16 @@ export function extractTranscript(raw: string): IngestedDocument {
   return { format: 'transcript', text: out, units: [], attachments: [], warnings: [] };
 }
 
-export async function ingestDocument(fileName: string, buf: Buffer, opts: { pdfLoader?: PdfJsLoader; pdfLimits?: PdfLimits } = {}): Promise<IngestedDocument> {
+export async function ingestDocument(fileName: string, buf: Buffer, opts: { pdfLoader?: PdfJsLoader; pdfLimits?: PdfLimits; ocr?: OcrEngine | null } = {}): Promise<IngestedDocument> {
   const doc = await ingestBytes(fileName, buf, opts);
   // Exact-duplicate identity is the original file bytes, never the extracted text.
   return { ...doc, sha256: createHash('sha256').update(buf).digest('hex') };
 }
 
-async function ingestBytes(fileName: string, buf: Buffer, opts: { pdfLoader?: PdfJsLoader; pdfLimits?: PdfLimits }): Promise<IngestedDocument> {
+async function ingestBytes(fileName: string, buf: Buffer, opts: { pdfLoader?: PdfJsLoader; pdfLimits?: PdfLimits; ocr?: OcrEngine | null }): Promise<IngestedDocument> {
   if (!buf.length) throw new IngestError(400, 'empty file');
   const lower = fileName.toLowerCase();
-  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return extractPdf(buf, opts.pdfLoader ?? loadPdfJs, opts.pdfLimits);
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return extractPdf(buf, opts.pdfLoader ?? loadPdfJs, opts.pdfLimits, { ocr: opts.ocr === undefined ? configuredOcr() : opts.ocr });
   if (buf.length >= 4 && buf.readUInt32LE(0) === 0x04034b50) {
     if (lower.endsWith('.pptx')) return extractPptx(buf);
     throw new IngestError(415, 'unsupported archive format (only .pptx presentations are supported; export other files to PDF)');
