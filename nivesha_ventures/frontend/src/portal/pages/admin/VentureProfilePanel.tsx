@@ -12,7 +12,7 @@ import {
   profileForVenture,
 } from '../../data/ventureProfiles';
 import type { StorageBinding } from '../../data/ventureProfiles';
-import { humanizeArrangement } from '../../utils/formatters';
+import { humanizeArrangement, getPublicationBadge } from '../../utils/formatters';
 import { BadgePill } from '../dashboard/DashboardShared';
 import './templateProfile.css';
 
@@ -117,7 +117,7 @@ export function VentureProfilePanel({ venture, onSave, saving }: Props) {
           </p>
         </div>
         <div className="nv-inline-actions">
-          <BadgePill label={`Status: ${String(venture.verification_status || 'Unverified').replace(/_/g, ' ')}`} tone={isApproved(venture.verification_status) ? 'verified' : 'partial'} />
+          <BadgePill label={getPublicationBadge(venture.verification_status).label} tone={isApproved(venture.verification_status) ? 'verified' : 'partial'} />
           <BadgePill label={`Venture v${venture.version ?? '—'}`} tone="neutral" />
         </div>
       </div>

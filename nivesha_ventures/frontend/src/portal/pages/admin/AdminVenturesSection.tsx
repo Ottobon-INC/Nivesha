@@ -94,7 +94,7 @@ export function AdminVenturesSection({
           >
             <option value="ALL">All Publication Statuses</option>
             {pubStatuses.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{getPublicationBadge(s).label}</option>
             ))}
           </select>
           <select

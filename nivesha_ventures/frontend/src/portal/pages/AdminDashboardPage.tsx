@@ -49,14 +49,14 @@ interface AdminDashboardPageProps {
 }
 
 const SIDEBAR_ITEMS: Array<{ key: AdminNavKey; label: string; subtitle: string }> = [
-  { key: 'overview', label: 'Overview', subtitle: 'Operational Command Center' },
-  { key: 'founder-enquiries', label: 'Founder Enquiries', subtitle: 'Step 1 · Founder Intake & Outreach' },
-  { key: 'investor-enquiries', label: 'Investor Enquiries', subtitle: 'Step 1 · Investor Intake & Mandates' },
-  { key: 'templates', label: 'Templates', subtitle: 'Step 2 · V2 9-Question Discovery Guides' },
-  { key: 'ventures', label: 'Ventures', subtitle: 'Step 3 · Extraction, Q&A & Due Diligence' },
-  { key: 'review-publish', label: 'Review & Publish', subtitle: 'Step 4 · Verification, Corrections & Publication' },
-  { key: 'connections', label: 'Connections & Approvals', subtitle: 'Step 5 · Match Evaluation & Introductions' },
-  { key: 'meetings', label: 'Meetings', subtitle: 'Step 6 · Discovery & Investor Facilitation' },
+  { key: 'overview', label: 'Overview', subtitle: 'What needs your attention' },
+  { key: 'founder-enquiries', label: 'Founder Enquiries', subtitle: 'New founders who contacted you' },
+  { key: 'investor-enquiries', label: 'Investor Enquiries', subtitle: 'New investors who contacted you' },
+  { key: 'templates', label: 'Templates', subtitle: 'Questions to ask in the first meeting' },
+  { key: 'ventures', label: 'Ventures', subtitle: 'Information, questions and checks' },
+  { key: 'review-publish', label: 'Review & Publish', subtitle: 'Check a venture and show it to investors' },
+  { key: 'connections', label: 'Connections & Approvals', subtitle: 'Matches and introductions' },
+  { key: 'meetings', label: 'Meetings', subtitle: 'First meetings and investor meetings' },
 ];
 
 /** What each section cannot be shown without. */
@@ -275,7 +275,7 @@ export function AdminDashboardPage({
       return;
     }
     window.alert(
-      `Backend POST /api/ventures requires UserRole.FOUNDER.\nTo create "${enq.ventureName}" on the backend, either add an admin creation endpoint (POST /api/admin/ventures) or onboard via the founder account (${enq.email}).`,
+      `"${enq.ventureName}" does not exist yet, and only its founder can create it for now.\nAsk ${enq.email} to sign in as a founder and add the venture.`,
     );
   };
 
@@ -792,12 +792,9 @@ export function AdminDashboardPage({
               </button>
             </div>
             <p className="nv-muted">
-              {adminUser.full_name} · {adminUser.email} · Role: {adminUser.role}
+              {adminUser.full_name} · {adminUser.email} · Admin
             </p>
-            <BadgePill
-              label={authMode === 'backend' ? 'Connected to Nivesha Backend' : 'Offline Fallback'}
-              tone={authMode === 'backend' ? 'verified' : 'partial'}
-            />
+            {authMode !== 'backend' && <BadgePill label="Offline demo" tone="partial" />}
           </div>
         </div>
       )}

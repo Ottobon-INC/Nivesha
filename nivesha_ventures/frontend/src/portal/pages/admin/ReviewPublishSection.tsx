@@ -12,7 +12,12 @@ import type {
   ExtractedFieldDraft,
 } from '../../types/admin';
 import type { VentureDetail, VerificationStatus } from '../../types/nivesha';
-import { formatDateTime, formatINR, getPublicationBadge } from '../../utils/formatters';
+import {
+  formatDateTime,
+  formatINR,
+  getPublicationBadge,
+  plainStatus,
+} from '../../utils/formatters';
 import { BadgePill, EmptyPanel } from '../dashboard/DashboardShared';
 
 interface ReviewPublishSectionProps {
@@ -127,7 +132,7 @@ export function ReviewPublishSection({
         activeCorrectionReq.ventureId,
         `Correction request ${updatedReq.id} -> ${action}${crAdminNote.trim() ? `: ${crAdminNote.trim()}` : ''}`,
       );
-      setFeedback(`Updated correction request ${updatedReq.id} (${updatedReq.status}).`);
+      setFeedback(`Change request updated: ${plainStatus(updatedReq.status).toLowerCase()}.`);
       setCrAdminNote('');
     } catch (err) {
       setError(
@@ -218,7 +223,7 @@ export function ReviewPublishSection({
           <div>
             <h2 className="nv-section-title" style={{ margin: 0 }}>Review &amp; Publication Queue</h2>
             <span className="nv-muted">
-              Compare proposed drafts against canonical records, record corrections with reasons, and preview all 3 visibility modes.
+              Check the venture, note why you changed something, and see how each person will see it.
             </span>
           </div>
           <select
@@ -230,7 +235,7 @@ export function ReviewPublishSection({
           >
             {ventures.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.company_name} ({v.verification_status})
+                {v.company_name} ({getPublicationBadge(v.verification_status).label})
               </option>
             ))}
           </select>
@@ -325,10 +330,10 @@ export function ReviewPublishSection({
                   value={targetStatus}
                   onChange={(e) => setTargetStatus(e.target.value as VerificationStatus)}
                 >
-                  <option value="DRAFT">DRAFT (Private)</option>
-                  <option value="UNDER_REVIEW">UNDER_REVIEW</option>
-                  <option value="PARTIALLY_VERIFIED">PARTIALLY_VERIFIED (Published · Partly Checked)</option>
-                  <option value="VERIFIED">VERIFIED (Published · Diligence Verified)</option>
+                  <option value="DRAFT">Draft (private)</option>
+                  <option value="UNDER_REVIEW">Under review (hidden from investors)</option>
+                  <option value="PARTIALLY_VERIFIED">Published · partly checked</option>
+                  <option value="VERIFIED">Published · fully checked</option>
                 </select>
               </label>
             </div>
@@ -371,11 +376,11 @@ export function ReviewPublishSection({
               Founder Correction Requests ({filteredCorrectionRequests.length})
             </h3>
             <span className="nv-muted">
-              Side-by-side comparison of Current Approved Information vs Founder Requested Updates. Approvals bump venture version atomically.
+              Compare what is approved now with what the founder asks to change.
             </span>
           </div>
           {!correctionsSupported && (
-            <BadgePill label="Backend Endpoint Required" tone="risk" />
+            <BadgePill label="Not available yet" tone="neutral" />
           )}
         </div>
 
@@ -424,12 +429,12 @@ export function ReviewPublishSection({
             title={
               correctionsSupported
                 ? 'No matching founder correction requests'
-                : 'Backend /api/admin/correction-requests Endpoint Pending'
+                : 'Founders cannot send change requests yet'
             }
             message={
               correctionsSupported
-                ? 'Founder requests submitted from Read-Only My Venture pages will appear here for Admin decision.'
-                : 'GET /api/admin/correction-requests returned 404. See the proposed backend integration patch to enable server persistence & notification alerts.'
+                ? 'Requests from founders will appear here for you to decide.'
+                : 'Requests will appear here once this is switched on. Until then, change the details in the venture itself.'
             }
           />
         ) : (
@@ -457,7 +462,7 @@ export function ReviewPublishSection({
                     <td>{formatDateTime(req.createdAt)}</td>
                     <td>
                       <BadgePill
-                        label={req.status}
+                        label={plainStatus(req.status)}
                         tone={
                           req.status === 'APPROVED_AND_APPLIED'
                             ? 'verified'
@@ -562,7 +567,7 @@ export function ReviewPublishSection({
         )}
       </section>
 
-      {/* Three Canonical Backend Publication Previews */}
+      {/* What each person sees */}
       {selectedVenture && (
         <section className="nv-surface">
           <div className="nv-surface-head">
@@ -608,7 +613,7 @@ export function ReviewPublishSection({
           </div>
 
           {loadingPreview || !previewDetail ? (
-            <p className="nv-muted">Loading canonical preview...</p>
+            <p className="nv-muted">Loading the preview...</p>
           ) : showFullPdpPreview ? (
             <PortalVenturePage
               venture={previewDetail}

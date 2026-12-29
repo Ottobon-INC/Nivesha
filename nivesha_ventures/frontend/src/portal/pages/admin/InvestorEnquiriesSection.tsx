@@ -91,8 +91,7 @@ export function InvestorEnquiriesSection({
           <div>
             <h2 className="nv-section-title" style={{ margin: 0 }}>Investor Enquiries</h2>
             <span className="nv-muted">
-              7 mandatory intake questions + optional criteria · Local workspace store pending{' '}
-              <code>/api/admin/enquiries</code> backend persistence
+              Saved in this browser only. Your team and other computers cannot see these yet.
             </span>
           </div>
           <button
@@ -198,7 +197,7 @@ export function InvestorEnquiriesSection({
         {enquiries.length === 0 ? (
           <EmptyPanel
             title="No investor enquiries recorded yet"
-            message="Record incoming investor interest form submissions or review existing backend Investor Mandates below."
+            message="Add an investor who contacted you, or see saved investor preferences below."
           />
         ) : (
           <table className="nv-table">
@@ -228,7 +227,7 @@ export function InvestorEnquiriesSection({
                   <td><BadgePill label={e.status} tone={e.status === 'Profile Configured' ? 'verified' : 'partial'} /></td>
                   <td>
                     <button type="button" className="nv-link-btn" onClick={() => setSelectedId(e.id)}>
-                      Configure Mandate
+                      Set up investor
                     </button>
                   </td>
                 </tr>
@@ -242,7 +241,7 @@ export function InvestorEnquiriesSection({
         <section className="nv-surface">
           <div className="nv-surface-head">
             <h3 className="nv-section-title" style={{ margin: 0 }}>
-              Configure Investor Profile &amp; Mandate · {selected.fullName}
+              Set up investor · {selected.fullName}
             </h3>
             <button type="button" className="nv-link-btn" onClick={() => setSelectedId(null)}>
               Close
@@ -266,7 +265,7 @@ export function InvestorEnquiriesSection({
           />
           <div className="nv-form-grid" style={{ marginTop: 12 }}>
             <label className="nv-field">
-              <span>Link / Map to Backend Investor Mandate (no preferences invented)</span>
+              <span>Link to this investor's saved preferences</span>
               <select
                 className="field-input"
                 value={selected.linkedMandateId || ''}
@@ -288,20 +287,20 @@ export function InvestorEnquiriesSection({
       <section className="nv-surface">
         <div className="nv-surface-head">
           <h3 className="nv-section-title" style={{ margin: 0 }}>
-            Configured Backend Investor Mandates ({mandates.length})
+            Saved investor preferences ({mandates.length})
           </h3>
         </div>
         {mandates.length === 0 ? (
-          <EmptyPanel title="No mandates loaded" message="Sign in via backend auth to load Investor Mandates." />
+          <EmptyPanel title="No saved preferences" message="Preferences appear here after an investor saves them." />
         ) : (
           <table className="nv-table">
             <thead>
               <tr>
                 <th>Firm</th>
                 <th>Preferred Industries</th>
-                <th>Ticket Range</th>
+                <th>Amount</th>
                 <th>Accepted Arrangements</th>
-                <th>Mandate Version</th>
+                <th>Version</th>
               </tr>
             </thead>
             <tbody>

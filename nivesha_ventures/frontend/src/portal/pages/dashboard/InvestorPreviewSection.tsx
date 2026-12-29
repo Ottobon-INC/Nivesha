@@ -52,8 +52,8 @@ export function InvestorPreviewSection({ venture, token, onBack }: InvestorPrevi
     return (
       <div className="nv-surface">
         <EmptyPanel
-          title="Investor Preview Unavailable"
-          message={error || 'Could not load investor preview from the backend.'}
+          title="Preview not available"
+          message={error || 'The preview could not be loaded. Please try again.'}
         />
       </div>
     );

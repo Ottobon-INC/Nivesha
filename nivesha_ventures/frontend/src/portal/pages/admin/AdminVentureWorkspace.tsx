@@ -40,7 +40,13 @@ import {
   buildVentureDiligenceChecklist,
   computeDiligenceProgress,
 } from '../../utils/adminDiligenceTemplates';
-import { formatDateShort, formatINR, getPublicationBadge, humanizeArrangement } from '../../utils/formatters';
+import {
+  formatDateShort,
+  formatINR,
+  getPublicationBadge,
+  humanizeArrangement,
+  plainStatus,
+} from '../../utils/formatters';
 import {
   detectVentureCategory,
   extractArrangementTermsRows,
@@ -200,7 +206,7 @@ export function AdminVentureWorkspace({
       reader.readAsText(file);
     } else {
       setDocText(
-        `[Binary ${ext || 'Document'} metadata registered: ${file.name} (${Math.round(file.size / 1024)} KB). Paste extracted text or await backend /api/admin/ventures/${venture.id}/documents binary parser.]`,
+        `${file.name} (${Math.round(file.size / 1024)} KB): this type of file cannot be read yet. Please paste its text here.`,
       );
     }
   };
@@ -237,10 +243,10 @@ export function AdminVentureWorkspace({
         actor: 'Admin Copilot',
         actorRole: 'COPILOT',
         eventType: 'COPILOT_EXTRACTION',
-        summary: `Extracted ${extracted.length} V2 structured draft field(s) from ${newSource.fileName}`,
+        summary: `Extracted ${extracted.length} draft answer(s) from ${newSource.fileName}`,
       });
       setSavingMsg(
-        `Uploaded ${newSource.fileName} and staged ${extracted.length} V2 draft field(s) in Venture Information (canonical DB unchanged until Admin saves).`,
+        `${newSource.fileName} added. ${extracted.length} draft answer(s) are in Venture Information. Nothing is saved until you save it.`,
       );
       setActiveTab('information');
     } else {
@@ -261,7 +267,7 @@ export function AdminVentureWorkspace({
       actor: 'Admin Copilot',
       actorRole: 'COPILOT',
       eventType: 'COPILOT_EXTRACTION',
-      summary: `Extracted ${extracted.length} V2 draft field(s) from ${src.fileName} (v${src.version})`,
+      summary: `Extracted ${extracted.length} draft answer(s) from ${src.fileName} (v${src.version})`,
     });
     setSavingMsg(`Staged ${extracted.length} extracted field(s) from ${src.fileName}.`);
     setActiveTab('information');
@@ -289,9 +295,9 @@ export function AdminVentureWorkspace({
         eventType: 'ADMIN_CORRECTION',
         summary: `Updated ${sectionTitle}: ${changedLabels.join(', ')} (v${updated.version}).`,
       });
-      setSavingMsg(`Saved ${changedLabels.length} field(s) in ${sectionTitle} to the backend database (Venture v${updated.version}).`);
+      setSavingMsg(`Saved ${changedLabels.length} change(s) in ${sectionTitle}.`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? `Backend save failed (edits retained): ${err.message}` : 'Backend save failed; edits retained.');
+      setErrorMsg(err instanceof Error ? `Not saved: ${err.message}. Your edits are still here.` : 'Not saved. Your edits are still here.');
       throw err;
     } finally {
       setSavingFields(false);
@@ -327,15 +333,15 @@ export function AdminVentureWorkspace({
         actor: adminName,
         actorRole: 'REVIEWER',
         eventType: 'ADMIN_CORRECTION',
-        summary: `Saved Q${questionNum} answer & canonical fields to backend (v${updated.version}).`,
+        summary: `Saved Q${questionNum} answer (version ${updated.version}).`,
       });
-      setSavingMsg(`Saved Q${questionNum} to backend database (Venture v${updated.version}).`);
+      setSavingMsg(`Question ${questionNum} saved.`);
       setEditingQuestionNum(null);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
-          ? `Backend save failed (draft retained): ${err.message}`
-          : 'Backend save failed; unsaved changes retained.',
+          ? `Not saved: ${err.message}. Your draft is still here.`
+          : 'Not saved. Your changes are still here.',
       );
     } finally {
       setSavingQa(false);
@@ -389,9 +395,9 @@ export function AdminVentureWorkspace({
         actor: adminName,
         actorRole: 'REVIEWER',
         eventType: 'DILIGENCE_FINDING',
-        summary: `Updated "${item.requirement}" -> ${itemStatusInput} (synced to backend pillar ${item.pillarKey})`,
+        summary: `Updated "${item.requirement}" -> ${itemStatusInput} `,
       });
-      setSavingMsg(`Saved diligence finding for "${item.requirement}" to backend.`);
+      setSavingMsg(`Check saved: ${item.requirement}.`);
       setEditingItemId(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save diligence finding.');
@@ -434,7 +440,7 @@ export function AdminVentureWorkspace({
         actor: venture.founder_name,
         actorRole: 'FOUNDER',
         eventType: 'VENTURE_CREATED',
-        summary: `Venture record created (${venture.company_name}, status ${venture.verification_status})`,
+        summary: `Venture record created (${venture.company_name})`,
       },
       ...ventureMatches.map((m) => ({
         id: `sys-mc-${m.id}`,
@@ -452,7 +458,7 @@ export function AdminVentureWorkspace({
         actor: c.investor_name,
         actorRole: 'INVESTOR' as const,
         eventType: 'ENGAGEMENT_CHANGE' as const,
-        summary: `Connection ${c.status} (Investor consent: ${c.investor_consent}, Founder consent: ${c.founder_consent}, Reviewer: ${c.reviewer_approved})`,
+        summary: `Connection ${plainStatus(c.status).toLowerCase()} (Investor consent: ${c.investor_consent}, Founder consent: ${c.founder_consent}, Reviewer: ${c.reviewer_approved})`,
       })),
       ...ventureAppts.map((a) => ({
         id: `sys-appt-${a.id}`,
@@ -461,7 +467,7 @@ export function AdminVentureWorkspace({
         actor: a.investor_name || 'Investor',
         actorRole: 'INVESTOR' as const,
         eventType: 'MEETING_UPDATE' as const,
-        summary: `Appointment ${a.status}: ${a.meeting_purpose}`,
+        summary: `Meeting ${plainStatus(a.status).toLowerCase()}: ${a.meeting_purpose}`,
       })),
     ];
 
@@ -570,7 +576,7 @@ export function AdminVentureWorkspace({
               { label: 'Funding Requirement', value: formatINR(venture.capital_target) },
               { label: 'Proposed Arrangement', value: humanizeArrangement(venture.proposed_arrangement) },
               { label: 'Due Diligence Status', value: `${diligenceProgress.overallStatus} (${diligenceProgress.reviewedCount}/${diligenceProgress.applicableCount} items verified)` },
-              { label: 'Publication Status', value: `${pubBadge.label} (${venture.verification_status})` },
+              { label: 'Publication Status', value: pubBadge.label },
               { label: 'Last Updated', value: formatDateShort(venture.created_at) },
             ]}
           />
@@ -587,7 +593,7 @@ export function AdminVentureWorkspace({
                   Copilot-Extracted Draft Fields ({drafts.length})
                 </h3>
                 <span className="nv-muted">
-                  Extracted drafts retain source quotes, period/unit metadata, and prior approved values until Admin saves to canonical DB.
+                  Drafts from your meetings, with the original quotes. Nothing changes until you save.
                 </span>
               </div>
               <button type="button" className="nv-btn-secondary" onClick={() => setActiveTab('documents')}>
@@ -598,7 +604,7 @@ export function AdminVentureWorkspace({
             {drafts.length === 0 ? (
               <EmptyPanel
                 title="No staged Copilot draft fields yet"
-                message="Upload a meeting transcript or use Admin Copilot (Extract Meeting) to stage V2 Q1–Q9 drafts."
+                message="Add meeting notes, or use Extract Meeting in the Admin Copilot, to prepare draft answers."
               />
             ) : (
               <table className="nv-table">
@@ -685,7 +691,7 @@ export function AdminVentureWorkspace({
               <div>
                 <h3 className="nv-section-title" style={{ margin: 0 }}>Source History &mdash; Founder Meeting Answers</h3>
                 <span className="nv-muted">
-                  Narrative answers recorded against the original questions ({activeTemplate.id} v{activeTemplate.version}). Shown for reference and traceability.
+                  The answers as first written down, kept for reference.
                 </span>
               </div>
               <button type="button" className="nv-btn-secondary" aria-expanded={showSourceHistory} onClick={() => setShowSourceHistory((v) => !v)}>
@@ -757,14 +763,14 @@ export function AdminVentureWorkspace({
                           Prompt: {qa.questionText}
                         </p>
                         <div className="nv-inline-actions" style={{ marginBottom: 10, flexWrap: 'wrap' }}>
-                          <BadgePill label={qa.verificationStatus} tone={qa.verificationStatus === 'Independently Verified' ? 'verified' : 'partial'} />
+                          <BadgePill label={plainStatus(qa.verificationStatus)} tone={qa.verificationStatus === 'Independently Verified' ? 'verified' : 'partial'} />
                           <BadgePill label={qa.confidentialityLevel} tone="locked" />
                         </div>
 
                         {isEditing ? (
                           <div className="nv-form-grid" style={{ marginBottom: 12 }}>
                             <label className="nv-field">
-                              <span>Approved Answer Summary (Reconciles to Canonical Record)</span>
+                              <span>Approved answer</span>
                               <textarea
                                 rows={4}
                                 className="field-input"
@@ -800,7 +806,7 @@ export function AdminVentureWorkspace({
                                 disabled={savingQa}
                                 onClick={() => void handleSaveQaQuestion(qa.questionNumber)}
                               >
-                                {savingQa ? 'Saving to Backend...' : 'Save to Canonical DB'}
+                                {savingQa ? 'Saving...' : 'Save answer'}
                               </button>
                               <button
                                 type="button"
@@ -1217,7 +1223,7 @@ export function AdminVentureWorkspace({
       {/* TAB 5: INVESTMENT DETAILS (Canonical mapping reuse) */}
       {activeTab === 'investment' && (
         <section className="nv-surface">
-          <h3 className="nv-section-title">Investment &amp; Financial Summary (Canonical Data)</h3>
+          <h3 className="nv-section-title">Investment and finances</h3>
           <KeyValueRows
             rows={[
               { label: 'Funding Requirement', value: formatINR(venture.capital_target) },
@@ -1291,7 +1297,7 @@ export function AdminVentureWorkspace({
                   {ventureConns.map((c) => (
                     <tr key={c.id}>
                       <td><strong>{c.investor_name}</strong> ({c.investor_firm || 'Investor'})</td>
-                      <td><BadgePill label={c.status} tone={c.status === 'CONNECTED' ? 'verified' : 'partial'} /></td>
+                      <td><BadgePill label={plainStatus(c.status)} tone={c.status === 'CONNECTED' ? 'verified' : 'partial'} /></td>
                       <td>
                         Investor: {c.investor_consent ? 'Yes' : 'No'} · Founder:{' '}
                         {c.founder_consent ? 'Yes' : 'No'} · Reviewer:{' '}
@@ -1324,7 +1330,7 @@ export function AdminVentureWorkspace({
                       <td><strong>{a.investor_name}</strong></td>
                       <td>{a.meeting_purpose}</td>
                       <td>{(a.preferred_times || []).join(', ') || 'Pending'}</td>
-                      <td><BadgePill label={a.status} tone={a.status === 'CONFIRMED_SIMULATED' ? 'verified' : 'partial'} /></td>
+                      <td><BadgePill label={plainStatus(a.status)} tone={a.status === 'CONFIRMED_SIMULATED' ? 'verified' : 'partial'} /></td>
                     </tr>
                   ))}
                 </tbody>

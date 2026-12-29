@@ -119,8 +119,8 @@ export function InvestmentPreferencesSection({
     return (
       <div className="nv-surface">
         <EmptyPanel
-          title="Investment Preferences Unavailable"
-          message="Connect to the Nivesha backend to load and update your mandate."
+          title="Your preferences could not be loaded"
+          message="Please refresh the page and try again."
         />
       </div>
     );
@@ -182,7 +182,7 @@ export function InvestmentPreferencesSection({
         token,
       );
       await onMandateUpdated(updated);
-      setSavedMsg(`Preferences saved (Mandate v${updated.version}). Relevant ventures updated.`);
+      setSavedMsg('Your preferences are saved. Suggested ventures are updated.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save preferences.');
     } finally {

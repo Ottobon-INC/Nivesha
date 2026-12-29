@@ -12,6 +12,7 @@ import {
   formatMoneyField,
   getPublicationBadge,
   humanizeArrangement,
+  plainStatus,
 } from '../../utils/formatters';
 import { buildCanonicalV2QuestionAnswers } from '../../utils/v2TemplateQa';
 import {
@@ -28,6 +29,14 @@ import {
   resolveStoryText,
 } from '../../utils/ventureMapping';
 import { BadgePill, EmptyPanel, KeyValueRows } from './DashboardShared';
+
+const REQUEST_STATUS: Record<string, string> = {
+  PENDING: 'Waiting for our team',
+  UNDER_REVIEW: 'Being checked',
+  CLARIFICATION_REQUIRED: 'We have a question',
+  APPROVED_AND_APPLIED: 'Accepted and updated',
+  REJECTED: 'Not accepted',
+};
 
 interface MyVentureSectionProps {
   venture: VentureDetail;
@@ -63,7 +72,9 @@ export function MyVentureSection({
   const [correctionError, setCorrectionError] = useState<string | null>(null);
 
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequestRecord[]>([]);
-  const [backendSupportsCorrections, setBackendSupportsCorrections] = useState<boolean>(true);
+  // Change requests can only be sent once the server can store them; the form stays hidden until that is confirmed
+  const [changeRequests, setChangeRequests] = useState<'checking' | 'open' | 'closed' | 'failed'>('checking');
+  const canRequest = changeRequests === 'open';
   const [resubmittingId, setResubmittingId] = useState<string | null>(null);
   const [clarificationReply, setClarificationReply] = useState('');
   const [clarificationProposed, setClarificationProposed] = useState('');
@@ -74,11 +85,11 @@ export function MyVentureSection({
       .then((res) => {
         if (!cancelled) {
           setCorrectionRequests(res.items);
-          setBackendSupportsCorrections(res.endpointSupported);
+          setChangeRequests(res.endpointSupported ? 'open' : 'closed');
         }
       })
       .catch(() => {
-        if (!cancelled) setBackendSupportsCorrections(false);
+        if (!cancelled) setChangeRequests('failed');
       });
     return () => {
       cancelled = true;
@@ -132,7 +143,7 @@ export function MyVentureSection({
       });
       setCorrectionRequests((prev) => [created, ...prev]);
       setCorrectionMessage(
-        `Correction request ${created.id} submitted for Admin review. Approved venture data remains unchanged until Admin approves & applies.`,
+        'Your request was sent. Your approved information stays the same until our team accepts the change.',
       );
       setProposedValue('');
       setReasonForChange('');
@@ -141,15 +152,15 @@ export function MyVentureSection({
     } catch (err) {
       const status = (err as { status?: number })?.status;
       if (status === 404 || status === 405 || status === 501) {
-        setBackendSupportsCorrections(false);
+        setChangeRequests('closed');
         setCorrectionError(
-          `Backend endpoint unavailable (${status}): POST /api/ventures/${venture.id}/correction-requests is required in nivesha_ventures/backend before server persistence can succeed. Approved venture data remains unchanged and your draft inputs are retained above.`,
+          'Change requests cannot be sent right now. Nothing was changed.',
         );
       } else {
         setCorrectionError(
           err instanceof Error
-            ? `Failed to submit correction request: ${err.message}`
-            : 'Failed to submit correction request.',
+            ? `Your request was not sent: ${err.message}`
+            : 'Your request was not sent. Please try again.',
         );
       }
     } finally {
@@ -172,10 +183,10 @@ export function MyVentureSection({
       setResubmittingId(null);
       setClarificationReply('');
       setClarificationProposed('');
-      setCorrectionMessage(`Resubmitted clarification for request ${updated.id}.`);
+      setCorrectionMessage('Your reply was sent.');
     } catch (err) {
       setCorrectionError(
-        err instanceof Error ? err.message : 'Unable to resubmit clarification.',
+        err instanceof Error ? err.message : 'Your reply was not sent. Please try again.',
       );
     }
   };
@@ -234,20 +245,36 @@ export function MyVentureSection({
         <div className="nv-inline-actions">
           <h2 className="nv-section-title" style={{ margin: 0 }}>{venture.company_name}</h2>
           <BadgePill label={pubBadge.label} tone={pubBadge.tone} />
-          <BadgePill label="Read-Only Approved Record" tone="locked" />
+          <BadgePill label="Approved information" tone="locked" />
         </div>
-        <button
-          type="button"
-          className="nv-btn-secondary"
-          onClick={() => {
-            setCorrectionOpen((v) => !v);
-            setCorrectionMessage(null);
-            setCorrectionError(null);
-          }}
-        >
-          {correctionOpen ? 'Close Request Form' : 'Request Change'}
-        </button>
+        {canRequest && (
+          <button
+            type="button"
+            className="nv-btn-secondary"
+            onClick={() => {
+              setCorrectionOpen((v) => !v);
+              setCorrectionMessage(null);
+              setCorrectionError(null);
+            }}
+          >
+            {correctionOpen ? 'Close' : 'Request change'}
+          </button>
+        )}
       </div>
+
+      {(changeRequests === 'closed' || changeRequests === 'failed') && (
+        <div className="status-banner status-banner--info" role="status">
+          {initialCorrectionContext && (
+            <>
+              <strong>Still needed:</strong> {initialCorrectionContext}
+              <br />
+            </>
+          )}
+          {changeRequests === 'closed'
+            ? 'Changes cannot be requested online yet. If something is missing or not right, please tell our team in your next meeting.'
+            : 'We could not check your change requests right now. Please refresh the page.'}
+        </div>
+      )}
 
       {correctionMessage && (
         <div className="status-banner status-banner--success">{correctionMessage}</div>
@@ -256,22 +283,22 @@ export function MyVentureSection({
         <div className="status-banner status-banner--error">{correctionError}</div>
       )}
 
-      {correctionOpen && activeQuestionForRequest && (
+      {canRequest && correctionOpen && activeQuestionForRequest && (
         <section className="nv-surface">
           <div className="nv-surface-head">
             <div>
               <h3 className="nv-section-title" style={{ margin: 0 }}>
-                Request Information Change (Admin Approval Required)
+                Ask for a change
               </h3>
               <span className="nv-muted">
-                Submitting a request never alters approved venture data until Nivesha Admin reviews and applies it.
+                Nothing changes until our team has checked and accepted your request.
               </span>
             </div>
           </div>
 
           <form onSubmit={handleCorrectionSubmit} className="nv-form-grid" style={{ marginTop: 12 }}>
             <label className="nv-field">
-              <span>Template Question / Field</span>
+              <span>What should change?</span>
               <select
                 className="field-input"
                 value={selectedQuestionId}
@@ -279,14 +306,14 @@ export function MyVentureSection({
               >
                 {v2QaRecords.map((qa) => (
                   <option key={qa.questionId} value={qa.questionId}>
-                    Q{qa.questionNumber}. {qa.questionTitle} ({qa.questionId})
+                    Q{qa.questionNumber}. {qa.questionTitle}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="nv-field">
-              <span>Current Approved Information (Read-Only)</span>
+              <span>What it says now</span>
               <textarea
                 rows={3}
                 className="field-input"
@@ -297,20 +324,20 @@ export function MyVentureSection({
             </label>
 
             <label className="nv-field">
-              <span>Proposed Updated Information</span>
+              <span>What it should say</span>
               <textarea
                 rows={3}
                 className="field-input"
                 value={proposedValue}
                 onChange={(e) => setProposedValue(e.target.value)}
-                placeholder="Provide exact corrected figures, dates, terms, or clarified details..."
+                placeholder="Write the correct figures, dates or details"
                 required
               />
             </label>
 
             <div className="nv-field-row-2">
               <label className="nv-field">
-                <span>Reason for Change</span>
+                <span>Why should it change?</span>
                 <input
                   className="field-input"
                   value={reasonForChange}
@@ -320,7 +347,7 @@ export function MyVentureSection({
                 />
               </label>
               <label className="nv-field">
-                <span>Optional Supporting Document / Note</span>
+                <span>Document or note (optional)</span>
                 <input
                   className="field-input"
                   value={supportingReference}
@@ -332,7 +359,7 @@ export function MyVentureSection({
 
             <div className="nv-inline-actions">
               <button type="submit" className="nv-btn-primary" disabled={submittingRequest}>
-                {submittingRequest ? 'Submitting...' : 'Submit Correction Request'}
+                {submittingRequest ? 'Sending...' : 'Send request'}
               </button>
               <button
                 type="button"
@@ -351,13 +378,14 @@ export function MyVentureSection({
         <div className="nv-surface-head">
           <div>
             <h3 className="nv-section-title" style={{ margin: 0 }}>
-              My Venture Information &mdash; Approved Meeting Summary ({v2QaRecords.length} Questions)
+              What you told us
             </h3>
             <span className="nv-muted">
-              Prepared by Nivesha Admin from your discovery meeting &amp; documents. Click Request Change beside any item to propose an update.
+              Our team prepared this from your meeting and documents.
+              {canRequest ? ' Choose Request change next to anything that is not right.' : ''}
             </span>
           </div>
-          <BadgePill label={`${category} V2`} tone="verified" />
+          <BadgePill label={category} tone="neutral" />
         </div>
 
         <div className="nv-stack" style={{ gap: 10, marginTop: 12 }}>
@@ -378,21 +406,23 @@ export function MyVentureSection({
                       Q{qa.questionNumber}. {qa.questionTitle}
                     </strong>
                     <BadgePill
-                      label={qa.questionScope === 'INDUSTRY_SPECIFIC' ? 'Industry' : 'Common'}
-                      tone={qa.questionScope === 'INDUSTRY_SPECIFIC' ? 'verified' : 'partial'}
+                      label={qa.questionScope === 'INDUSTRY_SPECIFIC' ? 'About your industry' : 'General'}
+                      tone="neutral"
                     />
                   </div>
                   <div className="nv-muted" style={{ fontSize: 12, marginTop: 2 }}>
                     {qa.questionText}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="nv-link-btn"
-                  onClick={() => openRequestModalForQuestion(qa.questionId)}
-                >
-                  Request Change
-                </button>
+                {canRequest && (
+                  <button
+                    type="button"
+                    className="nv-link-btn"
+                    onClick={() => openRequestModalForQuestion(qa.questionId)}
+                  >
+                    Request change
+                  </button>
+                )}
               </div>
               <div
                 style={{
@@ -412,34 +442,24 @@ export function MyVentureSection({
       </section>
 
       {/* Correction Request History & Clarification Replies */}
+      {canRequest && (
       <section className="nv-surface">
         <div className="nv-surface-head">
           <div>
             <h3 className="nv-section-title" style={{ margin: 0 }}>
-              Correction Requests History ({correctionRequests.length})
+              Your change requests ({correctionRequests.length})
             </h3>
             <span className="nv-muted">
-              Track review status, respond to Admin clarifications, or inspect rejection reasons.
+              See what our team decided, and answer their questions.
             </span>
           </div>
-          {!backendSupportsCorrections && (
-            <BadgePill label="Backend Endpoint Pending" tone="risk" />
-          )}
         </div>
 
         {correctionRequests.length === 0 ? (
           <div style={{ marginTop: 8 }}>
             <EmptyPanel
-              title={
-                backendSupportsCorrections
-                  ? 'No correction requests submitted yet'
-                  : 'Correction Request Persistence Requires Backend Integration'
-              }
-              message={
-                backendSupportsCorrections
-                  ? 'Use Request Change on any of the 9 sections above if something needs updating.'
-                  : `GET /api/ventures/${venture.id}/correction-requests returned 404. Use the Request Change form to verify contract integration cleanly.`
-              }
+              title="No change requests yet"
+              message="Choose Request change next to anything above that is not right."
             />
           </div>
         ) : (
@@ -456,10 +476,10 @@ export function MyVentureSection({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong>
-                    {req.questionTitle} ({req.questionId}) · #{req.id}
+                    {req.questionTitle}
                   </strong>
                   <BadgePill
-                    label={req.status}
+                    label={REQUEST_STATUS[req.status] ?? 'Being checked'}
                     tone={
                       req.status === 'APPROVED_AND_APPLIED'
                         ? 'verified'
@@ -470,14 +490,14 @@ export function MyVentureSection({
                   />
                 </div>
                 <div className="nv-muted" style={{ fontSize: 12, marginTop: 4 }}>
-                  Submitted {formatDateTime(req.createdAt)} · Reason: {req.reason}
+                  Sent {formatDateTime(req.createdAt)} · Reason: {req.reason}
                 </div>
                 <div style={{ fontSize: 12, marginTop: 6 }}>
-                  <strong>Proposed Value:</strong> {req.proposedValue}
+                  <strong>What it should say:</strong> {req.proposedValue}
                 </div>
                 {req.adminNote && (
                   <div style={{ fontSize: 12, marginTop: 4, color: req.status === 'REJECTED' ? '#b91c1c' : 'var(--ink-navy)' }}>
-                    <strong>Admin Note / Decision Reason:</strong> {req.adminNote}
+                    <strong>Our reply:</strong> {req.adminNote}
                   </div>
                 )}
 
@@ -489,14 +509,14 @@ export function MyVentureSection({
                           className="field-input"
                           value={clarificationProposed}
                           onChange={(e) => setClarificationProposed(e.target.value)}
-                          placeholder="Updated proposed value (optional)..."
+                          placeholder="What it should say (optional)"
                         />
                         <textarea
                           rows={2}
                           className="field-input"
                           value={clarificationReply}
                           onChange={(e) => setClarificationReply(e.target.value)}
-                          placeholder="Provide clarification for Admin..."
+                          placeholder="Your answer"
                         />
                         <div className="nv-inline-actions">
                           <button
@@ -504,7 +524,7 @@ export function MyVentureSection({
                             className="nv-btn-primary"
                             onClick={() => void handleResubmitClarification(req)}
                           >
-                            Resubmit Clarification
+                            Send reply
                           </button>
                           <button
                             type="button"
@@ -525,7 +545,7 @@ export function MyVentureSection({
                           setClarificationReply('');
                         }}
                       >
-                        Reply to Clarification &amp; Resubmit
+                        Reply
                       </button>
                     )}
                   </div>
@@ -535,6 +555,7 @@ export function MyVentureSection({
           </div>
         )}
       </section>
+      )}
 
       {/* 1. Founder & Venture (Q1 + Q2) */}
       <section className="nv-surface">
@@ -662,7 +683,7 @@ export function MyVentureSection({
           rows={[
             { label: 'Required Capital', value: formatINR(venture.capital_target) },
             {
-              label: 'Investor Ticket Range',
+              label: 'Amount per investor',
               value:
                 venture.ticket_min != null || venture.ticket_max != null
                   ? `${venture.ticket_min != null ? formatINR(venture.ticket_min) : 'Flexible'} – ${venture.ticket_max != null ? formatINR(venture.ticket_max) : 'Flexible'}`
@@ -738,7 +759,7 @@ export function MyVentureSection({
       <section className="nv-surface">
         <h3 className="nv-section-title">6. Supporting Documents</h3>
         {documents.length === 0 ? (
-          <p className="nv-muted">No supporting documents catalogued yet.</p>
+          <p className="nv-muted">No documents added yet.</p>
         ) : (
           <table className="nv-table">
             <thead>
@@ -756,14 +777,14 @@ export function MyVentureSection({
                   <td>{doc.name}</td>
                   <td>{doc.docType}</td>
                   <td>{doc.dateLabel}</td>
-                  <td>{doc.status}</td>
+                  <td>{plainStatus(doc.status)}</td>
                   <td>
                     {doc.url ? (
                       <a href={doc.url} target="_blank" rel="noreferrer" className="nv-link-btn">
                         Open
                       </a>
                     ) : (
-                      <span className="nv-muted">Review desk record</span>
+                      <span className="nv-muted">Kept by our team</span>
                     )}
                   </td>
                 </tr>

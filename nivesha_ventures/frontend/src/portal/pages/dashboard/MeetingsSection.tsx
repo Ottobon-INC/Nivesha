@@ -79,8 +79,8 @@ export function MeetingsSection({
             title={filter === 'COMPLETED' ? 'No completed meetings' : 'No meetings scheduled'}
             message={
               filter === 'COMPLETED'
-                ? 'Backend appointment records currently track REQUESTED, CONFIRMED_SIMULATED, and DECLINED states.'
-                : 'Meetings coordinated by the Nivesha Review Desk will appear here.'
+                ? 'Meetings you have finished will appear here.'
+                : 'Meetings arranged by our team will appear here.'
             }
           />
         ) : (
@@ -131,7 +131,7 @@ export function MeetingsSection({
                         label: 'Confirmed Meeting Time',
                         value:
                           appt.status === 'CONFIRMED_SIMULATED'
-                            ? appt.preferred_times?.[0] || 'Confirmed by Nivesha Review Desk'
+                            ? appt.preferred_times?.[0] || 'Confirmed by our team'
                             : appt.status === 'DECLINED'
                             ? 'Not scheduled (Declined)'
                             : 'Pending reviewer confirmation',

@@ -441,7 +441,7 @@ export function ConnectionsApprovalsSection({
               </select>
             </label>
             <label className="nv-field">
-              <span>Investor Mandate / Firm</span>
+              <span>Investor</span>
               <select
                 className="field-input"
                 value={runMandateId}
@@ -507,7 +507,7 @@ export function ConnectionsApprovalsSection({
                           </div>
                         </td>
                         <td>
-                          <strong>{mandate?.firm_name || m.investor_name || 'Registered Mandate'}</strong>
+                          <strong>{mandate?.firm_name || m.investor_name || 'Investor'}</strong>
                           {m.investor_name && mandate?.firm_name && (
                             <div className="nv-muted" style={{ fontSize: 11.5 }}>
                               {m.investor_name}

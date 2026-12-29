@@ -7,7 +7,11 @@ import type {
 } from '../types/admin';
 import type { FounderProfile, User, VentureDetail } from '../types/nivesha';
 import type { MeetingTemplate } from '../types/templates';
-import { formatINR, humanizeArrangement } from './formatters';
+import {
+  formatINR,
+  humanizeArrangement,
+  plainStatus,
+} from './formatters';
 import {
   detectVentureCategory,
   extractArrangementTermsRows,
@@ -170,7 +174,7 @@ export function buildCanonicalV2QuestionAnswers(
   const q5Answer = nonEmpty([
     riskText ? `Key Risks & Dependencies: ${riskText}` : null,
     missing.length > 0 ? `Pending / Missing Information (${missing.length}): ${missing.join('; ')}` : 'No pending missing information flagged.',
-    docs.length > 0 ? `Supporting Evidence Records: ${docs.map((d) => `${d.name} (${d.status})`).join('; ')}` : null,
+    docs.length > 0 ? `Papers and checks: ${docs.map((d) => `${d.name} (${plainStatus(d.status)})`).join('; ')}` : null,
   ]);
   const q5Fields: TemplateQuestionAnswerRecord['structuredFields'] = [
     { path: 'missing_information', label: 'Missing Info Count', value: `${missing.length} open item(s)`, historicalOrProjected: 'Not Applicable' },

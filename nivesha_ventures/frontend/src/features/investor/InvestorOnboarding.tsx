@@ -8,7 +8,7 @@ import {
 } from '../../shared/types';
 import { Api } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
-import { answersFromMandate, checkAmounts, clearedAnswers, describeAnswer, isAnswered, readAmount } from './investorAnswers';
+import { answersFromMandate, checkAmounts, clearedAnswers, describeAnswer, isAnswered, plainCode, readAmount } from './investorAnswers';
 
 const formatAnalyzeError = (err: unknown, fallback: string): string => {
   const status = (err as { status?: number } | null)?.status;
@@ -56,7 +56,7 @@ const withOtherOption = (opts: OnboardingOption[]): OnboardingOption[] => {
 /** Adds answers saved in the investor's own words or on another page, so they can be seen and changed here. */
 const withOwnAnswers = (opts: OnboardingOption[], answer: unknown): OnboardingOption[] => {
   const given = (Array.isArray(answer) ? answer : [answer]).filter((v): v is string => typeof v === 'string' && v !== '' && v !== 'Other');
-  return [...opts, ...given.filter((v) => !opts.some((o) => o.value === v)).map((v) => ({ value: v, label: v.replace(/_/g, ' ') }))];
+  return [...opts, ...given.filter((v) => !opts.some((o) => o.value === v)).map((v) => ({ value: v, label: plainCode(v) }))];
 };
 
 export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({

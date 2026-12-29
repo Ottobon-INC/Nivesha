@@ -5,7 +5,11 @@ import type {
   Message,
   VentureDetail,
 } from '../../types/nivesha';
-import { formatDateTime, getPublicationBadge } from '../../utils/formatters';
+import {
+  formatDateTime,
+  getPublicationBadge,
+  plainStatus,
+} from '../../utils/formatters';
 import { DashboardFocusTarget, EmptyPanel } from './DashboardShared';
 
 interface UpdatesSectionProps {
@@ -82,7 +86,7 @@ export function UpdatesSection({
     ...appointments.map((a) => ({
       id: `a-${a.id}`,
       timestamp: a.created_at,
-      title: `Meeting ${a.status.replace(/_/g, ' ').toLowerCase()} with ${a.investor_name || 'Investor'}`,
+      title: `Meeting ${plainStatus(a.status).toLowerCase()} with ${a.investor_name || 'Investor'}`,
       detail: a.meeting_purpose,
       focus: { tab: 'meetings' as const, ventureId: a.venture_id, meetingId: a.id },
     })),

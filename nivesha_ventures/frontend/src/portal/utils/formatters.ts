@@ -64,22 +64,46 @@ export interface StatusBadge {
 
 export function getPublicationBadge(status?: VerificationStatus | string | null): StatusBadge {
   const s = String(status || 'UNDER_REVIEW').toUpperCase();
-  if (s === 'VERIFIED') return { label: 'Published · Verified by Nivesha', tone: 'verified' };
-  if (s === 'PARTIALLY_VERIFIED') return { label: 'Published · Partly Verified', tone: 'partial' };
+  if (s === 'VERIFIED') return { label: 'Published · Checked', tone: 'verified' };
+  if (s === 'PARTIALLY_VERIFIED') return { label: 'Published · Partly checked', tone: 'partial' };
   if (s === 'DRAFT') return { label: 'Draft · Not Published', tone: 'neutral' };
-  return { label: 'Under Review by Nivesha', tone: 'partial' };
+  return { label: 'Being checked by our team', tone: 'partial' };
+}
+
+const STATUS_WORDS: Record<string, string> = {
+  CONFIRMED_SIMULATED: 'Confirmed',
+  REVIEW_PENDING: 'Not checked yet',
+  UNDER_REVIEW: 'Being checked',
+  VERIFIED: 'Checked by our team',
+  CHECKED_AGAINST_SOURCE: 'Checked by our team',
+  SUPPORTED: 'Supported by documents',
+  PARTLY_VERIFIED: 'Partly checked',
+  PARTIALLY_VERIFIED: 'Partly checked',
+  UNRESOLVED_CHECK: 'Open question',
+  OPEN_QUESTION: 'Open question',
+  DISCREPANCY_IDENTIFIED: 'Does not match yet',
+  'INDEPENDENTLY VERIFIED': 'Checked by our team',
+};
+
+/** A stored status code in ordinary words. */
+export function plainStatus(raw?: string | null): string {
+  const text = String(raw ?? '').trim();
+  const known = STATUS_WORDS[text.toUpperCase()];
+  if (known) return known;
+  const words = /^[A-Z0-9_]+$/.test(text) ? text.replace(/_/g, ' ').toLowerCase() : text;
+  return words ? words[0].toUpperCase() + words.slice(1) : 'Not set';
 }
 
 export function getFindingBadge(rawStatus?: string | null): StatusBadge {
   const s = String(rawStatus || 'REVIEW_PENDING').toUpperCase();
   if (s === 'VERIFIED' || s === 'SUPPORTED' || s === 'CHECKED_AGAINST_SOURCE') {
-    return { label: s === 'VERIFIED' ? 'Independently Verified' : 'Evidence-Supported', tone: 'verified' };
+    return { label: s === 'VERIFIED' ? 'Checked by our team' : 'Supported by documents', tone: 'verified' };
   }
   if (s === 'PARTLY_VERIFIED' || s === 'PARTIALLY_VERIFIED') {
-    return { label: 'Partly Verified', tone: 'partial' };
+    return { label: 'Partly checked', tone: 'partial' };
   }
   if (s === 'UNRESOLVED_CHECK' || s === 'OPEN_QUESTION' || s === 'DISCREPANCY_IDENTIFIED') {
-    return { label: 'Pending Clarification', tone: 'risk' };
+    return { label: 'Open question', tone: 'risk' };
   }
   return { label: 'Under Review', tone: 'neutral' };
 }

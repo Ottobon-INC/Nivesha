@@ -476,12 +476,11 @@ export function FounderDashboardPage({
                 </dd>
               </div>
             </dl>
-            <div style={{ marginTop: 16 }}>
-              <BadgePill
-                label={authMode === 'backend' ? 'Connected to Nivesha Backend' : 'Offline Fallback'}
-                tone={authMode === 'backend' ? 'verified' : 'partial'}
-              />
-            </div>
+            {authMode !== 'backend' && (
+              <div style={{ marginTop: 16 }}>
+                <BadgePill label="Offline demo" tone="partial" />
+              </div>
+            )}
           </div>
         </div>
       )}

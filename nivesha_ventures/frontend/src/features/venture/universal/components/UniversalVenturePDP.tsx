@@ -206,6 +206,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
             section={s.investorCompatibility}
             mandate={mandate}
             loadingMatch={loadingMatch}
+            isPreview={isPreviewMode}
             listedElsewhere={s.trustEvidenceAndRisks.data.missingInformation}
           />
         </div>

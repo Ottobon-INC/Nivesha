@@ -293,7 +293,7 @@ export function InvestorMeetingsSection({
                                 value:
                                   appt.status === 'CONFIRMED_SIMULATED'
                                     ? appt.preferred_times?.[0] ||
-                                      'Confirmed by Nivesha Review Desk'
+                                      'Confirmed by our team'
                                     : appt.status === 'DECLINED'
                                     ? 'Not scheduled (Declined)'
                                     : 'Pending reviewer confirmation',

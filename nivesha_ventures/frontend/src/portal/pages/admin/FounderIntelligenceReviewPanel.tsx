@@ -144,7 +144,7 @@ export function FounderIntelligenceReviewPanel({ venture, token }: Props) {
                           </div>
                           {(c.status === 'Under Admin review' || c.status === 'Resolved') && c.founder_response && (
                             <div className="nv-inline-actions">
-                              <input className="field-input" placeholder="canonical field (e.g. capital_target)" value={p.path} onChange={(e) => setProposal({ ...proposal, [id]: { ...p, path: e.target.value } })} />
+                              <input className="field-input" placeholder="field name (e.g. capital_target)" value={p.path} onChange={(e) => setProposal({ ...proposal, [id]: { ...p, path: e.target.value } })} />
                               <input className="field-input" placeholder="value as written (e.g. ₹15 crore)" value={p.value} onChange={(e) => setProposal({ ...proposal, [id]: { ...p, value: e.target.value } })} />
                               <button type="button" className="nv-link-btn" disabled={busy || !p.path || !p.value} onClick={() => act(() => proposeFromClarification(ventureId, token, id, p.path, p.value), 'A reviewable draft was created from the founder response.')}>Propose profile update</button>
                             </div>
@@ -194,7 +194,7 @@ export function FounderIntelligenceReviewPanel({ venture, token }: Props) {
       </div>
 
       <div className="nv-stack">
-        <h4>Extension information (no approved backend field)</h4>
+        <h4>Extra information (no place to save it yet)</h4>
         <p className="nv-muted">{ext?.note ?? ''}</p>
         {(ext?.records ?? []).length === 0 ? <p className="nv-muted">No extension information in the latest run.</p> : (
           <table className="nv-table">

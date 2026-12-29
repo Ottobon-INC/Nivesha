@@ -10,6 +10,10 @@ export const readAmount = (value: unknown): number | null => {
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 };
 
+/** "FRACTIONAL_EQUITY_UNITS" becomes "Fractional equity units"; ordinary text stays as it is. */
+export const plainCode = (value: string): string =>
+  /^[A-Z0-9]+(_[A-Z0-9]+)+$/.test(value) ? value[0] + value.slice(1).replace(/_/g, ' ').toLowerCase() : value;
+
 const hasText = (value: unknown): boolean =>
   Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && String(value).trim() !== '';
 
@@ -45,7 +49,7 @@ export function describeAnswer(
   const label = (value: string): string => {
     if (value === 'Other' && own) return own;
     const match = options.find((o) => (typeof o === 'string' ? o : o.value) === value);
-    return match ? (typeof match === 'string' ? match : match.label) : value.replace(/_/g, ' ');
+    return match ? (typeof match === 'string' ? match : match.label) : plainCode(value);
   };
   const value = answers[key];
   return (Array.isArray(value) ? value : [value]).map((v) => label(String(v))).join(', ');

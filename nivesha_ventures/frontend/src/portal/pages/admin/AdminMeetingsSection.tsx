@@ -3,6 +3,7 @@ import { updateAdminAppointmentStatus } from '../../services/adminDashboardApi';
 import type { DiscoveryMeetingRecord } from '../../types/admin';
 import type { AppointmentRequest, VentureDetail } from '../../types/nivesha';
 import { BadgePill, EmptyPanel } from '../dashboard/DashboardShared';
+import { plainStatus } from '../../utils/formatters';
 
 interface AdminMeetingsSectionProps {
   discoveryMeetings: DiscoveryMeetingRecord[];
@@ -78,7 +79,7 @@ export function AdminMeetingsSection({
     try {
       const updated = await updateAdminAppointmentStatus(apptId, status, token);
       onAppointmentUpdated(updated);
-      setFeedback(`Updated facilitation appointment -> ${updated.status}.`);
+      setFeedback(`Meeting updated: ${plainStatus(updated.status).toLowerCase()}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update appointment status.');
     } finally {

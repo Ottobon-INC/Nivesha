@@ -392,7 +392,7 @@ export function extractSupportingDocuments(venture: VentureDetail): Array<{
         name: String(claim.label || claim.claim_key || 'Supporting Record'),
         docType: String(claim.source || 'Evidence Record'),
         dateLabel: String(claim.reporting_period || 'Period not specified'),
-        status: claim.redacted ? 'Post-consent gated' : String(claim.submission_status || 'SUBMITTED'),
+        status: claim.redacted ? 'Shared after approval' : String(claim.submission_status || 'SUBMITTED'),
         url: typeof claim.evidence_ref === 'string' && /^https?:\/\//i.test(claim.evidence_ref) ? claim.evidence_ref : null,
       });
     }

@@ -230,6 +230,12 @@
   line-height: 1.45;
 }
 
+.status-banner--info {
+  background: #f4f1ea;
+  border: 1px solid var(--border-stone);
+  color: var(--ink-navy);
+}
+
 .status-banner--error {
   background: var(--error-bg);
   color: var(--error-red);

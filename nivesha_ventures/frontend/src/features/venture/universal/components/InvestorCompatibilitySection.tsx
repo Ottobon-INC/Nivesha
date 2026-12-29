@@ -10,6 +10,7 @@ interface InvestorCompatibilitySectionProps {
   loadingMatch?: boolean;
   /** Missing papers already listed next to the risks, so they are not repeated here. */
   listedElsewhere?: string[];
+  isPreview?: boolean;
 }
 
 export const InvestorCompatibilitySection: React.FC<InvestorCompatibilitySectionProps> = ({
@@ -17,6 +18,7 @@ export const InvestorCompatibilitySection: React.FC<InvestorCompatibilitySection
   mandate,
   loadingMatch = false,
   listedElsewhere = [],
+  isPreview = false,
 }) => {
   if (section.status === 'not_applicable') return null;
 
@@ -49,10 +51,12 @@ export const InvestorCompatibilitySection: React.FC<InvestorCompatibilitySection
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
                 <span className="nv-zone-kicker" style={{ marginBottom: 0 }}>Fit</span>
               </div>
-              <h2 className="nv-story-h2">Does it fit you?</h2>
+              <h2 className="nv-story-h2">{isPreview ? 'How it fits the investor' : 'Does it fit you?'}</h2>
             </div>
             <p className="nv-story-sub" style={{ margin: 0 }}>
-              Save your investment preferences to see how this venture fits you.
+              {isPreview
+                ? 'Each investor sees here how your venture fits what they are looking for.'
+                : 'Save your investment preferences to see how this venture fits you.'}
             </p>
           </div>
         </div>

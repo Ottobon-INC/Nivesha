@@ -135,7 +135,7 @@ export function AdminCopilotPanel({
       reader.readAsText(file);
     } else {
       setMaterialText(
-        `Uploaded file: ${file.name} (${Math.round(file.size / 1024)} KB). Paste text transcript below or apply /api/admin/copilot/extract for binary parsing.`,
+        `Uploaded file: ${file.name} (${Math.round(file.size / 1024)} KB). This type of file cannot be read yet. Please paste its text here.`,
       );
     }
   };
@@ -159,7 +159,7 @@ export function AdminCopilotPanel({
       const status = (err as { status?: number })?.status;
       if (status === 404 || status === 405 || status === 501) {
         setBackendExtractNotice(
-          'Backend /api/admin/copilot/extract endpoint not yet deployed (404): staged deterministic V2 Q1–Q9 drafts locally for Admin review & PATCH /api/ventures/{id} saving.',
+          'These drafts were made by simple rules in this browser, not by AI. Check each one before you save it.',
         );
       }
     }
@@ -175,7 +175,7 @@ export function AdminCopilotPanel({
       });
       if (session) {
         setExtractStatus(
-          `Staged ${session.extractedFieldCount} field(s) across V2 Questions (${activeTemplate.id} v${activeTemplate.version}) for ${targetVenture.company_name}. Review in Venture Information before saving to DB.`,
+          `${session.extractedFieldCount} draft answer(s) prepared for ${targetVenture.company_name}. Check them in Venture Information, then save.`,
         );
       }
     }
@@ -296,7 +296,7 @@ export function AdminCopilotPanel({
       >
         <div className="nv-copilot-head">
           <div>
-            <strong style={{ fontSize: 14 }}>Admin Copilot (V2)</strong>
+            <strong style={{ fontSize: 14 }}>Admin Copilot</strong>
             <div className="nv-muted" style={{ fontSize: 11 }}>
               9-Question Extraction · Diligence Q&amp;A
             </div>
@@ -321,10 +321,10 @@ export function AdminCopilotPanel({
                 {targetVenture ? targetVenture.company_name : 'Select Venture'}
               </strong>
             </span>
-            <span>{sources.length} src · {drafts.length} draft</span>
+            <span>{sources.length} notes · {drafts.length} drafts</span>
           </div>
           <div className="nv-muted" style={{ fontSize: 11 }}>
-            ID: <code>{targetVenture?.id || '—'}</code> · {targetCategory} · {activeTemplate.id} (v{activeTemplate.version})
+            Questions for: {targetCategory}
           </div>
         </div>
 
@@ -352,7 +352,7 @@ export function AdminCopilotPanel({
         {panelTab === 'extract' ? (
           <div style={{ padding: 12, overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <label className="nv-field">
-              <span>Canonical Venture (by ID)</span>
+              <span>Venture</span>
               <select
                 className="field-input"
                 value={targetVenture?.id || ''}
@@ -386,7 +386,7 @@ export function AdminCopilotPanel({
 
             {templateIndustryMismatch && (
               <div className="status-banner status-banner--error" style={{ fontSize: 12 }}>
-                Template industry ({activeTemplate.applicableIndustry}) does not match venture category ({targetCategory}). Switch to {recommendedTemplate.id} to avoid mis-mapping Q6–Q9.
+                These questions are for {activeTemplate.applicableIndustry}, but this venture is {targetCategory}. Switch to the matching questions first.
               </div>
             )}
 

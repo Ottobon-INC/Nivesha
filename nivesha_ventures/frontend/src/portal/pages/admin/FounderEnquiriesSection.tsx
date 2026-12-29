@@ -84,8 +84,7 @@ export function FounderEnquiriesSection({
           <div>
             <h2 className="nv-section-title" style={{ margin: 0 }}>Founder Enquiries</h2>
             <span className="nv-muted">
-              Basic founder interest form submissions · Local workspace store pending{' '}
-              <code>/api/admin/enquiries</code> backend persistence
+              Saved in this browser only. Your team and other computers cannot see these yet.
             </span>
           </div>
           <button

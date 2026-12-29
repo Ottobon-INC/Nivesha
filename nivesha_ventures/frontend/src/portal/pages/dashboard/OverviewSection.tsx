@@ -8,6 +8,7 @@ import {
   formatDateTime,
   formatINR,
   getPublicationBadge,
+  plainStatus,
 } from '../../utils/formatters';
 import {
   detectVentureCategory,
@@ -135,7 +136,7 @@ export function OverviewSection({
       .map((a) => ({
         id: `u-a-${a.id}`,
         timestamp: a.created_at,
-        label: `Meeting ${a.status.replace(/_/g, ' ').toLowerCase()} · ${a.investor_name || 'Investor'}`,
+        label: `Meeting ${plainStatus(a.status).toLowerCase()} · ${a.investor_name || 'Investor'}`,
         focus: { tab: 'meetings' as const, ventureId: a.venture_id, meetingId: a.id },
       })),
   ]

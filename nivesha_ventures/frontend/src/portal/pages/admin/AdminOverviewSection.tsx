@@ -10,7 +10,7 @@ import type {
   MatchCase,
   VentureDetail,
 } from '../../types/nivesha';
-import { formatDateShort, formatINR } from '../../utils/formatters';
+import { formatDateShort, formatINR, getPublicationBadge } from '../../utils/formatters';
 import { BadgePill, EmptyPanel } from '../dashboard/DashboardShared';
 
 interface AdminOverviewSectionProps {
@@ -183,7 +183,7 @@ export function AdminOverviewSection({
                     <div className="nv-inline-actions">
                       <span className="nv-row-primary">{v.company_name}</span>
                       <BadgePill
-                        label={v.verification_status}
+                        label={getPublicationBadge(v.verification_status).label}
                         tone={v.verification_status === 'PARTIALLY_VERIFIED' ? 'partial' : 'locked'}
                       />
                     </div>
