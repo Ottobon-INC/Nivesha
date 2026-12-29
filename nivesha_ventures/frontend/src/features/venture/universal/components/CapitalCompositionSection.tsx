@@ -201,6 +201,25 @@ export const CapitalCompositionSection: React.FC<CapitalCompositionSectionProps>
                 </div>
               )
             )}
+
+            {data.legacySnapshot && (
+              <div className="nv-univ-card">
+                <div className="nv-univ-card-title">
+                  <span>{data.legacySnapshot.label}</span>
+                  <span className="nv-status-pill neutral">Unstructured Summary</span>
+                </div>
+                <div className="nv-univ-kv-list">
+                  {data.legacySnapshot.items.map((it) => (
+                    <div key={it.label} className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">{it.label}</span>
+                      <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
+                        {it.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

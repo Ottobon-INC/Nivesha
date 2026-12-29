@@ -10,7 +10,26 @@ import {
 
 export { buildOfflinePreviewProjection, type FounderPreviewMode };
 
-const API_BASE = 'http://localhost:8000/api';
+const DEFAULT_DEV_API_BASE = 'http://localhost:8000/api';
+
+function readEnvFlag(key: string): string | undefined {
+  const metaEnv =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      : undefined;
+  if (metaEnv && key in metaEnv) return metaEnv[key];
+  const procEnv = (
+    globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }
+  ).process?.env;
+  return procEnv?.[key];
+}
+
+export function resolveFounderApiBase(rawBase?: string): string {
+  const candidate = (rawBase ?? readEnvFlag('VITE_API_BASE_URL') ?? '').trim().replace(/\/+$/, '');
+  return candidate || DEFAULT_DEV_API_BASE;
+}
+
+const API_BASE = resolveFounderApiBase();
 
 async function authorizedJsonRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = Api.getToken();
