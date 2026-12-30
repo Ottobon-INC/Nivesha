@@ -174,7 +174,7 @@ export function InvestorConversationsSection({
             <div className="nv-chat-messages">
               {loadingThread ? (
                 <p className="nv-muted">Loading messages...</p>
-              ) : messages.length === 0 ? (
+              ) : messages.length === 0 && threadError ? null : messages.length === 0 ? (
                 <p className="nv-muted">No messages exchanged yet. Send an introductory message below.</p>
               ) : (
                 messages.map((msg) => {

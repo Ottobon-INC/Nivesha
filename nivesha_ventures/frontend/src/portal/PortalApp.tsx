@@ -103,6 +103,7 @@ export function PortalApp() {
       accessToken: result.accessToken,
       authMode: result.authMode,
       expiresAt: result.expiresAt,
+      sessionId: result.sessionId,
     });
     setRoute(`${role}-dashboard`);
     window.history.pushState({}, '', `/${role}/dashboard`);

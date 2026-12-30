@@ -63,6 +63,8 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_at: int  # Unix seconds when access_token stops working
+    # Not a secret: tells /auth/refresh and /auth/logout which sign-in they are for (X-Session-Id header)
+    session_id: Optional[str] = None
     user: UserResponse
 
 

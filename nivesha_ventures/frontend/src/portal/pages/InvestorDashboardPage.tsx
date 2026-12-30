@@ -128,14 +128,17 @@ function writeVentureParamToLocation(ventureId: string | null) {
 }
 
 /** What each section cannot be shown without. */
+/** Everything a section shows. If one part failed, the section says so instead of showing it as empty. */
 const SECTION_NEEDS: Partial<Record<InvestorNavKey, string[]>> = {
   overview: ['ventures', 'matches', 'recommendedMatches', 'connections', 'appointments'],
   preferences: ['mandate'],
-  explore: ['ventures'],
-  interests: ['connections'],
-  conversations: ['connections'],
-  meetings: ['appointments'],
+  explore: ['ventures', 'matches', 'recommendedMatches', 'connections'],
+  interests: ['connections', 'ventures'],
+  conversations: ['connections', 'ventures'],
+  meetings: ['appointments', 'matches', 'ventures', 'connections'],
 };
+
+const MATCH_PARTS = ['matches', 'recommendedMatches'];
 
 export function InvestorDashboardPage({
   investorUser,
@@ -215,9 +218,15 @@ export function InvestorDashboardPage({
         fetchRecommendedVentures(accessToken),
         fetchInvestorMatches(accessToken),
       ]);
-      setSnapshot((prev) => ({ ...prev, recommendedMatches: recommended, matches }));
+      setSnapshot((prev) => ({
+        ...prev,
+        recommendedMatches: recommended,
+        matches,
+        failedParts: prev.failedParts.filter((part) => !MATCH_PARTS.includes(part)),
+      }));
     } catch {
-      // Keep updated mandate even if secondary refresh lags
+      // The preferences are saved, but the matches on screen belong to the old ones: ask for a reload instead
+      setSnapshot((prev) => ({ ...prev, failedParts: [...new Set([...prev.failedParts, ...MATCH_PARTS])] }));
     }
   };
 
@@ -548,7 +557,9 @@ export function InvestorDashboardPage({
               <div className="nv-kv-row">
                 <dt className="nv-kv-term">Firm</dt>
                 <dd className="nv-kv-desc">
-                  {snapshot.mandate?.firm_name || investorUser.firm_or_company || 'Not specified'}
+                  {snapshot.mandate?.firm_name ||
+                    investorUser.firm_or_company ||
+                    (snapshot.failedParts.includes('mandate') ? 'Could not be loaded' : 'Not specified')}
                 </dd>
               </div>
             </dl>

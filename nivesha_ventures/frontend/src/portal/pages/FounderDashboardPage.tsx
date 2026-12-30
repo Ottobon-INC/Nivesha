@@ -31,9 +31,10 @@ const SIDEBAR_ITEMS: Array<{ key: DashboardNavKey; label: string }> = [
 ];
 
 /** What each section cannot be shown without. */
+/** Everything a section shows. If one part failed, the section says so instead of showing it as empty. */
 const SECTION_NEEDS: Partial<Record<DashboardNavKey, string[]>> = {
   overview: ['ventures', 'connections', 'unreadMessages', 'appointments'],
-  'my-venture': ['ventures'],
+  'my-venture': ['ventures', 'founderProfile'],
   'investor-preview': ['ventures'],
   'investor-interest': ['connections'],
   conversations: ['connections'],
@@ -152,6 +153,7 @@ export function FounderDashboardPage({
     );
   }
 
+  const profileFallback = snapshot.failedParts.includes('founderProfile') ? 'Could not be loaded' : 'Not yet recorded';
   const unreadCount = snapshot.unreadMessages.length;
   const pendingInterestCount = snapshot.connections.filter(
     (c) => c.status === 'REQUESTED' && !c.founder_consent,
@@ -464,7 +466,7 @@ export function FounderDashboardPage({
               <div className="nv-kv-row">
                 <dt className="nv-kv-term">Industry Experience</dt>
                 <dd className="nv-kv-desc">
-                  {snapshot.founderProfile?.experience_years || 'Not yet recorded'}
+                  {snapshot.founderProfile?.experience_years || profileFallback}
                 </dd>
               </div>
               <div className="nv-kv-row">
@@ -472,7 +474,7 @@ export function FounderDashboardPage({
                 <dd className="nv-kv-desc">
                   {snapshot.founderProfile?.core_expertise?.length
                     ? snapshot.founderProfile.core_expertise.join(', ')
-                    : 'Not yet recorded'}
+                    : profileFallback}
                 </dd>
               </div>
             </dl>

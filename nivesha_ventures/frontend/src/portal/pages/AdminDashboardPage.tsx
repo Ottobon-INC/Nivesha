@@ -60,14 +60,16 @@ const SIDEBAR_ITEMS: Array<{ key: AdminNavKey; label: string; subtitle: string }
 ];
 
 /** What each section cannot be shown without. */
+/** Everything a section shows. If one part failed, the section says so instead of showing it as empty. */
 const SECTION_NEEDS: Record<string, string[] | undefined> = {
   overview: ['ventures', 'matches', 'connections', 'appointments'],
   'investor-enquiries': ['mandates'],
-  ventures: ['ventures'],
+  ventures: ['ventures', 'matches', 'connections', 'appointments'],
   templates: ['ventures'],
   'review-publish': ['ventures'],
-  connections: ['connections', 'matches'],
-  meetings: ['appointments'],
+  connections: ['connections', 'matches', 'ventures', 'mandates'],
+  meetings: ['appointments', 'ventures'],
+  'founder-enquiries': ['ventures'],
 };
 
 export function AdminDashboardPage({

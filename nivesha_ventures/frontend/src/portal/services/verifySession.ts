@@ -17,18 +17,25 @@ Object.assign(globalThis, { window: fakeWindow });
 
 const now = () => Math.floor(Date.now() / 1000);
 const reply = (status: number, body: unknown = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const user = (id: string) => ({ id, email: `${id}@example.in`, full_name: id, role: 'FOUNDER' as const });
 
 let calls: string[] = [];
+let refreshedFor: string[] = [];
 let validToken = '';
 let refresh: () => Response | Promise<Response> = () => reply(401);
 
 globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   const url = String(input);
+  const sessionId = new Headers(init?.headers).get('X-Session-Id') ?? '';
   if (url === '/api/auth/refresh') {
     calls.push('refresh');
+    refreshedFor.push(sessionId);
     return refresh();
+  }
+  if (url === '/api/auth/logout') {
+    calls.push(`logout ${sessionId}`);
+    return reply(204, null);
   }
   const token = new Headers(init?.headers).get('Authorization')?.replace('Bearer ', '');
   calls.push(`${init?.method ?? 'GET'} ${url} ${token}`);
@@ -121,6 +128,109 @@ async function main() {
   );
   check(notResent && calls.filter((c) => c.startsWith('POST')).length === 1, 'a save must not be repeated');
   check(s.loadStoredSession()?.accessToken === 'new-3' && ended === 0, 'the session must still be renewed');
+
+  // ── Someone signs out or in while requests are still running ──────────────
+
+  /** Answers the first request only when told to, so the session can change in between. */
+  const paused = () => {
+    let release!: (res: Response) => void;
+    const answer = new Promise<Response>((resolve) => (release = resolve));
+    return { answer, release };
+  };
+  const realFetch = globalThis.fetch;
+  const signInAs = (id: string) =>
+    s.persistSession(
+      { user: user(id), accessToken: `${id}-token`, authMode: 'backend', expiresAt: now() + 3600, sessionId: `${id}-session` },
+      false,
+    );
+  const untouched = (id: string, what: string) => {
+    check(s.loadStoredSession()?.accessToken === `${id}-token` && ended === 0, `${what}: the new session must stay as it is`);
+    check(!calls.some((c) => c.includes(`${id}-token`)), `${what}: the new token must not be used`);
+  };
+
+  for (const next of ['b', 'a']) {
+    // 1. The old request is answered 401 after the next sign-in
+    start({ sessionId: 'old-session' });
+    const first = paused();
+    globalThis.fetch = ((input: unknown, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${String(input)}`);
+      return first.answer;
+    }) as typeof fetch;
+    const waiting = failure(s.authorizedJson('/api/slow', 'old', { method: 'POST' }));
+    globalThis.fetch = realFetch;
+    signInAs(next);
+    first.release(reply(401));
+    check((await waiting)?.status === 401 && !calls.includes('refresh'), 'an old request must not renew the new session');
+    check(calls.filter((c) => c.includes('/api/slow')).length === 1, 'an old request must not be sent again');
+    untouched(next, 'late 401');
+
+    // 2. The old renewal finishes after the next sign-in
+    start({ sessionId: 'old-session' });
+    validToken = 'nothing';
+    const renewal = paused();
+    refresh = () => renewal.answer;
+    const renewing = failure(s.authorizedJson('/api/x', 'old'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    signInAs(next);
+    renewal.release(reply(200, { access_token: 'late', expires_at: now() + 3600, user: user('a'), session_id: 'old-session' }));
+    check((await renewing)?.status === 401, 'a request from before must stop');
+    untouched(next, 'late renewal');
+
+    // 3. ...and when that renewal was refused
+    start({ sessionId: 'old-session' });
+    const refused = paused();
+    refresh = () => refused.answer;
+    const refusing = failure(s.authorizedJson('/api/x', 'old'));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    signInAs(next);
+    refused.release(reply(401));
+    await refusing;
+    untouched(next, 'late refusal');
+
+    // 4. A page that is still open from before starts a new request
+    calls = [];
+    check((await failure(s.authorizedJson('/api/x', 'old')))?.status === 401 && calls.length === 0, 'an old page must not send anything');
+  }
+
+  // The new sign-in does not wait for, or inherit, the old renewal
+  start({ sessionId: 'old-session' });
+  const stuck = paused();
+  refresh = () => stuck.answer;
+  const abandoned = failure(s.authorizedJson('/api/x', 'old'));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  s.persistSession({ user: user('b'), accessToken: 'b1', authMode: 'backend', expiresAt: now() + 10, sessionId: 'b-session' }, false);
+  refreshedFor = [];
+  refresh = renewTo('b2', 'b');
+  await s.authorizedJson('/api/x', 'b1');
+  check(refreshedFor.join() === 'b-session' && s.loadStoredSession()?.accessToken === 'b2', 'the new session must renew itself');
+  stuck.release(reply(401));
+  await abandoned;
+
+  // Signing out ends exactly this sign-in, and a renewal still on its way cannot bring it back
+  start({ sessionId: 'mine' });
+  s.signOut();
+  check(calls.join() === 'logout mine' && s.loadStoredSession() === null, 'signing out must name its own session');
+  start({ sessionId: 'mine' });
+  const slow = paused();
+  refresh = () => slow.answer;
+  const pending = failure(s.authorizedJson('/api/x', 'old'));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  s.signOut();
+  signInAs('b');
+  check(!calls.some((c) => c.startsWith('logout')), 'the logout must wait for the renewal');
+  slow.release(reply(200, { access_token: 'late', expires_at: now() + 3600, user: user('a'), session_id: 'mine' }));
+  await pending;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  check(calls.includes('logout mine') && ended === 0, 'the renewed session must be ended as well');
+  untouched('b', 'sign out, then sign in');
+
+  // Another tab signed the same person in again: signing out here leaves that sign-in alone
+  s.persistSession({ user: user('a'), accessToken: 'one', authMode: 'backend', sessionId: 'one' }, true);
+  fakeWindow.localStorage.setItem('nv_login_ws_token', 'two');
+  fakeWindow.localStorage.setItem('nv_login_ws_session', 'two');
+  s.signOut();
+  check(fakeWindow.localStorage.getItem('nv_login_ws_token') === 'two', "another tab's sign-in must be kept");
+  fakeWindow.localStorage.removeItem('nv_login_ws_token');
 
   // A failed part is reported, never shown as an empty list
   const parts = await s.loadParts<{ a: number[]; b: number[] }>({

@@ -11,15 +11,18 @@ export function FounderClarificationsSection({ token }: { token: string }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
+    setFailed(false);
     try {
       const [c, p] = await Promise.all([fetchFounderClarifications(token), fetchFounderApprovedProfile(token)]);
       setVentures(c.ventures);
       setApproved(p.ventures.flatMap((v) => v.approved));
     } catch (err) {
-      setVentures([]);
-      setMessage(err instanceof AgentApiError && err.unavailable ? 'Clarification requests are not available right now.' : err instanceof Error ? err.message : 'Unable to load clarification requests.');
+      // A failure must never look like "no questions"
+      setFailed(true);
+      setMessage(err instanceof Error && !(err instanceof AgentApiError && err.unavailable) ? err.message : null);
     }
   }, [token]);
   useEffect(() => {
@@ -47,19 +50,24 @@ export function FounderClarificationsSection({ token }: { token: string }) {
   return (
     <section className="nv-surface" aria-label="Clarification requests">
       <div className="nv-surface-head">
-        <h3 className="nv-section-title" style={{ margin: 0 }}>Clarification requests from the Ottobon team</h3>
+        <h3 className="nv-section-title" style={{ margin: 0 }}>Questions from our team</h3>
       </div>
       {message && <p className="nv-muted" role="status">{message}</p>}
-      {ventures === null ? <p className="nv-muted">Loading…</p> : (
+      {failed ? (
+        <div className="nv-inline-actions" role="alert">
+          <span className="nv-muted">We could not load the questions from our team right now.</span>
+          <button type="button" className="nv-btn-secondary" onClick={() => void load()}>Try again</button>
+        </div>
+      ) : ventures === null ? <p className="nv-muted">Loading…</p> : (
         <div className="nv-stack">
-          <h4>Pending ({pending.length})</h4>
+          <h4>Waiting for you ({pending.length})</h4>
           {pending.length === 0 && <p className="nv-muted">There are no questions waiting for you.</p>}
           {pending.map((c) => (
             <div key={c.id} className="nv-stack">
               <div><strong>Question:</strong> {c.question}</div>
               <textarea className="field-input" rows={3} maxLength={5000} aria-label="Your response" value={drafts[c.id] ?? ''} onChange={(e) => setDrafts({ ...drafts, [c.id]: e.target.value })} />
               <div className="nv-inline-actions">
-                <button type="button" className="nv-btn-primary" disabled={busy || !(drafts[c.id] ?? '').trim()} onClick={() => submit(c.id)}>Submit response</button>
+                <button type="button" className="nv-btn-primary" disabled={busy || !(drafts[c.id] ?? '').trim()} onClick={() => submit(c.id)}>Send answer</button>
               </div>
             </div>
           ))}

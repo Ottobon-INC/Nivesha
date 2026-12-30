@@ -5,7 +5,7 @@ import {
   PORTAL_TO_BACKEND_ROLE,
 } from '../data/demoAccounts';
 import type { LoginRole } from '../pages/RoleLoginPage';
-import { persistSession, toSession } from './session';
+import { endOnServer, persistSession, toSession } from './session';
 import type { LoginResult, TokenReply } from './session';
 
 export { clearStoredSession, loadStoredSession, signOut } from './session';
@@ -85,7 +85,7 @@ export async function loginWithNiveshaAuth(params: {
 
     if (data.user.role !== expectedBackendRole) {
       // The server has already started a session for this account: end it, because it is not used here
-      void fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+      endOnServer(data.session_id);
       throw new Error(
         `This account has role ${data.user.role}, which cannot sign in through the ${params.portalRole.toUpperCase()} portal.`,
       );
