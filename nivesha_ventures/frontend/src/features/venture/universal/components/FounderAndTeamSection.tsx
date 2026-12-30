@@ -20,7 +20,6 @@ export const FounderAndTeamSection: React.FC<FounderAndTeamSectionProps> = ({
     <section id="sec-team" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Founder and team"
           title={data.founderName}
           subtitle={
             data.founderIdentityWithheld

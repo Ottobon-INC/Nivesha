@@ -23,8 +23,10 @@ export const SharedDocumentsSection: React.FC<SharedDocumentsSectionProps> = ({
   return (
     <section id="sec-documents" className="nv-story-band">
       <div className="nv-univ-wrap">
-        <span className="nv-zone-kicker">Shared by the founder</span>
-        <h2 className="nv-story-h2">Documents</h2>
+        <div className="nv-univ-section-head">
+          <h2 className="nv-story-h2">Documents</h2>
+          <p className="nv-story-sub">Shared by the founder</p>
+        </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '12px' }}>
           {links.map((item) =>
             isPreviewMode ? (

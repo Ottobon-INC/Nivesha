@@ -21,7 +21,6 @@ export const BusinessReadinessSection: React.FC<BusinessReadinessSectionProps> =
     <section id="sec-readiness" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Readiness"
           title="Permits and steps so far"
           subtitle="Reported by the founder. This is separate from our team's checks."
           status={status}

@@ -83,7 +83,6 @@ export const BusinessPerformanceSection: React.FC<BusinessPerformanceSectionProp
     <section id="sec-performance" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Business numbers"
           title="Results so far"
           subtitle="Past results reported by the founder, and what they mean."
           status={status}

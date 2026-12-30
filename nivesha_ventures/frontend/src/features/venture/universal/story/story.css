@@ -1,0 +1,250 @@
+/*
+ * The venture page as a story.
+ * One colour, one meaning: saffron is the investor's money. Stripes mean "not confirmed yet". Green is only for finished checks.
+ */
+@import '@fontsource/newsreader/400.css';
+@import '@fontsource/newsreader/500.css';
+@import '@fontsource-variable/geist/wght.css';
+
+.nvs-page {
+  --nvs-ink: #101923;
+  --nvs-quiet: #55606e;
+  --nvs-rule: #d4d9df;
+  --nvs-mid: #8794a3;
+  --nvs-investor: #e8a33d;
+  --nvs-green: #1f7a55;
+  --nvs-red: #b3261e;
+  --nvs-hatch: repeating-linear-gradient(135deg, var(--nvs-investor) 0 3px, transparent 3px 8px);
+  --nvs-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Geist Variable', -apple-system, 'Segoe UI', sans-serif;
+  --text-main: var(--nvs-ink);
+  --text-muted: var(--nvs-quiet);
+  --text-subtle: var(--nvs-quiet);
+  container-type: inline-size;
+  background: #fff;
+  color: var(--nvs-ink);
+  font-size: 16px;
+  line-height: 1.55;
+}
+.nvs-page button, .nvs-page textarea { font-family: inherit; }
+.nvs-page .nvs-wrap, .nvs-page .nv-univ-wrap { max-width: 1240px; margin: 0 auto; padding: 0 40px; }
+.nvs-page h1, .nvs-page h2, .nvs-page h3 { margin: 0; text-wrap: balance; }
+.nvs-page p { margin: 0; }
+
+/* Opening */
+.nvs-hero { padding: 48px 0 44px; }
+.nvs-hero-top { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 32px 56px; align-items: end; }
+.nvs-page .nvs-hero h1 { font: 500 clamp(48px, 8.4cqi, 108px) / 0.94 var(--nvs-serif); letter-spacing: -0.035em; }
+.nvs-by { font: 400 22px/1.3 var(--nvs-serif); color: var(--nvs-quiet); margin-top: 14px !important; }
+.nvs-hero-facts { display: grid; gap: 6px; font-size: 15px; color: var(--nvs-quiet); }
+.nvs-page .nvs-ask { font-size: 21px; line-height: 1.35; color: var(--nvs-ink); }
+.nvs-money { box-shadow: inset 0 -0.42em 0 color-mix(in srgb, var(--nvs-investor) 55%, transparent); }
+.nvs-page .nvs-lead p, .nvs-page .nvs-prose p, .nvs-page .nvs-quote p, .nvs-page p.nvs-prose { color: var(--nvs-ink); }
+.nvs-lead { margin: 32px 0 36px; max-width: 34em; font: 400 25px/1.42 var(--nvs-serif); }
+.nvs-lead b, .nvs-prose b, .nvs-quote b { font-weight: 600; font-variant-numeric: lining-nums; }
+.nvs-link { padding: 0; border: 0; background: none; color: var(--nvs-ink); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* Words that explain themselves */
+.nvs-word { padding: 0; border: 0; background: none; color: inherit; font: inherit !important; line-height: inherit; cursor: help; text-decoration: underline dotted 1.5px var(--nvs-mid); text-underline-offset: 4px; }
+.nvs-word[aria-expanded='true'] { background: var(--nvs-ink); color: #fff; text-decoration: none; box-shadow: 0 0 0 3px var(--nvs-ink); }
+.nvs-meaning p { margin-top: 12px; padding-left: 14px; border-left: 3px solid var(--nvs-ink); font: 400 16px/1.5 var(--font-sans); max-width: 60ch; }
+
+/* Drawings */
+.nvs-figure { margin: 28px 0 0; }
+.nvs-figure svg { display: block; width: 100%; height: auto; overflow: visible; }
+.nvs-figure figcaption { margin-top: 18px; font-size: 15px; color: var(--nvs-quiet); }
+.nvs-figure figcaption strong { display: block; color: var(--nvs-ink); font: 500 22px/1.3 var(--nvs-serif); }
+.nvs-figure figcaption p { margin-top: 6px; max-width: 68ch; }
+.nvs-scene [data-g] { transition: opacity 0.2s; }
+.nvs-investor { fill: var(--nvs-investor); }
+.nvs-ink { fill: var(--nvs-ink); }
+.nvs-mid { fill: var(--nvs-mid); }
+.nvs-open { fill: #fff; stroke: var(--nvs-mid); stroke-width: 1.5; }
+.nvs-hatch { fill: url(#nvs-stripes); stroke: var(--nvs-investor); }
+.nvs-road { stroke: var(--nvs-mid); stroke-width: 2; stroke-dasharray: 14 12; }
+.nvs-hole { fill: #fff; }
+.nvs-frame { fill: #3a4654; }
+.nvs-pillow { fill: #fff; }
+.nvs-line { fill: none; stroke: var(--nvs-ink); stroke-width: 5; stroke-linejoin: round; stroke-linecap: round; }
+.nvs-shoe { fill: #fff; }
+.nvs-sole { fill: #e9edf1; }
+.nvs-floor { fill: #f3f5f7; }
+.nvs-wall { fill: none; stroke: var(--nvs-ink); stroke-width: 6; }
+.nvs-door { stroke-width: 1.5; }
+.nvs-room { fill: var(--nvs-ink); font-family: var(--font-sans); }
+.nvs-reach { fill: #f3f5f7; }
+.nvs-planned { fill: none; stroke: var(--nvs-ink); stroke-width: 2; stroke-dasharray: 7 6; }
+.nvs-chair { fill: var(--nvs-investor); fill-opacity: 0.35; stroke: var(--nvs-investor); stroke-width: 2; stroke-dasharray: 3 3; }
+.nvs-base { stroke: var(--nvs-ink); stroke-width: 1.5; }
+
+.nvs-key { display: flex; flex-wrap: wrap; gap: 4px 26px; margin: 10px 0 0; padding: 0; list-style: none; }
+.nvs-key button, .nvs-key span { display: flex; align-items: center; gap: 9px; padding: 5px 0; border: 0; background: none; color: var(--nvs-ink); font-size: 15px; text-align: left; }
+.nvs-key button { cursor: pointer; }
+.nvs-key button:hover, .nvs-key button[aria-pressed='true'] { text-decoration: underline; text-underline-offset: 4px; }
+.nvs-swatch { flex: none; width: 16px; height: 16px; border: 1.5px solid transparent; }
+.nvs-swatch-investor { background: var(--nvs-investor); }
+.nvs-swatch-ink { background: var(--nvs-ink); }
+.nvs-swatch-mid { background: var(--nvs-mid); }
+.nvs-swatch-open { border-color: var(--nvs-mid); }
+.nvs-swatch-unsure { background: var(--nvs-hatch); border-color: var(--nvs-investor); }
+.nvs-units { display: inline-flex; align-items: center; margin-top: 14px; border: 1.5px solid var(--nvs-ink); color: var(--nvs-ink); }
+.nvs-units button { width: 46px; height: 46px; border: 0; background: none; color: inherit; font-size: 22px; cursor: pointer; }
+.nvs-units button:disabled { opacity: 0.3; cursor: default; }
+.nvs-units output { min-width: 240px; padding: 0 12px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* One grid for the whole page: the question on the left, the answer on the right */
+.nvs-chapter, .nvs-page .nv-story-band { padding: 38px 0; background: none; border: 0; box-shadow: none; }
+.nvs-page .nvs-chapter > .nvs-wrap, .nvs-page .nv-story-band > .nv-univ-wrap { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 0 56px; }
+.nvs-page .nv-story-band > .nv-univ-wrap > * { grid-column: 2; min-width: 0; }
+.nvs-page .nv-story-band > .nv-univ-wrap > .nv-univ-section-head { display: block; grid-column: 1; grid-row: 1 / span 30; margin: 0; }
+.nvs-page .nvs-chapter h2, .nvs-page .nv-story-h2 { font: 500 34px/1.12 var(--nvs-serif); letter-spacing: -0.018em; color: var(--nvs-ink); }
+.nvs-page .nv-story-sub { margin-top: 10px; font-size: 15px; line-height: 1.5; color: var(--nvs-quiet); }
+.nvs-page .nv-univ-head-badges { margin-top: 12px; }
+.nvs-prose { max-width: 36em; font: 400 21px/1.5 var(--nvs-serif); }
+.nvs-page h3, .nvs-page .nv-univ-card-title, .nvs-page .nv-risk-title { font: 600 16px/1.4 var(--font-sans); color: var(--nvs-ink); letter-spacing: 0; text-transform: none; }
+.nvs-quote { margin-top: 34px; max-width: 62ch; }
+.nvs-quote h3 { margin-bottom: 6px; }
+.nvs-warning { margin-top: 24px !important; padding-left: 14px; border-left: 3px solid var(--nvs-red); max-width: 62ch; }
+
+.nvs-progress { display: grid; grid-template-columns: repeat(20, 1fr); gap: 4px; }
+.nvs-progress i { height: 44px; border: 1.5px solid var(--nvs-mid); background: linear-gradient(90deg, var(--nvs-ink) calc(var(--part) * 100%), transparent 0); }
+.nvs-photos > div { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 6px; }
+.nvs-photos img { width: 100%; height: 340px; object-fit: cover; }
+
+.nvs-spend { display: flex; gap: 5px; }
+.nvs-spend > div { flex-basis: 0; min-width: 104px; }
+.nvs-spend-block { display: block; height: 128px; margin-bottom: 14px; background: var(--nvs-investor); }
+.nvs-spend strong { display: block; font: 500 24px/1.2 var(--nvs-serif); }
+.nvs-spend span:last-child { display: block; margin-top: 4px; padding-right: 12px; font-size: 15px; line-height: 1.4; color: var(--nvs-quiet); }
+
+.nvs-order { display: grid; gap: 0; margin: 28px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.nvs-order li { counter-increment: step; display: flex; align-items: center; gap: 18px; min-height: 66px; padding: 10px 20px; border: 1.5px solid var(--nvs-ink); border-bottom: 0; font-size: 18px; }
+.nvs-order li:last-child { border-bottom: 1.5px solid var(--nvs-ink); }
+.nvs-order li::before { content: counter(step); font: 500 30px/1 var(--nvs-serif); min-width: 22px; }
+.nvs-order li:nth-child(2) { margin-left: 7%; } .nvs-order li:nth-child(3) { margin-left: 14%; } .nvs-order li:nth-child(n + 4) { margin-left: 21%; }
+.nvs-order li.is-investor { background: var(--nvs-investor); font-weight: 600; }
+
+.nvs-hundred { display: grid; grid-template-columns: repeat(20, 1fr); gap: 5px; max-width: 760px; }
+.nvs-hundred i { position: relative; aspect-ratio: 1; border: 1.5px solid var(--nvs-mid); overflow: hidden; }
+.nvs-hundred i::before, .nvs-hundred i::after { content: ''; position: absolute; inset: 0; }
+.nvs-hundred i::before { width: calc(var(--maybe) * 100%); background: var(--nvs-hatch), #fff; }
+.nvs-hundred i::after { width: calc(var(--sure) * 100%); background: var(--nvs-investor); }
+
+.nvs-security > div { margin-bottom: 18px; }
+.nvs-security > div span { display: block; height: 56px; margin-bottom: 6px; }
+.nvs-bar-investor { background: var(--nvs-investor); }
+.nvs-bar-security { border: 2px solid var(--nvs-ink); }
+.nvs-security strong { font-weight: 600; }
+.nvs-page .nvs-security { margin-top: 0; }
+
+.nvs-checks { display: flex; gap: 5px; margin: 6px 0 24px; }
+.nvs-checks i { flex: 1; height: 44px; border: 1.5px solid var(--nvs-mid); }
+.nvs-checks .verified { background: var(--nvs-green); border-color: var(--nvs-green); }
+.nvs-checks .partial { background: linear-gradient(90deg, var(--nvs-green) 50%, transparent 0); border-color: var(--nvs-green); }
+.nvs-checks .risk { background: var(--nvs-red); border-color: var(--nvs-red); }
+
+/* The parts that stay as text and tables, without boxes inside boxes */
+.nvs-page .nv-univ-card, .nvs-page .nv-univ-card.mist, .nvs-page .nv-univ-summary-cell, .nvs-page .nv-univ-benefit-card, .nvs-page .nv-composer-card,
+.nvs-page .nv-risk-alert-panel, .nvs-page .nv-to-come, .nvs-page .nv-z4-evidence-list, .nvs-page .nv-univ-disabled-box, .nvs-page .nv-univ-state-card {
+  padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--nvs-ink);
+}
+.nvs-page .nv-status-pill, .nvs-page .nv-prov-badge { padding: 0 !important; border: 0 !important; border-radius: 0; background: none !important; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.nvs-page .nv-prov-badge { color: var(--nvs-quiet) !important; font-weight: 400; }
+.nvs-page .nv-status-pill.verified { color: var(--nvs-green) !important; }
+.nvs-page .nv-status-pill.neutral { color: var(--nvs-quiet) !important; }
+.nvs-page .nv-status-pill.partial { color: #8a5a00 !important; }
+.nvs-page .nv-status-pill.risk { color: var(--nvs-red) !important; }
+.nvs-page .nv-univ-kv-row, .nvs-page .nv-offer-row, .nvs-page .nv-z4-ev-item { border: 0; border-top: 1px solid var(--nvs-rule); padding: 12px 0; font-size: 16px; }
+.nvs-page .nv-univ-kv-row, .nvs-page .nv-offer-row { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 24px; }
+.nvs-page .nv-offer-row > span, .nvs-page .nv-univ-kv-label, .nvs-page .nv-univ-kv-val { font-size: 15.5px !important; text-align: left !important; max-width: 68ch; }
+.nvs-page .nv-offer-row > span:first-child, .nvs-page .nv-univ-kv-label { color: var(--nvs-quiet); }
+.nvs-page .nv-offer-row > span:last-child, .nvs-page .nv-univ-kv-val { color: var(--nvs-ink); font-weight: 400 !important; }
+.nvs-page .nv-offer { margin-top: 20px; }
+.nvs-page .nv-offer summary { padding: 10px 0; font-size: 16px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.nvs-page .nv-univ-kv-val { justify-self: start; }
+.nvs-page .nv-film-accordion { border: 0; border-top: 1px solid var(--nvs-rule); border-radius: 0; background: none; }
+.nvs-page .nv-film-accordion summary { padding: 14px 0; }
+.nvs-page .nv-univ-mymoney-disclaimer { margin-top: 24px; padding: 0; border: 0; background: none; color: var(--nvs-quiet); font-size: 15px; max-width: 68ch; }
+.nvs-page .nv-univ-summary-grid { gap: 20px 40px; }
+.nvs-page .nv-tk-out-lbl { font-size: 15px; color: var(--nvs-quiet); text-transform: none; letter-spacing: 0; }
+.nvs-page .nv-tk-out-val { color: var(--nvs-ink); font: 500 22px/1.3 var(--nvs-serif) !important; }
+.nvs-page .nv-tk-out-sub { color: var(--nvs-quiet); font-size: 15px; }
+.nvs-page .nv-univ-benefits-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 22px 32px; }
+.nvs-page .nv-univ-benefit-card { font-size: 15px; color: var(--nvs-quiet); }
+.nvs-page .nv-univ-benefit-card strong { color: var(--nvs-ink); font-size: 16px; }
+.nvs-page .nv-tk-btn { border: 1.5px solid var(--nvs-ink); border-radius: 0; background: #fff; color: var(--nvs-ink); }
+.nvs-page .nv-tk-btn span { color: inherit; font-size: 14px; }
+.nvs-page .nv-tk-btn.active { background: var(--nvs-investor); border-color: var(--nvs-ink); }
+.nvs-page .nv-univ-range-slider { accent-color: var(--nvs-investor); }
+
+.nvs-page .nv-fit-split { display: contents; }
+.nvs-page .nv-band-fit > .nv-univ-wrap > .nv-fit-split > :first-child { grid-column: 1; }
+.nvs-page .nv-band-fit .nv-status-pill { display: inline-block; margin-top: 10px; font-size: 16px; }
+.nvs-page .nv-fit-checklist { display: block; }
+.nvs-page .nv-fit-row { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 24px; padding: 12px 0; border: 0; border-top: 1px solid var(--nvs-rule); font-size: 16px; }
+.nvs-page .nv-fit-row strong { margin: 0; }
+.nvs-page .nv-fit-row:not(.warn, .danger) strong { color: var(--nvs-green); }
+.nvs-page .nv-fit-row span { color: var(--nvs-ink); font-size: 16px; }
+
+.nvs-page .nv-ev-risk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 48px; margin-top: 40px; }
+.nvs-page .nv-risk-bullets { margin: 10px 0 0; padding: 0; list-style: none; }
+.nvs-page .nv-risk-bullets li { padding: 10px 0; border-top: 1px solid var(--nvs-rule); font-size: 16px; line-height: 1.5; color: var(--nvs-ink); }
+.nvs-page .nv-risk-bullets li::before { content: none; }
+.nvs-page .nv-risk-alert-panel .nv-risk-title { color: var(--nvs-red); }
+
+.nvs-page #sec-evidence .nv-univ-wrap { display: block; }
+.nvs-page #sec-evidence h2 { font-size: 34px; }
+.nvs-page .nv-evidence-toggle-btn { font-size: 16px; padding: 0; }
+.nvs-page .nv-ev-dot { display: none; }
+.nvs-page .nv-z4-ev-detail { background: none; border: 0; padding: 8px 0 0; font-size: 15px; }
+.nvs-page .nv-filter-chip, .nvs-page .nv-z4-concern-chip, .nvs-page .nv-film-choice-chip { border: 1px solid var(--nvs-mid); border-radius: 0; background: #fff; color: var(--nvs-ink); font-size: 14px; }
+.nvs-page .nv-filter-chip.active, .nvs-page .nv-z4-concern-chip.active, .nvs-page .nv-film-choice-chip.active { border-color: var(--nvs-ink); background: var(--nvs-ink); color: #fff; }
+.nvs-page .nv-z4-concern-chip.active strong, .nvs-page .nv-z4-concern-chip.active span { color: #fff; }
+.nvs-page .nv-z4-selected-q { background: none; border: 0; border-left: 3px solid var(--nvs-ink); border-radius: 0; padding: 2px 0 2px 14px; font-size: 16px; color: var(--nvs-ink); }
+.nvs-page .nv-z4-selected-q span { color: var(--nvs-quiet); }
+.nvs-page .nv-composer-textarea { border: 1.5px solid var(--nvs-ink); border-radius: 0; font-size: 16px; }
+.nvs-page .nv-pdp-blue-btn { border-radius: 0; background: var(--nvs-ink); box-shadow: none; font-size: 16px; }
+.nvs-page .nv-pdp-secondary-btn { border: 1.5px solid var(--nvs-ink); border-radius: 0; background: #fff; color: var(--nvs-ink); font-size: 15px; }
+.nvs-page .nv-prod-fact { padding: 0; border: 0; background: none; font-size: 16px; }
+
+.nvs-page .nv-more { margin: 0; border: 0; background: none; }
+.nvs-page .nv-more > summary { max-width: 1240px; margin: 0 auto; padding: 20px 40px 20px calc(40px + min(300px, 26%) + 56px); border: 0; background: none; }
+.nvs-page .nv-more-title { font: 500 21px/1.3 var(--nvs-serif); }
+.nvs-page .nv-more-action { color: var(--nvs-ink); text-decoration: underline; text-underline-offset: 3px; font-weight: 400; }
+
+.nvs-page :is(button, summary, textarea, input):focus-visible { outline: 3px solid var(--nvs-investor); outline-offset: 3px; }
+
+/* The bar at the top */
+.nvs-page .nv-pdp-top-bar { background: #fff; }
+.nvs-page .nv-chap-pill { border-radius: 0; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--nvs-quiet); font-size: 15px; font-weight: 500; }
+.nvs-page .nv-chap-pill.active { border-color: var(--nvs-investor); background: none; color: var(--nvs-ink); box-shadow: none; }
+.nvs-page .nv-pdp-back-btn, .nvs-page .nv-pdp-action-btn { border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--nvs-ink); font-size: 14px; }
+.nvs-page .nv-synced-ticket-pill { border: 0; border-radius: 0; background: none; box-shadow: inset 0 -0.6em 0 color-mix(in srgb, var(--nvs-investor) 45%, transparent); color: var(--nvs-ink); font-size: 14px; padding: 0 2px; }
+
+@container (max-width: 1300px) {
+  .nvs-page .nv-synced-ticket-pill { display: none; }
+}
+@container (max-width: 860px) {
+  .nvs-page .nvs-wrap, .nvs-page .nv-univ-wrap { padding: 0 20px; }
+  .nvs-hero { padding: 28px 0 40px; }
+  .nvs-hero-top { grid-template-columns: 1fr; gap: 22px; }
+  .nvs-page .nvs-hero h1 { font-size: clamp(42px, 14cqi, 76px); }
+  .nvs-lead { margin: 28px 0 30px; font-size: 21px; }
+  .nvs-chapter, .nvs-page .nv-story-band { padding: 36px 0; }
+  .nvs-page .nvs-chapter > .nvs-wrap, .nvs-page .nv-story-band > .nv-univ-wrap { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .nvs-page .nv-story-band > .nv-univ-wrap > *, .nvs-page .nv-story-band > .nv-univ-wrap > .nv-univ-section-head, .nvs-page .nv-band-fit > .nv-univ-wrap > .nv-fit-split > * { grid-column: 1; grid-row: auto; }
+  .nvs-page .nvs-chapter h2, .nvs-page .nv-story-h2 { font-size: 30px; }
+  .nvs-prose { font-size: 19px; }
+  .nvs-spend { flex-direction: column; gap: 10px; }
+  .nvs-spend > div { display: grid; grid-template: auto 1fr / 96px 1fr; column-gap: 16px; flex: none; }
+  .nvs-spend-block { grid-row: 1 / span 2; height: calc(var(--share) * 330px); min-height: 4px; margin: 0; }
+  .nvs-hundred { grid-template-columns: repeat(10, 1fr); }
+  .nvs-photos > div { grid-template-columns: 1fr 1fr; }
+  .nvs-photos img { height: 160px; } .nvs-photos img:first-child { grid-column: 1 / -1; height: 220px; }
+  .nvs-order li { font-size: 16px; padding: 10px 14px; gap: 14px; }
+  .nvs-order li:nth-child(n + 2) { margin-left: 0; }
+  .nvs-page .nv-ev-risk-grid { grid-template-columns: 1fr; margin-top: 20px; }
+  .nvs-page .nv-univ-kv-row, .nvs-page .nv-offer-row, .nvs-page .nv-fit-row { grid-template-columns: 1fr; gap: 2px; }
+  .nvs-page .nv-more > summary { padding: 16px 20px; }
+  .nvs-units { display: flex; } .nvs-units output { flex: 1; min-width: 0; }
+}

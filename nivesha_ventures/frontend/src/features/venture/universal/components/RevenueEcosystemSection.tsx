@@ -77,7 +77,6 @@ export const RevenueEcosystemSection: React.FC<RevenueEcosystemSectionProps> = (
     >
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Income"
           title={
             channels.length > 0
               ? `Where the income should come from`

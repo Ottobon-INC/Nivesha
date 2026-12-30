@@ -1,3 +1,4 @@
+import { formatINR } from '../../../../shared/formatters';
 import type { CalculatedMetricItem } from '../../../../shared/types';
 
 export const cleanEnumText = (text: string): string =>
@@ -22,12 +23,18 @@ export const plainReason = (text: string): string =>
     .replace(/^Sector match:/i, 'Sector you chose:')
     .replace(/^Arrangement compatible:/i, 'Type of deal you accept:')
     .replace(/^Ticket overlap verified/i, 'The amount is within your range')
+    .replace(/^Acceptable individual ticket ranges overlap[^.]*(?:\.\d+[^.]*)*\. Venture total target:.*$/i, 'The amount is within your range')
+    .replace(/^Time horizon compatible: Venture planning on (.+); investor.* accepts (.+)$/i, 'It plans for $1. You accept $2')
+    .replace(/^Stage difference: Venture is at/i, 'The business is at')
+    .replace(/^Location preference trade-off: Venture is in (.+), investor focuses on/i, 'It is in $1. You focus on')
     .replace(/^Proposed arrangement/i, 'Type of deal')
     .replace(/^Venture sector/i, 'Sector')
     .replace(/investor['’]s accepted structures/gi, 'the deals you accept')
     .replace(/investor['’]s target industries/gi, 'the sectors you chose')
     .replace(/investor (?:mandate|expectations)/gi, 'your preferences')
-    .replace(/investor['’]s/gi, 'your');
+    .replace(/investor['’]s/gi, 'your')
+    .replace(/, whereas investor prefers/gi, '. You prefer')
+    .replace(/₹(\d+(?:\.\d+)?)L\b/g, (_, lakh) => formatINR(Number(lakh) * 100000));
 
 /** What investors read instead of the internal wording. */
 export const SHARED_AFTER_APPROVAL = 'Shared after approval';

@@ -1,78 +1,46 @@
-import React, { useMemo, useState } from 'react';
-import type { GalleryMediaItem, UniversalSectionEnvelope, UseOfFundsData } from '../universalTypes';
+import React, { useMemo } from 'react';
+import type { UniversalSectionEnvelope, UseOfFundsData } from '../universalTypes';
+import { formatINR } from '../../../../shared/formatters';
+import type { StoryFacts } from '../story/storyFacts';
+import { SpendPicture } from '../story/StorySections';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
 import { parseDisplayAmountINR, FOUNDER_TOLD_US } from './universalDisplayUtils';
 
 interface UseOfFundsSectionProps {
   section: UniversalSectionEnvelope<UseOfFundsData>;
   capitalTargetDisplay: string;
-  gallery: GalleryMediaItem[];
+  /** Used when the section itself has no amounts. */
+  writtenPlan?: StoryFacts['spending'];
 }
 
 export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
   section,
   capitalTargetDisplay,
-  gallery,
+  writtenPlan = [],
 }) => {
-  const [activeIdx, setActiveIdx] = useState(0);
-
   const { data, status, provenance } = section;
-  const colors = ['#0f172a', '#0066cc', '#b48a3e', '#64748b'];
 
-  const { enrichedItems, hasPositiveTotal, showPercentages } = useMemo(() => {
-    const items = data.allocationItems;
-    const numericTotals = items.map((it) => {
-      const candidate = data.estimatedFromLegacy
-        ? (it.amountINR ?? parseDisplayAmountINR(it.amountDisplay))
-        : it.amountINR;
-      return typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0
-        ? candidate
-        : null;
-    });
-    const allValid = items.length > 0 && numericTotals.every((v) => v !== null);
-    const sum = numericTotals.reduce<number>((acc, v) => acc + (v ?? 0), 0);
-    const totalValid = Number.isFinite(sum) && sum > 0;
-    const canShowPercentages = items.length >= 2 && allValid && totalValid;
-
-    return {
-      hasPositiveTotal: totalValid,
-      showPercentages: canShowPercentages,
-      enrichedItems: items.map((it, idx) => {
-        const val = numericTotals[idx];
-        const hasValidAmount = val !== null;
-        const pct =
-          canShowPercentages && val !== null ? Math.round((val / sum) * 1000) / 10 : null;
-        const barWidthPct =
-          hasValidAmount && totalValid && val !== null
-            ? Math.round((val / sum) * 1000) / 10
-            : null;
-        const imageUrl = gallery[Math.min(idx, Math.max(0, gallery.length - 1))]?.url || '';
-        return {
-          ...it,
-          hasValidAmount,
-          displayAmountText: hasValidAmount ? it.amountDisplay : 'Amount not provided',
-          pct,
-          barWidthPct,
-          imageUrl,
-        };
+  const enrichedItems = useMemo(
+    () =>
+      data.allocationItems.map((it) => {
+        const amount = data.estimatedFromLegacy ? (it.amountINR ?? parseDisplayAmountINR(it.amountDisplay)) : it.amountINR;
+        return { ...it, size: typeof amount === 'number' && Number.isFinite(amount) && amount > 0 ? amount : 0 };
       }),
-    };
-  }, [data.allocationItems, data.estimatedFromLegacy, gallery]);
+    [data.allocationItems, data.estimatedFromLegacy]
+  );
+  const hasPositiveTotal = enrichedItems.some((it) => it.size > 0);
 
   if (section.status === 'not_applicable') return null;
-
-  const activeItem = enrichedItems[activeIdx] || enrichedItems[0] || null;
 
   return (
     <section id="sec-spend" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Use of money"
-          title={`Where the ${capitalTargetDisplay} goes`}
+          title={`What the ${capitalTargetDisplay.replace(' ', '\u00a0')} pays for`}
           subtitle={
             data.estimatedFromLegacy
               ? 'Based on the founder\'s summary. A detailed plan is still to come.'
-              : 'Select a line to see more.'
+              : undefined
           }
           status={status}
           provenance={provenance}
@@ -82,6 +50,11 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
           <SectionStatusCard status="missing" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {enrichedItems.length === 0 && writtenPlan.length > 0 && (
+              <SpendPicture
+                items={writtenPlan.map((it) => ({ ...it, size: it.amountINR, category: '', amountDisplay: formatINR(it.amountINR) }))}
+              />
+            )}
             {enrichedItems.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -101,68 +74,18 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
                   )}
                 </div>
 
-                <div className="nv-spend-split">
-                  <div>
-                    <div className="nv-spend-bars">
-                      {enrichedItems.map((item, idx) => (
-                        <button
-                          key={`${item.item}-${idx}`}
-                          type="button"
-                          onMouseEnter={() => setActiveIdx(idx)}
-                          onClick={() => setActiveIdx(idx)}
-                          className={`nv-spend-row ${idx === activeIdx ? 'active' : ''}`}
-                          aria-pressed={idx === activeIdx}
-                        >
-                          <div className="nv-spend-top">
-                            <span>{item.item}</span>
-                            <span>
-                              {hasPositiveTotal ? item.displayAmountText : 'Amount not provided'}
-                              {showPercentages && item.pct !== null ? ` (${item.pct}%)` : ''}
-                            </span>
-                          </div>
-                          {hasPositiveTotal && item.hasValidAmount && item.barWidthPct !== null && (
-                            <div className="nv-spend-track">
-                              <div
-                                className={
-                                  data.estimatedFromLegacy
-                                    ? 'nv-spend-fill nv-spend-fill-legacy'
-                                    : 'nv-spend-fill'
-                                }
-                                style={{
-                                  width: `${item.barWidthPct}%`,
-                                  backgroundColor: data.estimatedFromLegacy
-                                    ? undefined
-                                    : colors[idx % colors.length],
-                                }}
-                              />
-                            </div>
-                          )}
-                        </button>
+                {hasPositiveTotal && (
+                  <SpendPicture items={enrichedItems.filter((it) => it.size > 0)} />
+                )}
+                {enrichedItems.some((it) => it.size === 0) && (
+                  <ul className="nv-spend-plain">
+                    {enrichedItems
+                      .filter((it) => it.size === 0)
+                      .map((it) => (
+                        <li key={it.item}>{it.item}: Amount not provided</li>
                       ))}
-                    </div>
-                  </div>
-
-                  {activeItem && (
-                    <div className="nv-spend-spotlight">
-                      {activeItem.imageUrl ? (
-                        <img src={activeItem.imageUrl} alt={activeItem.item} />
-                      ) : (
-                        <div className="nv-spend-img-fallback">No reference image on file</div>
-                      )}
-                      <div className="nv-spend-spotlight-body">
-                        <strong>
-                          {activeItem.item} ·{' '}
-                          {hasPositiveTotal ? activeItem.displayAmountText : 'Amount not provided'}
-                          {showPercentages && activeItem.pct !== null ? ` (${activeItem.pct}%)` : ''}
-                        </strong>
-                        <p>
-                          {/legacy/i.test(activeItem.category) ? 'Reported by the founder' : `Category: ${activeItem.category.replace(/_/g, ' ')}`}
-                          {activeItem.timingMonth ? ` · Target timing: ${activeItem.timingMonth}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                  </ul>
+                )}
 
                 {data.legacyResidualNote && (
                   <p style={{ margin: '4px 0 0 0', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>

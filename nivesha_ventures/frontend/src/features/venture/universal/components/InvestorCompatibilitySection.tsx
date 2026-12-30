@@ -30,7 +30,6 @@ export const InvestorCompatibilitySection: React.FC<InvestorCompatibilitySection
         <div className="nv-univ-wrap">
           <div className="nv-fit-split">
             <div>
-              <span className="nv-zone-kicker">Fit</span>
               <h2 className="nv-story-h2">Checking your match...</h2>
             </div>
             <p className="nv-story-sub" style={{ margin: 0 }}>
@@ -48,9 +47,6 @@ export const InvestorCompatibilitySection: React.FC<InvestorCompatibilitySection
         <div className="nv-univ-wrap">
           <div className="nv-fit-split">
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
-                <span className="nv-zone-kicker" style={{ marginBottom: 0 }}>Fit</span>
-              </div>
               <h2 className="nv-story-h2">{isPreview ? 'How it fits the investor' : 'Does it fit you?'}</h2>
             </div>
             <p className="nv-story-sub" style={{ margin: 0 }}>
@@ -81,19 +77,10 @@ export const InvestorCompatibilitySection: React.FC<InvestorCompatibilitySection
       <div className="nv-univ-wrap">
         <div className="nv-fit-split">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
-              <span className="nv-zone-kicker" style={{ marginBottom: 0 }}>
-                Your match{mandate?.firm_name ? ` · ${mandate.firm_name}` : ''}
-              </span>
-              <span className={`nv-status-pill ${outcomeTone}`}>{data.outcomeLabel}</span>
-            </div>
             <h2 className="nv-story-h2">How it fits your preferences</h2>
+            <span className={`nv-status-pill ${outcomeTone}`}>{data.outcomeLabel}</span>
             <p className="nv-story-sub">
-              {data.mandatoryMismatches.length > 0
-                ? plainReason(data.mandatoryMismatches[0])
-                : data.tradeOffs.length > 0
-                  ? plainReason(data.tradeOffs[0])
-                  : 'Compared with the preferences you saved.'}
+              Compared with the preferences you saved.
             </p>
             {ticketRange && (
               <div style={{ marginTop: '8px', fontSize: '12px', color: 'var(--text-subtle)' }}>
@@ -105,25 +92,25 @@ export const InvestorCompatibilitySection: React.FC<InvestorCompatibilitySection
           <div className="nv-fit-checklist">
             {data.reasons.slice(0, 4).map((r, idx) => (
               <div key={`r-${idx}`} className="nv-fit-row">
-                <strong>✓ Fits</strong>
+                <strong>Fits</strong>
                 <span>{plainReason(r)}</span>
               </div>
             ))}
             {data.mandatoryMismatches.map((m, idx) => (
               <div key={`m-${idx}`} className="nv-fit-row danger">
-                <strong>✕ Does not fit</strong>
+                <strong>Does not fit</strong>
                 <span>{plainReason(m)}</span>
               </div>
             ))}
             {data.tradeOffs.map((t, idx) => (
               <div key={`t-${idx}`} className="nv-fit-row warn">
-                <strong>! Something to weigh</strong>
+                <strong>Something to weigh</strong>
                 <span>{plainReason(t)}</span>
               </div>
             ))}
             {data.missingInformation.filter((text) => !listedElsewhere.includes(text)).slice(0, 2).map((mi, idx) => (
               <div key={`mi-${idx}`} className="nv-fit-row warn">
-                <strong>? Not known yet</strong>
+                <strong>Not known yet</strong>
                 <span>{plainReason(mi)}</span>
               </div>
             ))}

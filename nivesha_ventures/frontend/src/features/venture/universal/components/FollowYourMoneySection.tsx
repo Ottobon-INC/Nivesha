@@ -29,7 +29,6 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({ 
     <section id="sec-money" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Payout order"
           title="Who gets paid, and when"
           subtitle="Payouts depend on the business earning enough. You may get less, later, or nothing."
           status={status}

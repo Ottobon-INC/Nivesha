@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import type { TrustEvidenceAndRisksData, UniversalSectionEnvelope } from '../universalTypes';
 import { getRestrictionLabel, FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
 
+const CHECK_ORDER = ['verified', 'partial', 'risk', 'neutral'];
+
 interface TrustEvidenceRisksSectionProps {
   section: UniversalSectionEnvelope<TrustEvidenceAndRisksData>;
 }
@@ -33,22 +35,14 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
-                  <span className="nv-zone-kicker" style={{ marginBottom: 0 }}>Our checks</span>
-                  <span
-                    className={`nv-status-pill ${data.verificationBadge.tone}`}
-                    style={{
-                      backgroundColor: data.verificationBadge.bg,
-                      color: data.verificationBadge.color,
-                      border: `1px solid ${data.verificationBadge.border}`,
-                    }}
-                  >
-                    {data.verificationBadge.pillText}
-                  </span>
-                </div>
-                <h2 className="nv-story-h2" style={{ fontSize: '21px' }}>
+                <h2 className="nv-story-h2">
                   What our team has checked
                 </h2>
+                {data.diligenceFindings.length > 0 && (
+                  <p className="nv-story-sub">
+                    {checkedCount} of {data.diligenceFindings.length} finished
+                  </p>
+                )}
               </div>
 
               {data.diligenceFindings.length > 0 && (
@@ -65,6 +59,16 @@ export const TrustEvidenceRisksSection: React.FC<TrustEvidenceRisksSectionProps>
               </div>
               )}
             </div>
+
+            {data.diligenceFindings.length > 0 && (
+              <div className="nvs-checks" aria-hidden="true">
+                {[...data.diligenceFindings]
+                  .sort((a, b) => CHECK_ORDER.indexOf(a.badge.tone) - CHECK_ORDER.indexOf(b.badge.tone))
+                  .map((f) => (
+                    <i key={f.key} className={f.badge.tone} />
+                  ))}
+              </div>
+            )}
 
             <div className="nv-z4-evidence-list">
               {filtered.length > 0 ? (

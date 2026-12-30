@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { InvestorMandate, MatchCase, User, UserRole, VentureDetail } from '../../../../shared/types';
 import { hasReadiness, hasReturns, listStillToCome, listUpfrontWarnings } from '../pageOutline';
+import type { LegacySnapshotBlock, UniversalSectionEnvelope } from '../universalTypes';
 import { buildUniversalVentureModel } from '../universalVentureModel';
 import { BusinessPerformanceSection } from './BusinessPerformanceSection';
 import { BusinessReadinessSection } from './BusinessReadinessSection';
@@ -20,10 +21,13 @@ import { TrustEvidenceRisksSection } from './TrustEvidenceRisksSection';
 import { UniversalChapterNavigation } from './UniversalChapterNavigation';
 import { UniversalWalkthrough } from './UniversalWalkthrough';
 import { UseOfFundsSection } from './UseOfFundsSection';
-import { VentureOverviewSection } from './VentureOverviewSection';
+import { StoryHero } from '../story/StoryHero';
+import { MoneyBackChapter, StoryChapters } from '../story/StorySections';
+import { readStoryFacts } from '../story/storyFacts';
 import { scrollToSection } from './universalDisplayUtils';
 import '../../VenturePDPView.css';
 import './UniversalVenturePDP.css';
+import '../story/story.css';
 import { getFounderDisplay, isFounderVisible } from '../../../../shared/founderIdentity';
 
 export type PreviewAudience = 'INVESTOR_PRE_CONSENT' | 'INVESTOR_POST_CONSENT' | 'FOUNDER_FULL';
@@ -50,6 +54,18 @@ const PREVIEW_AUDIENCE_LABELS: Record<PreviewAudience, string> = {
   INVESTOR_POST_CONSENT: 'Investor, after approval',
   FOUNDER_FULL: 'Founder view',
 };
+
+/** The same section without one line of the founder's summary. */
+function withoutItem<T extends { legacySnapshot?: LegacySnapshotBlock | null }>(
+  section: UniversalSectionEnvelope<T>,
+  label: string,
+  isToldAbove: boolean
+): UniversalSectionEnvelope<T> {
+  const block = section.data.legacySnapshot;
+  if (!isToldAbove || !block?.items.some((it) => it.label.startsWith(label))) return section;
+  const items = block.items.filter((it) => !it.label.startsWith(label));
+  return { ...section, data: { ...section.data, legacySnapshot: items.length > 0 ? { ...block, items } : null } };
+}
 
 interface MoreDetailsProps {
   title: string;
@@ -122,6 +138,8 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
     [venture, matchCase, mandate, selectedUnits, selectedAmountINR]
   );
 
+  const facts = useMemo(() => readStoryFacts(venture), [venture]);
+
   // Single source of truth: every UI consumer reads only model-validated effective selection.
   const myMoney = model.sections.interactiveMyMoney.data;
   const syncedCapital = myMoney.calculationEnabled ? myMoney.bounds.selectedINR : null;
@@ -149,6 +167,12 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
   };
 
   const s = model.sections;
+  // Told once, in the story at the top, and not again further down
+  const story = venture.venture_story;
+  const performance = withoutItem(s.businessPerformance, 'Current Position', typeof story?.current_position === 'string');
+  const showPerformance =
+    performance.status !== 'missing' &&
+    (performance === s.businessPerformance || Boolean(performance.data.legacySnapshot) || performance.data.periods.length > 0);
   const showReturns = hasReturns(s.returnsAndDownside);
   const showReturnDetails =
     showReturns || s.followYourMoney.status !== 'missing' || s.investorRightsAndExit.status !== 'missing';
@@ -158,7 +182,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
     s.useOfFunds.data.deploymentMilestones.redacted;
 
   return (
-    <div className="nv-univ-page" onErrorCapture={handleLoadError}>
+    <div className="nv-univ-page nvs-page" onErrorCapture={handleLoadError}>
       {isPreviewMode && (
         <div className="nv-univ-preview-banner" role="status">
           <span className="nv-univ-preview-badge">
@@ -191,17 +215,17 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
 
       <main>
         <div id="part-overview">
-          <VentureOverviewSection
-            section={s.ventureOverview}
-            capitalSection={s.capitalComposition}
-            myMoneySection={s.interactiveMyMoney}
+          <StoryHero
+            model={model}
+            scene={facts.scene}
+            chosenUnits={syncedUnits}
             founderName={getFounderDisplay(venture).name}
             founderTitle={getFounderDisplay(venture).title}
             founderIdentityWithheld={!isFounderVisible(venture)}
             declaredTotalBudgetINR={declaredTotalBudgetINR}
-            onOpenWalkthrough={() => setWalkthroughOpen(true)}
-            onJumpToMyMoney={() => scrollToSection('sec-ticket')}
+            onSeeChecks={() => scrollToSection('part-checks')}
           />
+          <StoryChapters venture={venture} progress={facts.progress} photos={s.ventureOverview.data.gallery} />
           <InvestorCompatibilitySection
             section={s.investorCompatibility}
             mandate={mandate}
@@ -212,6 +236,20 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
         </div>
 
         <div id="part-return">
+          {showUseOfFunds && (
+            <UseOfFundsSection
+              section={s.useOfFunds}
+              writtenPlan={facts.spending}
+              capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
+            />
+          )}
+          {facts.moneyBack && s.interactiveMyMoney.status !== 'restricted' && (
+            <MoneyBackChapter
+              money={facts.moneyBack}
+              offer={typeof venture.venture_story?.investment_proposal === 'string' ? venture.venture_story.investment_proposal : ''}
+              conflict={s.followYourMoney.data.repaymentConflictNote}
+            />
+          )}
           <MyMoneySection
             section={s.interactiveMyMoney}
             selectedUnits={syncedUnits}
@@ -246,6 +284,7 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
             section={s.trustEvidenceAndRisks}
             warnings={listUpfrontWarnings(s)}
             stillToCome={listStillToCome(s)}
+            security={facts.security}
           />
         </div>
 
@@ -262,15 +301,8 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
         </div>
 
         <div id="part-numbers">
-          {s.businessPerformance.status !== 'missing' && (
-            <BusinessPerformanceSection section={s.businessPerformance} />
-          )}
-          {showUseOfFunds && (
-            <UseOfFundsSection
-              section={s.useOfFunds}
-              capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
-              gallery={s.ventureOverview.data.gallery}
-            />
+          {showPerformance && (
+            <BusinessPerformanceSection section={performance} />
           )}
           <MoreDetails title="Funding round, market and income" show>
             <CapitalCompositionSection

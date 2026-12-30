@@ -60,7 +60,6 @@ export const CapitalCompositionSection: React.FC<CapitalCompositionSectionProps>
     <section id="sec-funding" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Funding round"
           title="How much is raised and what is left"
           subtitle="Money received and signed promises are counted separately from verbal interest."
           status={status}

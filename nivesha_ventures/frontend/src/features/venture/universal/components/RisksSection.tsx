@@ -1,5 +1,7 @@
 import React from 'react';
 import type { TrustEvidenceAndRisksData, UniversalSectionEnvelope } from '../universalTypes';
+import type { Security } from '../story/storyFacts';
+import { SecurityPicture } from '../story/StorySections';
 import { plainLabel } from './universalDisplayUtils';
 
 interface RisksSectionProps {
@@ -8,10 +10,11 @@ interface RisksSectionProps {
   warnings: string[];
   /** Parts of the page the founder has not filled in yet. */
   stillToCome: string[];
+  security: Security | null;
 }
 
 /** Always open on the page: a risk is never folded away. */
-export const RisksSection: React.FC<RisksSectionProps> = ({ section, warnings, stillToCome }) => {
+export const RisksSection: React.FC<RisksSectionProps> = ({ section, warnings, stillToCome, security }) => {
   const { data } = section;
   const reportedRisks =
     data.riskRegister.length === 0
@@ -22,8 +25,15 @@ export const RisksSection: React.FC<RisksSectionProps> = ({ section, warnings, s
   return (
     <section id="sec-risks" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
-        <span className="nv-zone-kicker">Before you decide</span>
-        <h2 className="nv-story-h2">Risks and what is still missing</h2>
+        <div className="nv-univ-section-head">
+          <h2 className="nv-story-h2">What could go wrong</h2>
+        </div>
+
+        {security ? (
+          <SecurityPicture security={security} />
+        ) : (
+          <p className="nvs-prose">The founder has not named anything that would protect your money, such as property.</p>
+        )}
 
         <div className="nv-ev-risk-grid nv-risk-grid">
           <div className="nv-risk-alert-panel" aria-label="Risks">

@@ -31,7 +31,6 @@ export const ReturnsAndDownsideSection: React.FC<ReturnsAndDownsideSectionProps>
     <section id="sec-recovery" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Returns"
           title={
             activeCapitalLabel
               ? `What could happen to ${activeCapitalLabel}`

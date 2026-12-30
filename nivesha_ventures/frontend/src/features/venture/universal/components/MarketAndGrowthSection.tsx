@@ -27,7 +27,6 @@ export const MarketAndGrowthSection: React.FC<MarketAndGrowthSectionProps> = ({
     <section id="sec-market" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Market"
           title="Demand, competitors and growth plans"
           subtitle="Growth figures are the founder's projections, not promises."
           status={status}

@@ -18,7 +18,6 @@ export const InvestorRightsAndExitSection: React.FC<InvestorRightsAndExitSection
     <section id="sec-rights" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Your rights"
           title="Updates, say in decisions, and how you exit"
           subtitle="As proposed by the founder. Final terms are in the signed agreement."
           status={status}

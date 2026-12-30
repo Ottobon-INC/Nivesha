@@ -5,8 +5,8 @@ import { scrollToSection } from './universalDisplayUtils';
 
 /** The parts of the page, in reading order. */
 const PAGE_PARTS = [
-  { id: 'part-overview', label: 'Overview' },
-  { id: 'part-return', label: 'What you get' },
+  { id: 'part-overview', label: 'Story' },
+  { id: 'part-return', label: 'The money' },
   { id: 'part-risks', label: 'Risks' },
   { id: 'part-checks', label: 'Checks' },
   { id: 'part-numbers', label: 'Numbers' },

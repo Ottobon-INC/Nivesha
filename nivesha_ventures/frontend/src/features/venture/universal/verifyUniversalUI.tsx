@@ -1,3 +1,4 @@
+import { readStoryFacts } from './story/storyFacts';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { VentureDetail } from '../../../shared/types';
@@ -308,12 +309,13 @@ const sliceSectionByNumber = (html: string, sectionNumber: number): string =>
 /** The parts of the page an investor reads, in the agreed order. */
 const PAGE_ORDER = [
   'sec-overview',
+  'sec-story',
   'sec-fit',
+  'sec-spend',
+  'sec-money-back',
   'sec-ticket',
   'sec-risks',
   'sec-evidence',
-  'sec-performance',
-  'sec-spend',
   'sec-team',
   'sec-act',
 ];
@@ -362,6 +364,12 @@ for (const seed of ALL_SEED_VENTURES) {
     if (!containerObj || !(entry.key in containerObj)) continue;
     const rawVal = containerObj[entry.key];
 
+    if (entry.container === 'venture_story' && entry.key === 'current_position') {
+      const story = unescapeHtml(sliceSection(html, 'sec-story').replace(/<[^>]*>/g, ''));
+      assert(story.includes(String(rawVal)), `Story UI (${seed.id}): where the business stands must be told in the story`);
+      assert(!unescapeHtml(html.slice(html.indexOf('id="part-numbers"'))).includes(String(rawVal)), `Story UI (${seed.id}): it must not be repeated further down`);
+      continue;
+    }
     const sectionPlain = unescapeHtml(sliceSectionByNumber(html, entry.section));
     if (entry.key === 'credit_tiers') {
       assert(sectionPlain.includes('Associate Producer'), `T2B-07 UI (${seed.id}): credit_tiers missing from #sec-ticket`);
@@ -381,6 +389,8 @@ for (const seed of ALL_SEED_VENTURES) {
 
     const foundInDom =
       sectionPlain.includes(formatted) ||
+      // Story text has marked figures and tappable words inside the sentence
+      unescapeHtml(sliceSectionByNumber(html, entry.section).replace(/<[^>]*>/g, '')).includes(formatted) ||
       (seed.id === 'ven-malabar-01' &&
         entry.key === 'offered_interest_rate' &&
         sectionPlain.includes('16.5% p.a.')) ||
@@ -865,6 +875,30 @@ for (const seed of ALL_SEED_VENTURES) {
   assert(revClaimChunk.includes('Restricted by Reviewer'), 'R4-1 UI: reviewer claim stub shows Restricted by Reviewer');
   assert(!revClaimChunk.includes('Shared after approval'), 'R4-1 UI: reviewer claim stub never shows Shared after approval');
   assert(postClaimChunk.includes('Shared after approval'), 'R4-1 UI: POST_CONSENT claim stub shows Shared after approval');
+}
+
+// The pictures show only what the founder wrote
+{
+  const facts = (id: string) => readStoryFacts(ALL_SEED_VENTURES.find((v) => v.id === id)!);
+  const scenes = Object.fromEntries(ALL_SEED_VENTURES.map((v) => [v.id, readStoryFacts(v).scene?.kind]));
+  assert(new Set(Object.values(scenes)).size === ALL_SEED_VENTURES.length, `Pictures: every demo venture has its own drawing, got ${JSON.stringify(scenes)}`);
+  assert(facts('ven-malabar-01').security!.value < facts('ven-malabar-01').security!.asked, 'Pictures: security smaller than the loan is shown as smaller');
+
+  const bare = makeFixtureVenture({ venture_story: undefined, arrangement_details: undefined, business_context: 'We make films.' });
+  const none = readStoryFacts(bare);
+  assert(none.moneyBack === null && none.security === null && none.progress === null && none.spending.length === 0, 'Pictures: nothing is drawn without numbers');
+  assert(none.scene?.kind === 'pieces', 'Pictures: a new venture shows the amount needed in pieces');
+  assert(readStoryFacts({ ...bare, capital_target: 0, ticket_min: null as never }).scene === null, 'Pictures: no amounts, no drawing');
+
+  const hidden = readStoryFacts({
+    ...bare,
+    venture_story: { current_position: { status: 'REDACTED', note: '60% complete' }, opportunity: { status: 'REDACTED' } },
+    arrangement_details: { loan_amount: { status: 'REDACTED' }, tenure_months: { status: 'REDACTED' }, collateral_valuation: { status: 'REDACTED' } },
+  } as unknown as VentureDetail);
+  assert(hidden.progress === null && hidden.moneyBack === null && hidden.security === null, 'Pictures: hidden information is never drawn');
+
+  const wrongSum = readStoryFacts({ ...bare, capital_target: 30000000, venture_story: { capital_requirement: '₹3 Cr (₹1.2 Cr stock, ₹1 Cr marketing)' } } as unknown as VentureDetail);
+  assert(wrongSum.spending.length === 0, 'Pictures: a plan that does not add up is not drawn');
 }
 
 // Founder identity: hidden when the flag is false AND when it is missing from the reply

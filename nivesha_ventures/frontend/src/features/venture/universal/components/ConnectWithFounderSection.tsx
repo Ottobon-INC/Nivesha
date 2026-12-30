@@ -137,7 +137,6 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
     <section id="sec-act" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Ask a question"
           title={`Ask ${founderName}`}
           subtitle={
             activeSelectionLabel

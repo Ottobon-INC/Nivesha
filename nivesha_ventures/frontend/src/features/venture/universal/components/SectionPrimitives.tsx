@@ -25,7 +25,6 @@ export const ProvenanceBadge: React.FC<ProvenanceBadgeProps> = ({ spec, dark = f
 );
 
 interface SectionHeaderProps {
-  kicker: string;
   title: string;
   subtitle?: string;
   status: SectionStatus;
@@ -36,7 +35,6 @@ interface SectionHeaderProps {
 }
 
 export const SectionHeader: React.FC<SectionHeaderProps> = ({
-  kicker,
   title,
   subtitle,
   status,
@@ -53,7 +51,6 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
   return (
     <div className="nv-univ-section-head">
       <div>
-        <span className={dark ? 'nv-dark-kicker' : 'nv-zone-kicker'}>{kicker}</span>
         <h2 className="nv-story-h2" style={dark ? { color: '#ffffff' } : undefined}>
           {title}
         </h2>
