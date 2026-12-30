@@ -2,6 +2,7 @@
 // Base URL: VITE_AGENT_API_BASE if set (e.g. http://127.0.0.1:8787/agent-api), otherwise same-origin /agent-api
 // (requires a dev proxy). Anything other than a JSON response from the agent server is treated as "unavailable" —
 // never as a stored or assumed permission state. No localStorage is used.
+import { portalFetch, PortalRequestError } from './session';
 import type {
   PermissionEvidence,
   PermissionHistoryEvent,
@@ -27,18 +28,25 @@ export class AgentApiError extends Error {
 }
 
 async function agentJson<T>(path: string, token: string, body?: unknown, binary?: Blob): Promise<T> {
+  const isRead = body === undefined && !binary;
   let res: Response;
   try {
-    res = await fetch(`${AGENT_API_BASE}${path}`, {
-      method: body === undefined && !binary ? 'GET' : 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(binary ? { 'Content-Type': 'application/octet-stream' } : body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    res = await portalFetch(
+      `${AGENT_API_BASE}${path}`,
+      token,
+      {
+        method: isRead ? 'GET' : 'POST',
+        headers: binary
+          ? { 'Content-Type': 'application/octet-stream' }
+          : body === undefined ? {} : { 'Content-Type': 'application/json' },
+        body: binary ?? (body === undefined ? undefined : JSON.stringify(body)),
+        cache: 'no-store',
       },
-      body: binary ?? (body === undefined ? undefined : JSON.stringify(body)),
-      cache: 'no-store',
-    });
-  } catch {
+      // Only reads are sent again after a renewal, until the agent server confirms that repeating a save is safe
+      { resend: isRead, endOnRepeated401: false },
+    );
+  } catch (err) {
+    if (err instanceof PortalRequestError) throw new AgentApiError(err.message, err.status, err.status === 503);
     throw new AgentApiError('The agent service is unavailable.', 0, true);
   }
   const isJson = (res.headers.get('content-type') ?? '').startsWith('application/json');

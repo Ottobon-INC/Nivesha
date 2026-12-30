@@ -100,7 +100,7 @@ app.add_middleware(
     allow_origins=get_allowed_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Session-Id"],
 )
 
 # Register routers with /api prefix

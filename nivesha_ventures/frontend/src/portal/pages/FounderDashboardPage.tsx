@@ -5,7 +5,7 @@ import { fetchFounderDashboardSnapshot, FounderDashboardSnapshot } from '../serv
 import type { Connection, User } from '../types/nivesha';
 import { getPublicationBadge } from '../utils/formatters';
 import { ConversationsSection } from './dashboard/ConversationsSection';
-import { BadgePill, DashboardFocusTarget, DashboardNavKey, EmptyPanel } from './dashboard/DashboardShared';
+import { BadgePill, DashboardFocusTarget, DashboardNavKey, EmptyPanel, LoadFailedPanel } from './dashboard/DashboardShared';
 import { InvestorInterestSection } from './dashboard/InvestorInterestSection';
 import { InvestorPreviewSection } from './dashboard/InvestorPreviewSection';
 import { MeetingsSection } from './dashboard/MeetingsSection';
@@ -29,6 +29,18 @@ const SIDEBAR_ITEMS: Array<{ key: DashboardNavKey; label: string }> = [
   { key: 'meetings', label: 'Meetings' },
   { key: 'updates', label: 'Updates' },
 ];
+
+/** What each section cannot be shown without. */
+/** Everything a section shows. If one part failed, the section says so instead of showing it as empty. */
+const SECTION_NEEDS: Partial<Record<DashboardNavKey, string[]>> = {
+  overview: ['ventures', 'connections', 'unreadMessages', 'appointments'],
+  'my-venture': ['ventures', 'founderProfile'],
+  'investor-preview': ['ventures'],
+  'investor-interest': ['connections'],
+  conversations: ['connections'],
+  meetings: ['appointments'],
+  updates: ['ventures', 'connections', 'unreadMessages', 'appointments', 'matches'],
+};
 
 export function FounderDashboardPage({
   founderUser,
@@ -55,6 +67,7 @@ export function FounderDashboardPage({
     unreadMessages: [],
     appointments: [],
     matches: [],
+    failedParts: [],
     backendReachable: true,
     errorMessage: null,
   });
@@ -140,6 +153,7 @@ export function FounderDashboardPage({
     );
   }
 
+  const profileFallback = snapshot.failedParts.includes('founderProfile') ? 'Could not be loaded' : 'Not yet recorded';
   const unreadCount = snapshot.unreadMessages.length;
   const pendingInterestCount = snapshot.connections.filter(
     (c) => c.status === 'REQUESTED' && !c.founder_consent,
@@ -148,8 +162,8 @@ export function FounderDashboardPage({
   const renderVentureRequiredFallback = (sectionLabel: string) => (
     <div className="nv-surface">
       <EmptyPanel
-        title="Your venture profile is being prepared."
-        message={`Once the Nivesha team finishes preparing and publishing your discovery profile, ${sectionLabel} will appear here.`}
+        title="No venture profile yet"
+        message={`Our team prepares each venture profile together with its founder. When yours is ready, ${sectionLabel} will appear here.`}
       />
     </div>
   );
@@ -313,6 +327,8 @@ export function FounderDashboardPage({
             <div className="nv-surface">
               <p className="nv-muted">Loading venture dashboard...</p>
             </div>
+          ) : (SECTION_NEEDS[activeNav] ?? []).some((part) => snapshot.failedParts.includes(part)) ? (
+            <LoadFailedPanel onRetry={() => void loadSnapshot()} />
           ) : (
             <>
               {activeNav === 'overview' &&
@@ -450,7 +466,7 @@ export function FounderDashboardPage({
               <div className="nv-kv-row">
                 <dt className="nv-kv-term">Industry Experience</dt>
                 <dd className="nv-kv-desc">
-                  {snapshot.founderProfile?.experience_years || 'Not yet recorded'}
+                  {snapshot.founderProfile?.experience_years || profileFallback}
                 </dd>
               </div>
               <div className="nv-kv-row">
@@ -458,7 +474,7 @@ export function FounderDashboardPage({
                 <dd className="nv-kv-desc">
                   {snapshot.founderProfile?.core_expertise?.length
                     ? snapshot.founderProfile.core_expertise.join(', ')
-                    : 'Not yet recorded'}
+                    : profileFallback}
                 </dd>
               </div>
             </dl>

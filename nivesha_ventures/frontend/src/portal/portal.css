@@ -97,6 +97,29 @@
   padding: 28px;
 }
 
+.access-notice {
+  width: 100%;
+  max-width: 480px;
+}
+
+.access-switch {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.access-link {
+  padding: 6px 2px;
+  border: 0;
+  background: none;
+  color: var(--accent-navy);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .role-badge {
   display: inline-block;
   padding: 3px 9px;

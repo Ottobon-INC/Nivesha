@@ -65,6 +65,9 @@ jobs:
       - name: Lint
         run: npx oxlint
 
+      - name: Verify session rules
+        run: npm run verify:session
+
       - name: Verify universal model
         run: npm run verify:universal
 

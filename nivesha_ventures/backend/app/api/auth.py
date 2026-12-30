@@ -4,13 +4,15 @@ import json
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import time
 import uuid
 import bcrypt
-from fastapi import APIRouter, Depends, HTTPException, status, Header
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Header
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from typing import Optional
+from typing import Any, Optional
 
 from app.models.database import get_db
 from app.models.models import User, UserRole
@@ -20,12 +22,24 @@ from app.schemas.schemas import (
     UserResponse,
     TokenResponse,
 )
-from app.core.supabase import supabase_admin, supabase_client
+from app.core.supabase import create_session_client, supabase_admin, supabase_client
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _LEGACY_INSECURE_SECRET = "nivesha-ventures-platform-secret-key-2026"
 _DEV_EPHEMERAL_SECRET = secrets.token_urlsafe(32)
+
+
+_LOCAL_TOKEN_SECONDS = 86400 * 7  # 7 days
+
+# The refresh token lives only in a cookie: page scripts cannot read it, and it is sent only to /api/auth/*
+# Every sign-in has its own cookie, named after its session id. Tabs share cookies, so with a single one,
+# signing out or renewing in one tab would end or replace the session of a different person in another tab.
+REFRESH_COOKIE_PREFIX = "nv_refresh_"
+_REFRESH_COOKIE_PATH = "/api/auth"
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
+_MAX_SESSIONS_PER_BROWSER = 10
+_REMEMBER_SECONDS = 86400 * 30
 
 
 def is_production_env() -> bool:
@@ -76,7 +90,7 @@ def create_local_token(user_id: str, role: str) -> str:
         "sub": user_id,
         "role": role,
         "iat": now,
-        "exp": now + 86400 * 7,  # 7 days
+        "exp": now + _LOCAL_TOKEN_SECONDS,
     }
     encoded = base64.b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("utf-8")
     signature = _sign_encoded_payload(encoded, get_jwt_secret())
@@ -178,8 +192,87 @@ def get_current_user(
     return user
 
 
+def _session_client() -> Optional[Any]:
+    """Supabase client for one request; None in tests and where Supabase is not configured."""
+    if "pytest" in sys.modules:
+        return None
+    return create_session_client()
+
+
+def _set_refresh_cookie(response: Response, session_id: str, refresh_token: str, remember: bool) -> None:
+    response.set_cookie(
+        REFRESH_COOKIE_PREFIX + session_id,
+        # The first letter keeps the "Keep me signed in" choice when the token is renewed
+        f"{'k' if remember else 's'}.{refresh_token}",
+        max_age=_REMEMBER_SECONDS if remember else None,
+        path=_REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=is_production_env(),
+        samesite="lax",
+    )
+
+
+def _clear_refresh_cookie(response: Response, session_id: Optional[str]) -> None:
+    if not session_id:
+        return
+    response.delete_cookie(
+        REFRESH_COOKIE_PREFIX + session_id,
+        path=_REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=is_production_env(),
+        samesite="lax",
+    )
+
+
+def _start_browser_session(
+    request: Request, response: Response, refresh_token: Optional[str], remember: bool
+) -> Optional[str]:
+    """Store the refresh token under a new session id. None when there is nothing to renew later."""
+    if not refresh_token:
+        return None
+    # Tabs closed without signing out leave their cookie behind: keep only the most recent ones
+    stored = [name for name in request.cookies if name.startswith(REFRESH_COOKIE_PREFIX)]
+    for name in stored[: max(0, len(stored) - _MAX_SESSIONS_PER_BROWSER + 1)]:
+        _clear_refresh_cookie(response, name[len(REFRESH_COOKIE_PREFIX):])
+    session_id = secrets.token_urlsafe(16)
+    _set_refresh_cookie(response, session_id, refresh_token, remember)
+    return session_id
+
+
+def _valid_session_id(value: Optional[str]) -> Optional[str]:
+    return value if value and _SESSION_ID.fullmatch(value) else None
+
+
+def _read_refresh_cookie(request: Request, session_id: Optional[str]) -> tuple[Optional[str], bool]:
+    """The refresh token of this session only; never one that belongs to another sign-in in the same browser."""
+    value = request.cookies.get(REFRESH_COOKIE_PREFIX + session_id) if session_id else None
+    kind, _, token = (value or "").partition(".")
+    if kind not in ("k", "s") or not token:
+        return None, False
+    return token, kind == "k"
+
+
+def _session_expiry(session: Any) -> int:
+    return int(getattr(session, "expires_at", None) or time.time() + (getattr(session, "expires_in", None) or 3600))
+
+
+def _is_rejected_by_auth(exc: Exception) -> bool:
+    """True when Supabase refused the token; False for outages and rate limits, where trying later can work."""
+    if type(exc).__name__ == "AuthSessionMissingError":
+        return True
+    code = getattr(exc, "status", None)
+    return type(exc).__name__ == "AuthApiError" and isinstance(code, int) and 400 <= code < 500 and code != 429
+
+
+def _find_user(db: Session, supabase_user: Any) -> Optional[User]:
+    user = db.query(User).filter(User.id == supabase_user.id).first()
+    if not user and supabase_user.email:
+        user = db.query(User).filter(User.email == supabase_user.email.lower().strip()).first()
+    return user
+
+
 @router.post("/register", response_model=TokenResponse)
-def register(payload: UserRegisterRequest, db: Session = Depends(get_db)):
+def register(payload: UserRegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     """Real user registration restricted to INVESTOR and FOUNDER roles only."""
     if payload.role not in (UserRole.FOUNDER, UserRole.INVESTOR):
         raise HTTPException(
@@ -217,6 +310,8 @@ def register(payload: UserRegisterRequest, db: Session = Depends(get_db)):
 
     assigned_id = str(uuid.uuid4())
     access_token = None
+    refresh_token = None
+    expires_at = 0
 
     # 1. Register with Supabase Auth if available (skip external calls during pytest)
     if supabase_admin and "pytest" not in sys.modules:
@@ -233,14 +328,17 @@ def register(payload: UserRegisterRequest, db: Session = Depends(get_db)):
             })
             if sb_user and sb_user.user:
                 assigned_id = sb_user.user.id
-                if supabase_client:
+                session_client = _session_client()
+                if session_client:
                     try:
-                        login_res = supabase_client.auth.sign_in_with_password({
+                        login_res = session_client.auth.sign_in_with_password({
                             "email": email_clean,
                             "password": payload.password,
                         })
                         if login_res and login_res.session:
                             access_token = login_res.session.access_token
+                            refresh_token = login_res.session.refresh_token
+                            expires_at = _session_expiry(login_res.session)
                     except Exception:
                         pass
         except Exception as e:
@@ -270,26 +368,38 @@ def register(payload: UserRegisterRequest, db: Session = Depends(get_db)):
     # 3. Generate verified local token if Supabase session was not issued
     if not access_token:
         access_token = create_local_token(user.id, user.role.value)
+        expires_at = int(time.time()) + _LOCAL_TOKEN_SECONDS
 
-    return TokenResponse(access_token=access_token, user=UserResponse.model_validate(user))
+    session_id = _start_browser_session(request, response, refresh_token, payload.remember)
+    return TokenResponse(
+        access_token=access_token,
+        expires_at=expires_at,
+        session_id=session_id,
+        user=UserResponse.model_validate(user),
+    )
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: UserLoginRequest, db: Session = Depends(get_db)):
+def login(payload: UserLoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     """Real user login with Supabase Auth verification and local bcrypt fallback."""
     email_clean = (payload.email or "").lower().strip()
     access_token = None
+    refresh_token = None
+    expires_at = 0
     supabase_user_id = None
 
     # 1. Attempt Supabase Auth login when enabled outside tests
-    if supabase_client and "pytest" not in sys.modules:
+    session_client = _session_client()
+    if session_client:
         try:
-            res = supabase_client.auth.sign_in_with_password({
+            res = session_client.auth.sign_in_with_password({
                 "email": email_clean,
                 "password": payload.password,
             })
             if res and res.session:
                 access_token = res.session.access_token
+                refresh_token = res.session.refresh_token
+                expires_at = _session_expiry(res.session)
                 supabase_user_id = res.user.id
         except Exception:
             pass
@@ -309,6 +419,7 @@ def login(payload: UserLoginRequest, db: Session = Depends(get_db)):
                 detail="Invalid email or password. Please check your credentials.",
             )
         access_token = create_local_token(user.id, user.role.value)
+        expires_at = int(time.time()) + _LOCAL_TOKEN_SECONDS
 
     # 4. Sync Supabase user into DB only as safe non-privileged role (never REVIEWER from metadata)
     if not user and supabase_user_id and supabase_admin and "pytest" not in sys.modules:
@@ -337,7 +448,78 @@ def login(payload: UserLoginRequest, db: Session = Depends(get_db)):
             detail="Account profile could not be located. Please contact support.",
         )
 
-    return TokenResponse(access_token=access_token, user=UserResponse.model_validate(user))
+    session_id = _start_browser_session(request, response, refresh_token, payload.remember)
+    return TokenResponse(
+        access_token=access_token,
+        expires_at=expires_at,
+        session_id=session_id,
+        user=UserResponse.model_validate(user),
+    )
+
+
+def _session_ended(session_id: Optional[str]) -> JSONResponse:
+    ended = JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content={"detail": "Your session has ended. Please sign in again."},
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    _clear_refresh_cookie(ended, session_id)
+    return ended
+
+
+@router.post("/refresh", response_model=TokenResponse)
+def refresh_session(
+    request: Request,
+    response: Response,
+    x_session_id: Optional[str] = Header(None),
+    db: Session = Depends(get_db),
+):
+    """Exchange the refresh cookie for a new access token. 401 means the person has to sign in again."""
+    session_id = _valid_session_id(x_session_id)
+    refresh_token, remember = _read_refresh_cookie(request, session_id)
+    session_client = _session_client()
+    if not refresh_token or not session_client:
+        return _session_ended(session_id)
+
+    try:
+        session = session_client.auth.refresh_session(refresh_token).session
+    except Exception as exc:
+        if _is_rejected_by_auth(exc):
+            return _session_ended(session_id)
+        # Supabase is unreachable or busy: keep the cookie, so the session survives a short outage
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Your session could not be renewed right now. Please try again in a moment.",
+        ) from exc
+
+    user = _find_user(db, session.user) if session and session.user else None
+    if not user:
+        return _session_ended(session_id)
+
+    _set_refresh_cookie(response, session_id, session.refresh_token, remember)
+    return TokenResponse(
+        access_token=session.access_token,
+        expires_at=_session_expiry(session),
+        session_id=session_id,
+        user=UserResponse.model_validate(user),
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(request: Request, x_session_id: Optional[str] = Header(None)):
+    """End this one session at Supabase and clear its cookie. Always succeeds for the browser."""
+    session_id = _valid_session_id(x_session_id)
+    refresh_token, _ = _read_refresh_cookie(request, session_id)
+    session_client = _session_client()
+    if refresh_token and session_client:
+        try:
+            session = session_client.auth.refresh_session(refresh_token).session
+            session_client.auth.admin.sign_out(session.access_token, "local")
+        except Exception as exc:
+            print(f"[Auth Logout] Session could not be ended at Supabase: {type(exc).__name__}")
+    done = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_refresh_cookie(done, session_id)
+    return done
 
 
 @router.get("/me", response_model=UserResponse)

@@ -43,6 +43,7 @@ export function ReviewPublishSection({
   const [previewMode, setPreviewMode] = useState<PreviewMode>('INVESTOR_PRE_CONSENT');
   const [previewDetail, setPreviewDetail] = useState<VentureDetail | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [showFullPdpPreview, setShowFullPdpPreview] = useState(false);
 
   const [correctionTagline, setCorrectionTagline] = useState('');
@@ -55,6 +56,7 @@ export function ReviewPublishSection({
   // Founder Correction Requests Management Queue
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequestRecord[]>([]);
   const [correctionsSupported, setCorrectionsSupported] = useState(true);
+  const [correctionsFailed, setCorrectionsFailed] = useState(false);
   const [crStatusFilter, setCrStatusFilter] = useState<string>('ALL');
   const [crVentureFilter, setCrVentureFilter] = useState<string>('ALL');
   const [crIndustryFilter, setCrIndustryFilter] = useState<string>('ALL');
@@ -80,6 +82,8 @@ export function ReviewPublishSection({
         const status = (err as { status?: number })?.status;
         if (!cancelled && (status === 404 || status === 405 || status === 501)) {
           setCorrectionsSupported(false);
+        } else if (!cancelled) {
+          setCorrectionsFailed(true);
         }
       });
     return () => {
@@ -159,6 +163,7 @@ export function ReviewPublishSection({
     if (!activeId) return;
     let cancelled = false;
     setLoadingPreview(true);
+    setPreviewFailed(false);
     fetchAdminVenturePreview(activeId, previewMode, token)
       .then((data) => {
         if (!cancelled) {
@@ -169,6 +174,7 @@ export function ReviewPublishSection({
       .catch(() => {
         if (!cancelled) {
           setPreviewDetail(null);
+          setPreviewFailed(true);
           setLoadingPreview(false);
         }
       });
@@ -420,7 +426,9 @@ export function ReviewPublishSection({
           </select>
         </div>
 
-        {filteredCorrectionRequests.length === 0 ? (
+        {correctionsFailed ? (
+          <p className="nv-muted" role="alert">These requests could not be loaded. Please refresh the page.</p>
+        ) : filteredCorrectionRequests.length === 0 ? (
           <EmptyPanel
             title={
               correctionsSupported
@@ -608,7 +616,9 @@ export function ReviewPublishSection({
             </div>
           </div>
 
-          {loadingPreview || !previewDetail ? (
+          {previewFailed ? (
+            <p className="nv-muted" role="alert">The preview could not be loaded. Please try again.</p>
+          ) : loadingPreview || !previewDetail ? (
             <p className="nv-muted">Loading canonical preview...</p>
           ) : showFullPdpPreview ? (
             <MainVenturePdpWrapper

@@ -1,27 +1,8 @@
-import { loadStoredSession } from '../../services/authClient';
+import { authorizedJson, loadStoredSession } from '../../services/session';
 import type { InvestorMandate, MatchCase, VentureDetail } from './types';
 
-async function pdpFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const session = loadStoredSession();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(init?.headers as Record<string, string> | undefined),
-  };
-  if (session?.accessToken && !session.accessToken.startsWith('demo-local-')) {
-    headers.Authorization = `Bearer ${session.accessToken}`;
-  }
-  const res = await fetch(`/api${path}`, { ...init, headers });
-  if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    try {
-      const data = (await res.json()) as { detail?: string };
-      if (data?.detail) msg = data.detail;
-    } catch {
-      // ignore non-JSON body
-    }
-    throw new Error(msg);
-  }
-  return (await res.json()) as T;
+function pdpFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  return authorizedJson<T>(`/api${path}`, loadStoredSession()?.accessToken ?? '', init);
 }
 
 export class Api {
