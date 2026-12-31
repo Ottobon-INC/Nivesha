@@ -9,6 +9,7 @@ import { parseDisplayAmountINR, FOUNDER_TOLD_US } from './universalDisplayUtils'
 interface UseOfFundsSectionProps {
   section: UniversalSectionEnvelope<UseOfFundsData>;
   capitalTargetDisplay: string;
+  capitalTargetINR: number | null;
   /** Used when the section itself has no amounts. */
   writtenPlan?: StoryFacts['spending'];
 }
@@ -16,6 +17,7 @@ interface UseOfFundsSectionProps {
 export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
   section,
   capitalTargetDisplay,
+  capitalTargetINR,
   writtenPlan = [],
 }) => {
   const { data, status, provenance } = section;
@@ -28,7 +30,9 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
       }),
     [data.allocationItems, data.estimatedFromLegacy]
   );
-  const hasPositiveTotal = enrichedItems.some((it) => it.size > 0);
+  // Amounts read from a sentence are drawn only if they add up to exactly what the founder asks for
+  const total = enrichedItems.reduce((sum, it) => sum + it.size, 0);
+  const canDraw = total > 0 && (!data.estimatedFromLegacy || total === capitalTargetINR);
 
   if (section.status === 'not_applicable') return null;
 
@@ -74,15 +78,15 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
                   )}
                 </div>
 
-                {hasPositiveTotal && (
+                {canDraw && (
                   <SpendPicture items={enrichedItems.filter((it) => it.size > 0)} />
                 )}
-                {enrichedItems.some((it) => it.size === 0) && (
+                {enrichedItems.some((it) => it.size === 0 || !canDraw) && (
                   <ul className="nv-spend-plain">
                     {enrichedItems
-                      .filter((it) => it.size === 0)
+                      .filter((it) => it.size === 0 || !canDraw)
                       .map((it) => (
-                        <li key={it.item}>{it.item}: Amount not provided</li>
+                        <li key={it.item}>{it.item}: {it.size > 0 ? it.amountDisplay : 'Amount not provided'}</li>
                       ))}
                   </ul>
                 )}

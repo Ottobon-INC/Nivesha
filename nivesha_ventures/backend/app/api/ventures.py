@@ -818,6 +818,22 @@ def create_venture(
     return _build_detail_response(v, current_user, db)
 
 
+def _refuse_if_changed_since(v: Venture, based_on: Dict[str, Any]) -> None:
+    """409 if a field the sender is changing no longer holds the value they were looking at."""
+    for field, seen in based_on.items():
+        if field == "venture_story":
+            story = v.venture_story or {}
+            changed = isinstance(seen, dict) and any(story.get(key) != value for key, value in seen.items())
+        else:
+            changed = field in VentureUpdateRequest.model_fields and getattr(v, field, seen) != seen
+        if changed:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Our team changed these details while you were editing, so nothing was saved. "
+                "Copy your text, press Cancel, refresh the page and make your change again.",
+            )
+
+
 @router.patch("/{id}", response_model=VentureDetailResponse)
 def update_venture(
     id: str,
@@ -833,6 +849,10 @@ def update_venture(
         raise HTTPException(status_code=403, detail="You can only modify your own venture showcase.")
 
     update_data = payload.model_dump(exclude_unset=True)
+    based_on = update_data.pop("based_on", None)
+    if based_on:
+        db.refresh(v, with_for_update=True)  # nobody else can save between this check and our own save
+        _refuse_if_changed_since(v, based_on)
 
     # Founders cannot mutate reviewer-only diligence findings or assign VERIFIED status (DEP-04)
     if current_user.role != UserRole.REVIEWER:
@@ -867,6 +887,9 @@ def update_venture(
         )
         if "custom_answers" in update_data:
             update_data["custom_answers"] = _sanitize_founder_custom_answers(update_data["custom_answers"])
+        # A founder saves only the parts of the story they send. The rest may be our team's work.
+        if isinstance(update_data.get("venture_story"), dict):
+            update_data["venture_story"] = {**(v.venture_story or {}), **update_data["venture_story"]}
 
     if "sector" in update_data and update_data["sector"]:
         update_data["sector"] = _normalize_sector(update_data["sector"])

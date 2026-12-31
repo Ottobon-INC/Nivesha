@@ -23,7 +23,7 @@ import { UniversalWalkthrough } from './UniversalWalkthrough';
 import { UseOfFundsSection } from './UseOfFundsSection';
 import { StoryHero } from '../story/StoryHero';
 import { MoneyBackChapter, StoryChapters } from '../story/StorySections';
-import { readStoryFacts } from '../story/storyFacts';
+import { isStockPhoto, readStoryFacts } from '../story/storyFacts';
 import { scrollToSection } from './universalDisplayUtils';
 import '../../VenturePDPView.css';
 import './UniversalVenturePDP.css';
@@ -111,10 +111,9 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
   const [brokenPhotos, setBrokenPhotos] = useState<string[]>([]);
 
-  // A photo that cannot be loaded is left out everywhere, instead of showing a broken picture
+  // Left out everywhere: a photo that cannot be loaded, and a stock photo, which does not show this business
   const venture = useMemo<VentureDetail>(() => {
-    if (brokenPhotos.length === 0) return suppliedVenture;
-    const usable = (url?: string | null) => (url && brokenPhotos.includes(url) ? null : url);
+    const usable = (url?: string | null) => (url && (brokenPhotos.includes(url) || isStockPhoto(url)) ? null : url);
     return {
       ...suppliedVenture,
       hero_image_url: usable(suppliedVenture.hero_image_url),
@@ -240,10 +239,11 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
             <UseOfFundsSection
               section={s.useOfFunds}
               writtenPlan={facts.spending}
+              capitalTargetINR={venture.capital_target}
               capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
             />
           )}
-          {facts.moneyBack && s.interactiveMyMoney.status !== 'restricted' && (
+          {(facts.moneyBack || typeof venture.venture_story?.investment_proposal === 'string') && s.interactiveMyMoney.status !== 'restricted' && (
             <MoneyBackChapter
               money={facts.moneyBack}
               offer={typeof venture.venture_story?.investment_proposal === 'string' ? venture.venture_story.investment_proposal : ''}

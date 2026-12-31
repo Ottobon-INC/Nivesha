@@ -1,15 +1,13 @@
 export function formatINR(val?: number | null): string {
   if (val === undefined || val === null || isNaN(val)) return 'Unspecified';
   if (val === 0) return '₹0';
-  if (val >= 10000000) {
-    const cr = val / 10000000;
-    return `₹${cr.toFixed(cr % 1 === 0 ? 0 : 2)} Cr`;
-  }
-  if (val >= 100000) {
-    const lk = val / 100000;
-    return `₹${lk.toFixed(lk % 1 === 0 ? 0 : 2)} Lakh`;
-  }
-  return `₹${val.toLocaleString('en-IN')}`;
+  const abs = Math.abs(val);
+  const sign = val < 0 ? '-' : '';
+  const short = (n: number) => String(Number(n.toFixed(2)));
+  // Rounded first: ₹99,99,999 is ₹1 Cr, not "₹100 Lakh"
+  if (Number((abs / 100000).toFixed(2)) >= 100) return `${sign}₹${Number(short(abs / 10000000)).toLocaleString('en-IN')} Cr`;
+  if (abs >= 100000) return `${sign}₹${short(abs / 100000)} Lakh`;
+  return `${sign}₹${abs.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }
 
 export function formatDate(dateStr?: string | null): string {

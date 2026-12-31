@@ -343,6 +343,9 @@ class VentureUpdateRequest(BaseModel):
     missing_information: Optional[List[str]] = None
     venture_story: Optional[Dict[str, Any]] = None
     verification_status: Optional[VerificationStatus] = None
+    # What the sender saw before editing, for the fields they changed. If one of them has changed since,
+    # nothing is saved, so two people cannot overwrite each other without noticing.
+    based_on: Optional[Dict[str, Any]] = None
 
     @field_validator("capital_target", "ticket_min", "ticket_max", mode="before")
     @classmethod

@@ -248,3 +248,5 @@
   .nvs-page .nv-more > summary { padding: 16px 20px; }
   .nvs-units { display: flex; } .nvs-units output { flex: 1; min-width: 0; }
 }
+
+.nvs-page .nvs-note { margin-top: 12px; max-width: 62ch; font: 400 15px/1.5 var(--font-sans); color: var(--nvs-quiet); }

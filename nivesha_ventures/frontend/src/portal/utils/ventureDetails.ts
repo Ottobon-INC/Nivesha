@@ -110,7 +110,7 @@ export function checkDraft(d: VentureDetailsDraft): DraftErrors {
   return errors;
 }
 
-export function toPayload(d: VentureDetailsDraft, venture: VentureDetail | null): VentureDetailsPayload {
+export function toPayload(d: VentureDetailsDraft): VentureDetailsPayload {
   return {
     company_name: d.companyName.trim(),
     tag_line: d.tagLine.trim(),
@@ -123,18 +123,24 @@ export function toPayload(d: VentureDetailsDraft, venture: VentureDetail | null)
     ticket_max: readMoney(d.perInvestorMax),
     proposed_arrangement: d.arrangement,
     capital_structures: d.arrangement === 'NEED_GUIDANCE' ? [] : [d.arrangement],
-    venture_story: { ...(venture?.venture_story ?? {}), use_of_capital: d.useOfMoney.trim() },
+    // Only the founder's own part: the server keeps the rest of the story, which may be our team's work
+    venture_story: { use_of_capital: d.useOfMoney.trim() },
   };
 }
 
-/** Only what the founder changed, so work our team has done meanwhile is not overwritten. */
+/** Only what the founder changed, with what they saw before, so the server can refuse if our team changed it too. */
 export function changedOnly(
   draft: VentureDetailsDraft,
   venture: VentureDetail,
-): Partial<VentureDetailsPayload> {
-  const before = toPayload(draftFromVenture(venture), venture);
-  const after = toPayload(draft, venture);
-  return Object.fromEntries(
-    Object.entries(after).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof VentureDetailsPayload])),
+): Partial<VentureDetailsPayload> & { based_on?: Record<string, unknown> } {
+  const before = toPayload(draftFromVenture(venture));
+  const after = toPayload(draft);
+  const keys = (Object.keys(after) as Array<keyof VentureDetailsPayload>).filter(
+    (key) => JSON.stringify(after[key]) !== JSON.stringify(before[key]),
   );
+  if (keys.length === 0) return {};
+  const pick = (from: Record<string, any>) => Object.fromEntries(keys.map((key) => [key, from[key]]));
+  const seen = pick(venture);
+  if ('venture_story' in seen) seen.venture_story = { use_of_capital: venture.venture_story?.use_of_capital ?? null };
+  return { ...pick(after), based_on: seen };
 }

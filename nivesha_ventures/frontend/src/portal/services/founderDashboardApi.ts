@@ -94,7 +94,7 @@ export async function saveVentureDetails(
   if (!venture) {
     return authorizedJson<VentureDetail>('/api/ventures', token, {
       method: 'POST',
-      body: JSON.stringify(toPayload(draft, null)),
+      body: JSON.stringify(toPayload(draft)),
     });
   }
   const changes = changedOnly(draft, venture);

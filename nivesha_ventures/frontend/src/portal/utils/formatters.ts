@@ -7,15 +7,11 @@ export function formatINR(val?: number | null): string {
   if (val === 0) return '₹0';
   const abs = Math.abs(val);
   const sign = val < 0 ? '-' : '';
-  if (abs >= 10000000) {
-    const cr = abs / 10000000;
-    return `${sign}₹${cr.toFixed(cr % 1 === 0 ? 0 : 2)} Cr`;
-  }
-  if (abs >= 100000) {
-    const lk = abs / 100000;
-    return `${sign}₹${lk.toFixed(lk % 1 === 0 ? 0 : 2)} Lakh`;
-  }
-  return `${sign}₹${abs.toLocaleString('en-IN')}`;
+  const short = (n: number) => String(Number(n.toFixed(2)));
+  // Rounded first: ₹99,99,999 is ₹1 Cr, not "₹100 Lakh"
+  if (Number((abs / 100000).toFixed(2)) >= 100) return `${sign}₹${Number(short(abs / 10000000)).toLocaleString('en-IN')} Cr`;
+  if (abs >= 100000) return `${sign}₹${short(abs / 100000)} Lakh`;
+  return `${sign}₹${abs.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }
 
 export function formatMoneyField(field?: MoneyINRField | null): string {

@@ -234,7 +234,7 @@ const restaurantVenture = baseVenture({
   },
 });
 expect(
-  extractHistoricalPerformanceRows(restaurantVenture).some((r) => r.value === '₹3.20 Lakh'),
+  extractHistoricalPerformanceRows(restaurantVenture).some((r) => r.value === '₹3.2 Lakh'),
   'restaurant numeric declared revenue formatted cleanly',
 );
 expect(
@@ -243,7 +243,7 @@ expect(
 );
 const restGrowth = extractGrowthProjectionRows(restaurantVenture);
 expect(
-  restGrowth.some((r) => r.label === 'Projected Monthly Revenue' && r.value === '₹8.50 Lakh'),
+  restGrowth.some((r) => r.label === 'Projected Monthly Revenue' && r.value === '₹8.5 Lakh'),
   'restaurant numeric projected revenue formatted cleanly without redundant (Projection)',
 );
 expect(

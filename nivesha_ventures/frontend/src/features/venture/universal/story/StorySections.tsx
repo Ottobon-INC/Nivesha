@@ -51,6 +51,7 @@ export const StoryChapters: React.FC<{ venture: VentureDetail; progress: StoryFa
       {why && (
         <Chapter title="Why now">
           <StoryText text={why} className="nvs-prose" />
+          <p className="nvs-note">This is the founder's view of the market. Our team has not checked it.</p>
         </Chapter>
       )}
       {photos.length > 0 && (
@@ -96,14 +97,13 @@ const STEP_WORDS: Array<[RegExp, string]> = [
 ];
 const plainStep = (text: string) => STEP_WORDS.find(([pattern]) => pattern.test(text))?.[1] ?? text;
 
-const LoanCalendar: React.FC<{ loan: Extract<MoneyBack, { kind: 'loan' }> }> = ({ loan }) => {
+const LoanCalendar: React.FC<{ loan: Extract<MoneyBack, { kind: 'loan' }> }> = ({ loan: { principal, months, plan } }) => {
   const ref = useRef<HTMLElement>(null);
   const small = useSmall(ref);
-  const { principal, months, monthly } = loan;
   const W = small ? 400 : 860;
-  const known = monthly !== null;
-  const H = known ? (small ? 210 : 300) : 70;
   const w = W / months;
+  const H = !plan ? 70 : plan.type === 'EMI' ? 110 : small ? 210 : 300;
+  const most = plan ? plan.monthly + plan.atEnd : 1;
   return (
     <figure ref={ref} className="nvs-figure">
       <svg viewBox={`0 0 ${W} ${H + 30}`} aria-hidden="true">
@@ -113,12 +113,12 @@ const LoanCalendar: React.FC<{ loan: Extract<MoneyBack, { kind: 'loan' }> }> = (
         <line x1={0} x2={W} y1={H} y2={H} className="nvs-base" />
         {range(months).map((i) => {
           const last = i === months - 1;
-          const interest = known ? Math.max(3, ((monthly / principal) * H)) : H;
+          const monthly = plan ? Math.max(3, (plan.monthly / most) * H) : H;
           return (
             <g key={i}>
-              {known && last && <rect x={i * w + 2} y={0} width={w - 4} height={H - interest - 3} className="nvs-investor" />}
-              <rect x={i * w + 2} y={H - interest} width={w - 4} height={interest} className={known ? 'nvs-investor' : 'nvs-hatch'} />
-              {(i === 0 || (i + 1) % 6 === 0) && (
+              {plan && plan.atEnd > 0 && last && <rect x={i * w + 2} y={0} width={w - 4} height={H - monthly - 3} className="nvs-investor" />}
+              <rect x={i * w + 2} y={H - monthly} width={w - 4} height={monthly} className={plan ? 'nvs-investor' : 'nvs-hatch'} />
+              {(i === 0 || (i + 1) % (months > 48 ? 12 : 6) === 0) && (
                 <text x={i * w + w / 2} y={H + 21} textAnchor={i === 0 ? 'start' : last ? 'end' : 'middle'} dx={i === 0 ? -w / 2 : last ? w / 2 : 0} fontSize={14} className="nvs-room">
                   {i === 0 ? 'Month 1' : i + 1}
                 </text>
@@ -128,23 +128,23 @@ const LoanCalendar: React.FC<{ loan: Extract<MoneyBack, { kind: 'loan' }> }> = (
         })}
       </svg>
       <figcaption>
-        {known ? (
+        {plan ? (
           <>
             <strong>
-              {formatINR(monthly)} each month, then {formatINR(principal)} in month {months}
+              {plan.type === 'EMI'
+                ? `${formatINR(plan.monthly)} each month for ${months} months`
+                : `${formatINR(plan.monthly)} each month, then ${formatINR(principal)} in month ${months}`}
             </strong>
             <p>
-              Drawn to scale for the whole loan. If every payment is made, {formatINR(principal)} lent brings back{' '}
-              {formatINR(principal + monthly * months)}. Most of it comes only at the very end.
+              Calculated from the founder's terms, for the whole loan. If every payment is made, {formatINR(principal)} lent brings back{' '}
+              {formatINR(plan.total)} before tax.{' '}
+              {plan.type === 'EMI' ? 'Each payment is part interest and part of the loan itself.' : 'Most of it comes only at the very end.'}
             </p>
           </>
         ) : (
           <>
-            <strong>{months} months, amounts not known yet</strong>
-            <p>
-              {loan.fromSales ? 'Repayments follow sales: more in a good month, less in a slow one. ' : ''}
-              The striped bars show that the founder has not given monthly amounts.
-            </p>
+            <strong>{months} months, payments not confirmed yet</strong>
+            <p>The striped bars show that the founder has not confirmed how much is paid each month.</p>
           </>
         )}
       </figcaption>
@@ -169,8 +169,7 @@ const ShareSquares: React.FC<{ share: Extract<MoneyBack, { kind: 'share' }> }> =
     </div>
     <figcaption>
       <strong>
-        {share.from === share.to ? `${share.from}%` : `${share.from}% to ${share.to}%`} of the{' '}
-        {share.of === 'company' ? 'company' : "project's profit"}
+        {share.from === share.to ? `${share.from}%` : `${share.from}% to ${share.to}%`} of the company
       </strong>
       <p>
         One square is 1%. This is the share offered for the full amount. If you put in part of it, you get part of the share.
@@ -183,24 +182,23 @@ const ShareSquares: React.FC<{ share: Extract<MoneyBack, { kind: 'share' }> }> =
 const howItWorks = (money: MoneyBack): string => {
   switch (money.kind) {
     case 'loan':
-      return money.monthly !== null
-        ? `This is a loan at ${money.rate}. You lend the money, the business pays you interest every month, and it returns the full amount after ${money.months} months.`
-        : `This is a loan at ${money.rate}, to be repaid within ${money.months} months.`;
+      if (!money.plan) return `This is a loan at ${money.ratePct}% a year, to be repaid within ${money.months} months.`;
+      return money.plan.type === 'EMI'
+        ? `This is a loan at ${money.ratePct}% a year. The business pays the same amount every month (EMI), and after ${money.months} months the loan is fully repaid.`
+        : `This is a loan at ${money.ratePct}% a year. You lend the money, the business pays you interest every month, and it returns the full amount after ${money.months} months.`;
     case 'order':
       return 'You are paid from what the film earns. Money is paid out in this order, and each step must be covered before the next one gets anything.';
     case 'share':
-      return money.of === 'company'
-        ? 'You would own part of the company. You earn when it pays out profit, or if you later sell your share for more than you paid. There is no fixed date for getting your money back.'
-        : 'You would get part of the profit when the project is finished and sold. If there is no profit, there is nothing to share.';
+      return 'You would own part of the company. You earn when it pays out profit, or if you later sell your share for more than you paid. There is no fixed date for getting your money back.';
   }
 };
 
-export const MoneyBackChapter: React.FC<{ money: MoneyBack; offer: string; conflict?: string | null }> = ({ money, offer, conflict }) => (
+export const MoneyBackChapter: React.FC<{ money: MoneyBack | null; offer: string; conflict?: string | null }> = ({ money, offer, conflict }) => (
   <Chapter id="sec-money-back" title="How your money could come back">
-    <p className="nvs-prose">{howItWorks(money)}</p>
-    {money.kind === 'loan' && <LoanCalendar loan={money} />}
-    {money.kind === 'share' && <ShareSquares share={money} />}
-    {money.kind === 'order' && (
+    <p className="nvs-prose">{money ? howItWorks(money) : 'The founder has described the offer, but the exact terms are not confirmed yet. We draw them once they are.'}</p>
+    {money?.kind === 'loan' && <LoanCalendar loan={money} />}
+    {money?.kind === 'share' && <ShareSquares share={money} />}
+    {money?.kind === 'order' && (
       <ol className="nvs-order">
         {money.steps.map((step) => (
           <li key={step.text} className={step.isInvestor ? 'is-investor' : undefined}>
@@ -221,6 +219,14 @@ export const MoneyBackChapter: React.FC<{ money: MoneyBack; offer: string; confl
 
 /** What stands behind the investor's money, at the same scale as the money itself. */
 export const SecurityPicture: React.FC<{ security: Security }> = ({ security: { value, asked, what } }) => {
+  if (!value || !asked) {
+    return (
+      <div className="nvs-prose">
+        <StoryText text={what} />
+        <p className="nvs-note">This is what the founder offers as security. Its value is not confirmed, so we do not compare it with the amount asked for.</p>
+      </div>
+    );
+  }
   const most = Math.max(value, asked);
   const times = value / asked;
   return (

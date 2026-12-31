@@ -24,7 +24,9 @@ interface VentureDetailsFormProps {
 
 type Key = keyof VentureDetailsDraft;
 
-export function VentureDetailsForm({ venture, companyName, token, onSaved, onCancel }: VentureDetailsFormProps) {
+export function VentureDetailsForm({ venture: latest, companyName, token, onSaved, onCancel }: VentureDetailsFormProps) {
+  // The venture as it was when the form was opened. If the page reloads it meanwhile, that must not look like the founder's change
+  const [venture] = useState(latest);
   const [draft, setDraft] = useState<VentureDetailsDraft>(() => draftFromVenture(venture, companyName));
   const [errors, setErrors] = useState<DraftErrors>({});
   const [failure, setFailure] = useState<string | null>(null);

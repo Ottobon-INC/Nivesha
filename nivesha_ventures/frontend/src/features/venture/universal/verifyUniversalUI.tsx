@@ -1,4 +1,6 @@
-import { readStoryFacts } from './story/storyFacts';
+import { formatINR } from '../../../shared/formatters';
+import { buildUniversalVentureModel } from './universalVentureModel';
+import { readStoryFacts, rupees } from './story/storyFacts';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { VentureDetail } from '../../../shared/types';
@@ -470,7 +472,7 @@ for (const seed of ALL_SEED_VENTURES) {
   );
   const perfPlain = unescapeHtml(sliceSectionByNumber(html, 3));
   assert(perfPlain.includes('₹3.85 Cr'), 'R2-1 UI: financial_records.annual_turnover rendered in #sec-performance');
-  assert(perfPlain.includes('₹3.20 Lakh'), 'R2-1 UI: custom_answers.declared_monthly_revenue rendered in #sec-performance');
+  assert(perfPlain.includes('₹3.2 Lakh'), 'R2-1 UI: custom_answers.declared_monthly_revenue rendered in #sec-performance');
   assert(perfPlain.includes('Profitable'), 'R2-1 UI: profitability_status rendered in #sec-performance');
   assert(perfPlain.includes('Yes'), 'R2-1 UI: existing_loans boolean rendered as Yes in #sec-performance');
   assert(!unescapeHtml(html).includes('UI_R21_SECRET_LEAK'), 'R2-1 UI: unknown financial_records key suppressed');
@@ -882,7 +884,49 @@ for (const seed of ALL_SEED_VENTURES) {
   const facts = (id: string) => readStoryFacts(ALL_SEED_VENTURES.find((v) => v.id === id)!);
   const scenes = Object.fromEntries(ALL_SEED_VENTURES.map((v) => [v.id, readStoryFacts(v).scene?.kind]));
   assert(new Set(Object.values(scenes)).size === ALL_SEED_VENTURES.length, `Pictures: every demo venture has its own drawing, got ${JSON.stringify(scenes)}`);
-  assert(facts('ven-malabar-01').security!.value < facts('ven-malabar-01').security!.asked, 'Pictures: security smaller than the loan is shown as smaller');
+  assert(facts('ven-malabar-01').security?.value === null, 'Pictures: a value that is only in a sentence is not compared');
+
+  const terms = (arrangement_details: Record<string, unknown>, venture_story: Record<string, unknown> = {}) =>
+    readStoryFacts(makeFixtureVenture({ business_context: '', arrangement_details, venture_story } as never));
+  // The founder keeps 74% and offers 26%: 74% must never be shown as the offer
+  for (const text of ['Founder retains 74% and offers 26%', '74% retained, 26% offered', '26% (founder keeps 74%)', '26% or 18% debt', 'Up to 26%']) {
+    assert(terms({ equity_offered: text }).moneyBack === null, `Share: "${text}" is unclear and must not be drawn`);
+  }
+  assert(terms({}, { investment_proposal: 'Founder keeps a 74% equity stake.' }).moneyBack === null, 'Share: never read from a sentence');
+  assert(JSON.stringify(terms({ equity_offered: '12.5% to 15.0%' }).moneyBack) === '{"kind":"share","from":12.5,"to":15}', 'Share: a clear range is drawn');
+
+  // Loans: the picture and "Try an amount" must agree, and an unknown plan is never guessed
+  const debt = (type?: string) => ({ loan_amount: 2500000, arrangement_specific: { debt: { interest_rate_pct: 18, tenure_months: 18, repayment_structure_type: type } } });
+  const plan = (t: Record<string, unknown>) => {
+    const money = terms(t).moneyBack;
+    return money?.kind === 'loan' ? money.plan : undefined;
+  };
+  const emi = plan(debt('EMI_REDUCING_BALANCE'));
+  const tried = buildUniversalVentureModel(
+    makeFixtureVenture({ proposed_arrangement: 'DEBT', capital_target: 2500000, ticket_min: 2500000, ticket_max: 2500000, arrangement_details: debt('EMI_REDUCING_BALANCE') }),
+    { selectedAmountINR: 2500000 }
+  ).sections.interactiveMyMoney.data.schedule;
+  assert(emi?.type === 'EMI' && emi.atEnd === 0 && emi.monthly === tried?.[0].totalINR && emi.total === tried?.[1].totalINR, `Loan: EMI must match "Try an amount", got ${JSON.stringify({ emi, tried })}`);
+  assert(plan(debt('SIMPLE_MONTHLY_BULLET'))?.monthly === 37500, 'Loan: interest first, everything at the end');
+  assert(plan(debt()) === null, 'Loan: no repayment type, no plan');
+  const old = { loan_amount: 2500000, tenure_months: 18, interest_rate: '18.0% per annum' };
+  assert(plan({ ...old, calculation_basis: 'EMI of ₹1,59,514 per month', total_interest_payable: 371252 }) === null, 'Loan: an EMI in words is not drawn as interest only');
+  assert(plan({ ...old, calculation_basis: 'Monthly interest on reducing balance', total_interest_payable: 675000 }) === null, 'Loan: reducing balance is not interest only');
+
+  // Plans are not achievements
+  const says = (current_position: string) => terms({}, { current_position });
+  assert(says('620 daily orders from 3 dark stores').scene?.kind === 'orders', 'Counts: today is drawn');
+  for (const text of ['Targeting 620 daily orders from 3 dark stores', 'We plan 620 daily orders and 3 dark stores', '620 daily orders from 3 dark stores by March 2027', 'Projected 620 daily orders, 3 dark stores']) {
+    assert(says(text).scene?.kind !== 'orders', `Counts: "${text}" is a plan`);
+  }
+  assert(says('Expected to be 60% complete by June').progress === null && says('Work is 60% complete').progress?.pct === 60, 'Counts: expected progress is not progress');
+
+  for (const [amount, shown] of [[9999999, '₹1 Cr'], [9994999, '₹99.95 Lakh'], [92000000, '₹9.2 Cr'], [150000, '₹1.5 Lakh'], [99999, '₹99,999'], [15000000000, '₹1,500 Cr'], [-150000, '-₹1.5 Lakh']] as const) {
+    assert(formatINR(amount) === shown, `Amounts: ${amount} must read ${shown}, got ${formatINR(amount)}`);
+  }
+  for (const [text, value] of [['₹1.15 Cr', 11500000], ['₹14 Lakhs', 1400000], ['₹1,59,514', 159514], ['₹50k', 50000], ['₹6–7 Cr', null], ['₹6 to ₹7 Cr', null]] as const) {
+    assert(rupees(text) === value, `Amounts: "${text}" must be read as ${value}, got ${rupees(text)}`);
+  }
 
   const bare = makeFixtureVenture({ venture_story: undefined, arrangement_details: undefined, business_context: 'We make films.' });
   const none = readStoryFacts(bare);
@@ -896,6 +940,11 @@ for (const seed of ALL_SEED_VENTURES) {
     arrangement_details: { loan_amount: { status: 'REDACTED' }, tenure_months: { status: 'REDACTED' }, collateral_valuation: { status: 'REDACTED' } },
   } as unknown as VentureDetail);
   assert(hidden.progress === null && hidden.moneyBack === null && hidden.security === null, 'Pictures: hidden information is never drawn');
+
+  const photoPage = (url: string) =>
+    renderToStaticMarkup(<UniversalVenturePDP venture={{ ...bare, gallery_urls: [url] }} currentUser={null} {...noopHandlers} />);
+  assert(photoPage('https://files.example.in/plant.jpg').includes('plant.jpg'), "Photos: a founder's own photo is shown");
+  assert(!photoPage('https://images.unsplash.com/photo-1').includes('unsplash'), 'Photos: a stock photo is never shown');
 
   const wrongSum = readStoryFacts({ ...bare, capital_target: 30000000, venture_story: { capital_requirement: '₹3 Cr (₹1.2 Cr stock, ₹1 Cr marketing)' } } as unknown as VentureDetail);
   assert(wrongSum.spending.length === 0, 'Pictures: a plan that does not add up is not drawn');

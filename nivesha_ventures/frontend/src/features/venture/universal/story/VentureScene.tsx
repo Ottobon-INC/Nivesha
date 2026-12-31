@@ -32,15 +32,11 @@ export function describeScene(scene: Scene): { title: string; groups: Group[]; n
         title: `${scene.total} units, ${formatINR(scene.unitPrice)} each`,
         groups: [{ key: 'units', tone: 'investor', text: 'One frame is one unit you can buy' }],
       };
-    case 'price':
+    case 'output':
       return {
-        title: `One pair sells for ${formatINR(scene.price)}`,
-        groups: [
-          { key: 'cost', tone: 'ink', text: `${formatINR(scene.cost)} to make it` },
-          { key: 'royalty', tone: 'mid', text: `${formatINR(scene.royalty)} to the celebrity partner` },
-          { key: 'left', tone: 'open', text: `${formatINR(scene.price - scene.cost - scene.royalty)} left` },
-        ],
-        note: 'Delivery, advertising, returns and salaries still have to be paid from what is left.',
+        title: `${scene.perMonth.toLocaleString('en-IN')} pairs a month`,
+        groups: [{ key: 'pairs', tone: 'ink', text: `One shoe is ${scene.each.toLocaleString('en-IN')} pairs` }],
+        note: 'This is how many the plant can make in a month, as the founder states it. It is not the number sold.',
       };
     case 'home':
       return {
@@ -57,25 +53,11 @@ export function describeScene(scene: Scene): { title: string; groups: Group[]; n
         groups: [
           { key: 'orders', tone: 'ink', text: 'One dot is one order' },
           { key: 'hubs', tone: 'open', text: 'Storeroom' },
-          ...(scene.left && scene.orderValue
-            ? [{ key: 'left', tone: 'mid' as const, text: `${formatINR(scene.left)} is left after delivery from an average order of ${formatINR(scene.orderValue)}` }]
-            : []),
         ],
         note: 'The number of dots is real. Their positions are not a map.',
       };
-    case 'beds': {
-      const share = scene.sharePct ? Math.round((scene.beds * scene.sharePct) / 100) : 0;
-      return {
-        title: `All ${scene.beds} hospital beds`,
-        groups: share
-          ? [
-              { key: 'share', tone: 'investor', text: `${scene.sharePct}% is for sale, as much as ${share} of these beds` },
-              { key: 'rest', tone: 'ink', text: 'Stays with the present owners' },
-            ]
-          : [{ key: 'rest', tone: 'ink', text: 'One mark is one bed' }],
-        note: share ? 'You would own a share of the whole hospital, not particular beds.' : undefined,
-      };
-    }
+    case 'beds':
+      return { title: `All ${scene.beds} hospital beds`, groups: [{ key: 'beds', tone: 'ink', text: 'One mark is one bed' }] };
     case 'seats':
       return {
         title: `The new place, with ${scene.seats} seats`,
@@ -155,27 +137,20 @@ const Units: React.FC<{ scene: Extract<Scene, { kind: 'units' }>; small: boolean
   );
 };
 
-const Price: React.FC<{ scene: Extract<Scene, { kind: 'price' }>; small: boolean }> = ({ scene, small }) => {
+const SHOE = 'M1 21 C0 15 2 9 4 5 C6 7 9 7 12 5 L15 2 L20 1 C23 6 28 10 35 13 C42 15 51 15 56 18 C59 20 60 22 60 24 L60 26 C60 28 58 29 56 29 L4 29 C2 29 0 27 1 24 Z';
+
+const Output: React.FC<{ scene: Extract<Scene, { kind: 'output' }>; small: boolean }> = ({ scene, small }) => {
+  const total = Math.round(scene.perMonth / scene.each);
+  const perRow = small ? 14 : 35;
   const W = small ? 400 : 1200;
-  const boxH = small ? 92 : 150;
-  // The shoe is a picture, so it may take more room on a phone; only the box under it is to scale
-  const k = small ? 0.55 : 1;
-  const shoeH = 300 * k;
-  const cost = (scene.cost / scene.price) * W;
-  const royalty = (scene.royalty / scene.price) * W;
+  const w = W / perRow;
+  const h = w * 0.78;
+  const size = (w * 0.82) / 60;
   return (
-    <svg viewBox={`0 0 ${W} ${shoeH + boxH}`} aria-hidden="true">
-      <g transform={`translate(${(W - 612 * k) / 2} ${6 * k}) scale(${k})`} className="nvs-line">
-        <path d="M14 214 C8 150 22 92 40 52 C62 66 96 70 124 52 C136 44 146 30 156 20 L206 14 C236 62 288 104 356 128 C430 152 520 150 566 184 C590 202 598 222 598 240 L16 240 Z" className="nvs-shoe" />
-        <path d="M6 240 L606 240 C612 262 602 286 574 288 L40 288 C16 288 4 264 6 240 Z" className="nvs-sole" />
-        <path d="M40 52 C58 96 56 160 40 240 M356 128 C330 168 322 202 324 240 M566 184 C520 184 478 204 462 240" />
-        <path d="M212 70 L262 40 M240 98 L292 66 M272 122 L324 90 M306 144 L356 112" strokeWidth={8} />
-        <path d="M120 240 C170 176 240 160 326 190" />
-        <path d="M60 264 L556 264" strokeDasharray="4 12" />
-      </g>
-      <rect x={0} y={shoeH} width={cost} height={boxH} data-g="cost" className="nvs-ink" />
-      <rect x={cost} y={shoeH} width={royalty} height={boxH} data-g="royalty" className="nvs-mid" />
-      <rect x={cost + royalty + 1} y={shoeH + 1} width={W - cost - royalty - 2} height={boxH - 2} data-g="left" className="nvs-open" />
+    <svg viewBox={`0 0 ${W} ${Math.ceil(total / perRow) * h}`} aria-hidden="true">
+      {range(total).map((i) => (
+        <path key={i} d={SHOE} data-g="pairs" className="nvs-ink" transform={`translate(${((i % perRow) * w).toFixed(1)} ${(Math.floor(i / perRow) * h).toFixed(1)}) scale(${size.toFixed(3)})`} />
+      ))}
     </svg>
   );
 };
@@ -215,10 +190,9 @@ const Orders: React.FC<{ scene: Extract<Scene, { kind: 'orders' }>; small: boole
   const R = Math.min(cell / 2 - 8, small ? 92 : 190);
   const lines = Math.ceil(scene.hubs / perLine);
   const dot = small ? 2.6 : 4.4;
-  const bar = scene.left && scene.orderValue ? (small ? 34 : 46) : 0;
   const mapH = lines * (R * 2 + 12);
   return (
-    <svg viewBox={`0 0 ${W} ${mapH + (bar ? bar + 22 : 0)}`} aria-hidden="true">
+    <svg viewBox={`0 0 ${W} ${mapH}`} aria-hidden="true">
       {range(scene.hubs).map((hub) => {
         const line = Math.floor(hub / perLine);
         const inLine = Math.min(perLine, scene.hubs - line * perLine);
@@ -237,12 +211,6 @@ const Orders: React.FC<{ scene: Extract<Scene, { kind: 'orders' }>; small: boole
           </g>
         );
       })}
-      {bar > 0 && (
-        <g>
-          <rect x={1} y={mapH + 20} width={W - 2} height={bar} className="nvs-open" />
-          <rect x={1} y={mapH + 20} width={(W - 2) * (scene.left! / scene.orderValue!)} height={bar} data-g="left" className="nvs-mid" />
-        </g>
-      )}
     </svg>
   );
 };
@@ -252,7 +220,6 @@ const Beds: React.FC<{ scene: Extract<Scene, { kind: 'beds' }>; small: boolean }
   const W = small ? 400 : 1200;
   const w = W / perRow;
   const h = small ? 46 : 78;
-  const share = scene.sharePct ? Math.round((scene.beds * scene.sharePct) / 100) : 0;
   const rows = Math.ceil(scene.beds / perRow);
   const aisle = small ? 14 : 26;
   const top = (r: number) => r * h + Math.floor(r / 2) * aisle;
@@ -263,10 +230,9 @@ const Beds: React.FC<{ scene: Extract<Scene, { kind: 'beds' }>; small: boolean }
         const x = (i % perRow) * w + w * 0.14;
         const y = top(r) + 3;
         const headUp = r % 2 === 0;
-        const mine = i < share;
         const bh = h - 8;
         return (
-          <g key={i} data-g={mine ? 'share' : 'rest'} className={mine ? 'nvs-investor' : 'nvs-ink'}>
+          <g key={i} data-g="beds" className="nvs-ink">
             <rect x={x} y={y} width={w * 0.72} height={bh} rx={3} />
             <rect x={x + w * 0.12} y={headUp ? y + 4 : y + bh - bh * 0.2 - 4} width={w * 0.48} height={bh * 0.2} rx={2} className="nvs-pillow" />
           </g>
@@ -360,7 +326,7 @@ export const VentureScene: React.FC<{ scene: Scene; chosenUnits?: number | null 
       <div className="nvs-drawing">
         {scene.kind === 'plots' && <Plots scene={scene} small={small} />}
         {scene.kind === 'units' && <Units scene={scene} small={small} chosen={units} />}
-        {scene.kind === 'price' && <Price scene={scene} small={small} />}
+        {scene.kind === 'output' && <Output scene={scene} small={small} />}
         {scene.kind === 'home' && <Home scene={scene} small={small} />}
         {scene.kind === 'orders' && <Orders scene={scene} small={small} />}
         {scene.kind === 'beds' && <Beds scene={scene} small={small} />}
