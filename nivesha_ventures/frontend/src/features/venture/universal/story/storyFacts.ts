@@ -45,8 +45,6 @@ export interface StoryFacts {
   security: Security | null;
   /** Share of a job the founder says is finished, or of a plant that is in use. */
   progress: { pct: number; label: string } | null;
-  /** The spending plan, when it is only written as "(₹1.2 Cr stock, ₹80 L tools)" next to the amount needed. */
-  spending: Array<{ item: string; amountINR: number }>;
 }
 
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -201,17 +199,6 @@ export const isStockPhoto = (url: string): boolean =>
   /^https?:\/\/(?:[\w-]+\.)*(?:unsplash|pexels|pixabay|shutterstock|istockphoto|gettyimages|freepik)\.com\//i.test(url);
 
 /** A written list is drawn only if its parts add up to exactly the amount the founder asks for. */
-function readSpending(requirement: string, target: number | null): StoryFacts['spending'] {
-  const list = requirement.match(/\(([^)]*₹[^)]*)\)/)?.[1];
-  if (!list || !target) return [];
-  const items = list.split(/,\s*(?:and\s+)?|\s\+\s/).flatMap((part) => {
-    const amountINR = rupees(part);
-    const item = part.replace(new RegExp(RUPEES, 'i'), '').trim();
-    return amountINR && item ? [{ item, amountINR }] : [];
-  });
-  return items.length > 1 && items.reduce((sum, it) => sum + it.amountINR, 0) === target ? items : [];
-}
-
 export function readStoryFacts(venture: VentureDetail): StoryFacts {
   const terms = asRecord(venture.arrangement_details);
   const story = asRecord(venture.venture_story);
@@ -225,7 +212,6 @@ export function readStoryFacts(venture: VentureDetail): StoryFacts {
     scene: readScene(venture, terms, story),
     moneyBack: readMoneyBack(terms),
     security: readSecurity(terms, asNumber(terms.loan_amount) ?? target),
-    spending: readSpending(asText(story.capital_requirement), target),
     progress: progress && progress <= 100 ? { pct: progress, label: done ? 'of this phase is complete' : 'of the plant is in use' } : null,
   };
 }

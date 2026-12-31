@@ -238,8 +238,6 @@ const UniversalVenturePDPInner: React.FC<UniversalVenturePDPProps> = ({
           {showUseOfFunds && (
             <UseOfFundsSection
               section={s.useOfFunds}
-              writtenPlan={facts.spending}
-              capitalTargetINR={venture.capital_target}
               capitalTargetDisplay={s.capitalComposition.data.externalCapitalTarget.display}
             />
           )}

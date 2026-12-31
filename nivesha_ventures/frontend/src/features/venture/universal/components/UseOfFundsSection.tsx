@@ -1,7 +1,5 @@
 import React, { useMemo } from 'react';
 import type { UniversalSectionEnvelope, UseOfFundsData } from '../universalTypes';
-import { formatINR } from '../../../../shared/formatters';
-import type { StoryFacts } from '../story/storyFacts';
 import { SpendPicture } from '../story/StorySections';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
 import { parseDisplayAmountINR, FOUNDER_TOLD_US } from './universalDisplayUtils';
@@ -9,16 +7,11 @@ import { parseDisplayAmountINR, FOUNDER_TOLD_US } from './universalDisplayUtils'
 interface UseOfFundsSectionProps {
   section: UniversalSectionEnvelope<UseOfFundsData>;
   capitalTargetDisplay: string;
-  capitalTargetINR: number | null;
-  /** Used when the section itself has no amounts. */
-  writtenPlan?: StoryFacts['spending'];
 }
 
 export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
   section,
   capitalTargetDisplay,
-  capitalTargetINR,
-  writtenPlan = [],
 }) => {
   const { data, status, provenance } = section;
 
@@ -30,9 +23,8 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
       }),
     [data.allocationItems, data.estimatedFromLegacy]
   );
-  // Amounts read from a sentence are drawn only if they add up to exactly what the founder asks for
-  const total = enrichedItems.reduce((sum, it) => sum + it.size, 0);
-  const canDraw = total > 0 && (!data.estimatedFromLegacy || total === capitalTargetINR);
+  // Drawn only from the structured spending plan. Amounts read from the founder's sentence stay as text.
+  const canDraw = !data.estimatedFromLegacy && enrichedItems.some((it) => it.size > 0);
 
   if (section.status === 'not_applicable') return null;
 
@@ -54,11 +46,6 @@ export const UseOfFundsSection: React.FC<UseOfFundsSectionProps> = ({
           <SectionStatusCard status="missing" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {enrichedItems.length === 0 && writtenPlan.length > 0 && (
-              <SpendPicture
-                items={writtenPlan.map((it) => ({ ...it, size: it.amountINR, category: '', amountDisplay: formatINR(it.amountINR) }))}
-              />
-            )}
             {enrichedItems.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>

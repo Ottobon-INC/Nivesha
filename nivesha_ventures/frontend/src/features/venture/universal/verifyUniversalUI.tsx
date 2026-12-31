@@ -930,7 +930,7 @@ for (const seed of ALL_SEED_VENTURES) {
 
   const bare = makeFixtureVenture({ venture_story: undefined, arrangement_details: undefined, business_context: 'We make films.' });
   const none = readStoryFacts(bare);
-  assert(none.moneyBack === null && none.security === null && none.progress === null && none.spending.length === 0, 'Pictures: nothing is drawn without numbers');
+  assert(none.moneyBack === null && none.security === null && none.progress === null, 'Pictures: nothing is drawn without numbers');
   assert(none.scene?.kind === 'pieces', 'Pictures: a new venture shows the amount needed in pieces');
   assert(readStoryFacts({ ...bare, capital_target: 0, ticket_min: null as never }).scene === null, 'Pictures: no amounts, no drawing');
 
@@ -946,8 +946,11 @@ for (const seed of ALL_SEED_VENTURES) {
   assert(photoPage('https://files.example.in/plant.jpg').includes('plant.jpg'), "Photos: a founder's own photo is shown");
   assert(!photoPage('https://images.unsplash.com/photo-1').includes('unsplash'), 'Photos: a stock photo is never shown');
 
-  const wrongSum = readStoryFacts({ ...bare, capital_target: 30000000, venture_story: { capital_requirement: '₹3 Cr (₹1.2 Cr stock, ₹1 Cr marketing)' } } as unknown as VentureDetail);
-  assert(wrongSum.spending.length === 0, 'Pictures: a plan that does not add up is not drawn');
+  for (const seed of ALL_SEED_VENTURES) {
+    const page = renderToStaticMarkup(<UniversalVenturePDP venture={seed} currentUser={null} {...noopHandlers} />);
+    assert(!page.includes('nvs-spend'), `Spending (${seed.id}): amounts from the founder's sentence are never drawn`);
+    assert(page.includes('id="sec-spend"'), `Spending (${seed.id}): the written explanation stays`);
+  }
 }
 
 // Founder identity: hidden when the flag is false AND when it is missing from the reply
