@@ -1,4 +1,5 @@
 import type { CalculatedMetricItem } from '../../../../shared/types';
+import type { CapitalCompositionData } from '../universalTypes';
 
 export const cleanEnumText = (text: string): string =>
   text
@@ -133,4 +134,19 @@ export function isUsefulMetric(metric: CalculatedMetricItem | undefined): metric
   if (metric.status === 'REDACTED_PRE_CONSENT') return true;
   if (metric.status === 'INSUFFICIENT_INPUTS' || metric.status === 'INVALID_INPUTS' || metric.status === 'NOT_APPLICABLE') return false;
   return metric.value !== null && metric.value !== undefined && metric.value !== '';
+}
+
+export const SPLIT_NOT_KNOWN =
+  'The founder has not said how much of this has been received and how much is only promised.';
+
+type RoundMoney = Pick<CapitalCompositionData, 'cashReceived' | 'signedCommitments'>;
+
+export const isSplitKnown = ({ cashReceived, signedCommitments }: RoundMoney): boolean =>
+  cashReceived.state === 'available' && signedCommitments.state === 'available';
+
+/** Money in the bank and signed promises, always apart. Null when the founder has told us neither. */
+export function receivedAndPromised({ cashReceived, signedCommitments }: RoundMoney): string | null {
+  if (cashReceived.state !== 'available' && signedCommitments.state !== 'available') return null;
+  const amount = (money: RoundMoney['cashReceived']) => (money.state === 'available' ? money.displayText : 'not stated yet');
+  return `Received: ${amount(cashReceived)}. Signed promises, not received yet: ${amount(signedCommitments)}.`;
 }

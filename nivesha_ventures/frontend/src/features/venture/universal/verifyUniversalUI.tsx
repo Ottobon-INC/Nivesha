@@ -5,6 +5,7 @@ import { getRecommendationFitLabel } from '../../investor/investorMatchLabels';
 import { VenturePDPView } from '../VenturePDPView';
 import { ALL_SEED_VENTURES, SEED_VENTURE_DEBT } from './__fixtures__/seedVentures';
 import { UniversalVenturePDP } from './components/UniversalVenturePDP';
+import { receivedAndPromised } from './components/universalDisplayUtils';
 import {
   formatLegacyMappedValue,
   LEGACY_FIELD_MAP,
@@ -905,6 +906,57 @@ for (const flag of [false, undefined] as const) {
   const risks = sliceSection(html, 'sec-risks');
   assert(risks.includes('WARN_CONFLICT'), 'Risks UI: a payout conflict is shown next to the risks');
   assert(risks.includes('WARN_DOWNSIDE'), 'Risks UI: the bad-case note is shown next to the risks');
+}
+
+// Poorvisha's review of the single venture page
+{
+  const page = (capital: object, returns: object) =>
+    renderToStaticMarkup(
+      <UniversalVenturePDP
+        venture={makeFixtureVenture({
+          id: 'ven-ui-review',
+          custom_answers: { schema_version: '2.0' },
+          operating_track_record: { schema_version: '2.0' },
+          growth_plan: { schema_version: '2.0' },
+          continuity_plan: { schema_version: '2.0' },
+          arrangement_details: { capital_and_valuation: capital, returns },
+        })}
+        currentUser={null}
+        {...noopHandlers}
+      />
+    );
+  const given = (value: number) => ({ status: 'PROVIDED', value });
+  const both = page({ funding_mix: { cash_received_inr: given(1500000), signed_commitments_inr: given(2000000) } }, {});
+  const round = sliceSection(both, 'sec-funding');
+  assert(/Money received<.*?₹15 Lakh.*?Signed promises, not received yet<.*?₹20 Lakh/s.test(round), 'Money UI: received and promised stand apart');
+  assert(!both.includes('₹35 Lakh'), 'Money UI: money received and promises are never added up');
+  const one = page({ funding_mix: { cash_received_inr: given(1500000) } }, {});
+  assert(one.includes('₹15 Lakh') && !one.includes('Signed promises, not received yet<'), 'Money UI: an unknown part gets no amount');
+  const state = (state: 'available' | 'missing', displayText: string) => ({ state, displayText }) as Parameters<typeof receivedAndPromised>[0]['cashReceived'];
+  assert(
+    receivedAndPromised({ cashReceived: state('available', '₹15 Lakh'), signedCommitments: state('missing', '') }) ===
+      'Received: ₹15 Lakh. Signed promises, not received yet: not stated yet.',
+    'Money UI: the brief says which part is unknown'
+  );
+  const total = page({ capital_secured_inr: given(3500000) }, {});
+  assert(total.includes('Secured, as stated by the founder') && total.includes('has not said how much of this has been received'), 'Money UI: a single total says it is not split');
+  assert(![both, one, total].some((html) => html.includes('Raised so far')), 'Money UI: no mixed "Raised so far" figure');
+
+  const locked = { has_obligations: true, redacted: true, amount_inr: { status: 'REDACTED_PRE_CONSENT', value: null }, note: 'Disclosed post-consent.' };
+  const mixed = sliceSection(page({}, { payout_definitions: { priority_order: 'RULE_ORDER' }, additional_capital_obligations: locked }), 'sec-money');
+  assert(mixed.includes('RULE_ORDER') && mixed.includes('Shared after your connection is approved'), 'Payout UI: the locked extra-money answer does not hide the payout order');
+  const onlyLocked = sliceSection(page({}, { additional_capital_obligations: locked }), 'sec-money');
+  assert(!onlyLocked.includes('Payout rules') && !onlyLocked.includes('Asked for more later?'), 'Payout UI: a locked answer alone stays locked');
+
+  const alone: Array<[string, object, string]> = [
+    ['deductions', { payout_definitions: { permitted_deductions: 'RULE_COSTS' } }, 'RULE_COSTS'],
+    ['full recovery', { payout_timeline: { full_recovery_expected: 'RULE_YEAR_5' } }, 'RULE_YEAR_5'],
+    ['exit-dependent', { payout_timeline: { is_exit_dependent: true } }, 'Only paid if the business is sold'],
+    ['not exit-dependent', { payout_timeline: { is_exit_dependent: false } }, 'Only paid if the business is sold'],
+  ];
+  for (const [name, returns, text] of alone) {
+    assert(sliceSection(page({}, returns), 'sec-money').includes(text), `Payout UI: ${name} alone is enough to show the payout part`);
+  }
 }
 
 console.log('verifyUniversalUI: ALL UI CHECKS PASSED');

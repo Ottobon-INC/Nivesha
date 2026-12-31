@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { SectionStatus, UniversalVentureViewModel } from '../universalTypes';
 import { isFounderVisible } from '../../../../shared/founderIdentity';
+import { receivedAndPromised, SPLIT_NOT_KNOWN } from './universalDisplayUtils';
 
 interface UniversalWalkthroughProps {
   model: UniversalVentureViewModel;
@@ -79,8 +80,10 @@ const UniversalWalkthroughDrawer: React.FC<UniversalWalkthroughProps> = ({
         label: 'MONEY NEEDED',
         title: `Raising ${cap.externalCapitalTarget.display}`,
         copy:
-          cap.totalSecuredDeclared.disclosureState === 'complete'
-            ? `Raised so far: ${cap.totalSecuredDeclared.display}. Still needed: ${cap.remainingFundingGap.display}.`
+          receivedAndPromised(cap)
+            ? `${receivedAndPromised(cap)} Still needed: ${cap.remainingFundingGap.display}.`
+            : cap.totalSecuredDeclared.value !== null
+              ? `The founder says ${cap.totalSecuredDeclared.display} is secured. ${SPLIT_NOT_KNOWN}`
             : mm.calculationEnabled
               ? `You can try amounts from ${mm.bounds.minINR ? formatINR(mm.bounds.minINR) : 'the minimum'}.`
               : 'The founder still has to confirm the detailed terms.',

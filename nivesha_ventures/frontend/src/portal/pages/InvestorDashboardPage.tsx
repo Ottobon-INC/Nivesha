@@ -237,10 +237,25 @@ export function InvestorDashboardPage({
           setSnapshot((prev) => ({ ...prev, ventures }));
         })
         .catch(() => {
-          // Non-blocking refresh of venture summaries
+          // The list may still name a founder this investor may no longer see, so it is not kept after a refusal
+          if (conn.status !== 'DECLINED') return;
+          setSnapshot((prev) => ({
+            ...prev,
+            ventures: [],
+            failedParts: [...prev.failedParts.filter((part) => part !== 'ventures'), 'ventures'],
+            errorMessage: 'The ventures could not be refreshed. Please try again.',
+          }));
         });
     }
   };
+
+  const handleAccessRefused = useCallback((ventureId: string) => {
+    setSnapshot((prev) => ({
+      ...prev,
+      ventures: prev.ventures.filter((v) => v.id !== ventureId),
+      recommendedMatches: prev.recommendedMatches.filter((r) => r.venture_id !== ventureId),
+    }));
+  }, []);
 
   const handleOpenConversation = (connectionId: string) => {
     setSelectedConversationId(connectionId);
@@ -470,6 +485,7 @@ export function InvestorDashboardPage({
                   focusedVentureId={focusedVentureId}
                   onSelectVenture={selectFocusedVenture}
                   onConnectionCreated={handleConnectionUpsert}
+                  onAccessRefused={handleAccessRefused}
                   onOpenConversation={handleOpenConversation}
                 />
               )}

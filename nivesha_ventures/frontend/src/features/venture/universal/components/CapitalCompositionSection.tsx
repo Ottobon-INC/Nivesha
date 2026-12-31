@@ -2,7 +2,7 @@ import React from 'react';
 import { formatINR } from '../../../../shared/formatters';
 import type { CapitalCompositionData, UniversalSectionEnvelope } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
-import { FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
+import { FOUNDER_TOLD_US, isSplitKnown, plainLabel, SPLIT_NOT_KNOWN } from './universalDisplayUtils';
 
 interface CapitalCompositionSectionProps {
   section: UniversalSectionEnvelope<CapitalCompositionData>;
@@ -45,8 +45,11 @@ export const CapitalCompositionSection: React.FC<CapitalCompositionSectionProps>
   const allRows = [
     { label: 'Raising now', value: data.externalCapitalTarget.display, provenance: data.externalCapitalTarget.provenance },
     { label: 'Money received', value: data.cashReceived.displayText, provenance: data.cashReceived.provenance },
-    { label: 'Signed promises', value: data.signedCommitments.displayText, provenance: data.signedCommitments.provenance },
-    { label: 'Raised so far', value: data.totalSecuredDeclared.display, provenance: data.totalSecuredDeclared.provenance },
+    { label: 'Signed promises, not received yet', value: data.signedCommitments.displayText, provenance: data.signedCommitments.provenance },
+    // One total would mix money in the bank with promises, so it is shown only when nothing finer is known
+    ...(isSplitKnown(data)
+      ? []
+      : [{ label: 'Secured, as stated by the founder', value: data.totalSecuredDeclared.display, provenance: data.totalSecuredDeclared.provenance }]),
     { label: 'Still needed', value: data.remainingFundingGap.display, provenance: data.remainingFundingGap.provenance },
     { label: 'Smallest amount needed to start', value: data.minimumViableFunding.displayText, provenance: data.minimumViableFunding.provenance },
     { label: "Founder's own money", value: data.promoterContribution.displayText, provenance: data.promoterContribution.provenance },
@@ -129,6 +132,9 @@ export const CapitalCompositionSection: React.FC<CapitalCompositionSectionProps>
                     </div>
                   ))}
                 </div>
+                {data.totalSecuredDeclared.value !== null && !isSplitKnown(data) && (
+                  <div className="nv-univ-amber-note">{SPLIT_NOT_KNOWN}</div>
+                )}
                 {data.totalSecuredDeclared.partialDisclosureNote && (
                   <div className="nv-univ-amber-note">{data.totalSecuredDeclared.partialDisclosureNote}</div>
                 )}

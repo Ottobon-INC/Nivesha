@@ -136,11 +136,14 @@ export function AdminVentureWorkspace({
   const [savingFields, setSavingFields] = useState(false);
   const [showSourceHistory, setShowSourceHistory] = useState(false);
   const [showingPdp, setShowingPdp] = useState(false);
+  const [detailFailed, setDetailFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     setShowingPdp(false);
     let cancelled = false;
     setLoadingDetail(true);
+    setDetailFailed(false);
     setVenture(ventureSummary);
     fetchAdminVentureDetail(ventureSummary.id, token)
       .then((full) => {
@@ -150,12 +153,14 @@ export function AdminVentureWorkspace({
         }
       })
       .catch(() => {
-        if (!cancelled) setLoadingDetail(false);
+        if (cancelled) return;
+        setLoadingDetail(false);
+        setDetailFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [ventureSummary.id, token]);
+  }, [ventureSummary.id, token, attempt]);
 
   const category = detectVentureCategory(venture);
   const pubBadge = getPublicationBadge(venture.verification_status);
@@ -515,6 +520,14 @@ export function AdminVentureWorkspace({
 
       {savingMsg && <div className="status-banner status-banner--success">{savingMsg}</div>}
       {errorMsg && <div className="status-banner status-banner--error">{errorMsg}</div>}
+      {detailFailed && (
+        <div className="status-banner status-banner--error" role="alert">
+          <span>The full details could not be loaded, so some answers below may be missing or old.</span>{' '}
+          <button type="button" className="nv-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </div>
+      )}
 
       <div className="nv-subtabs" role="tablist" aria-label="Venture workspace tabs">
         {TABS.map((t) => (

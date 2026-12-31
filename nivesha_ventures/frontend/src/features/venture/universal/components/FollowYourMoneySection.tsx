@@ -12,7 +12,7 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({ 
   const { data, status, provenance } = section;
   const extra = data.additionalCapitalObligations;
   const hasExtra = extra.redacted || typeof extra.hasObligations === 'boolean';
-  const rules: Array<[string, string | null | undefined]> = [
+  const allRules: Array<[string, string | null | undefined]> = [
     ['Who gets paid first', data.waterfallRecoveryOrder],
     ['Your place in the order', data.payoutDefinitions.priorityOrder],
     ['What payouts are based on', data.payoutDefinitions.eligiblePoolDefinition],
@@ -24,6 +24,7 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({ 
       typeof data.payoutTimeline.isExitDependent === 'boolean' ? (data.payoutTimeline.isExitDependent ? 'Yes' : 'No') : null,
     ],
   ];
+  const rules = allRules.filter(([, value]) => value);
 
   return (
     <section id="sec-money" className="nv-story-band nv-band-white">
@@ -43,23 +44,22 @@ export const FollowYourMoneySection: React.FC<FollowYourMoneySectionProps> = ({ 
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {data.repaymentConflictNote && <div className="nv-univ-amber-note">{data.repaymentConflictNote}</div>}
-            <div className={hasExtra ? 'nv-univ-grid-2' : undefined}>
+            <div className={hasExtra && rules.length > 0 ? 'nv-univ-grid-2' : undefined}>
+              {rules.length > 0 && (
               <div className="nv-univ-card">
                 <h3 className="nv-univ-card-title">Payout rules</h3>
                 <div className="nv-univ-kv-list">
-                  {rules.map(
-                    ([label, value]) =>
-                      value && (
-                        <div key={label} className="nv-univ-kv-row">
-                          <span className="nv-univ-kv-label">{label}</span>
-                          <span className="nv-univ-kv-val" style={{ maxWidth: '65%' }}>
-                            {value}
-                          </span>
-                        </div>
-                      )
-                  )}
+                  {rules.map(([label, value]) => (
+                    <div key={label} className="nv-univ-kv-row">
+                      <span className="nv-univ-kv-label">{label}</span>
+                      <span className="nv-univ-kv-val" style={{ maxWidth: '65%' }}>
+                        {value}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
+              )}
 
               {hasExtra && (
               <div className="nv-univ-card">

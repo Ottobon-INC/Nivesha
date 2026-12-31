@@ -7,6 +7,7 @@ import type {
   VentureOverviewData,
 } from '../universalTypes';
 import { ProvenanceBadge } from './SectionPrimitives';
+import { receivedAndPromised } from './universalDisplayUtils';
 
 interface VentureOverviewSectionProps {
   section: UniversalSectionEnvelope<VentureOverviewData>;
@@ -218,9 +219,10 @@ export const VentureOverviewSection: React.FC<VentureOverviewSectionProps> = ({
               <span className="nv-hero-fig-lbl">Raising now</span>
               <span className="nv-hero-fig-val">{capitalSection.data.externalCapitalTarget.display}</span>
               <span className="nv-hero-fig-sub">
-                {capitalSection.data.totalSecuredDeclared.disclosureState === 'complete'
-                  ? `Secured: ${capitalSection.data.totalSecuredDeclared.display}`
-                  : 'Amount raised so far: to be confirmed'}
+                {receivedAndPromised(capitalSection.data) ??
+                  (capitalSection.data.totalSecuredDeclared.value !== null
+                    ? `${capitalSection.data.totalSecuredDeclared.display} secured, as stated by the founder`
+                    : 'Money received so far: to be confirmed')}
               </span>
             </div>
 

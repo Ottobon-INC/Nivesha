@@ -6,6 +6,7 @@ import {
   requestVentureConnection,
   sendInvestorConnectionMessage,
 } from '../../services/investorDashboardApi';
+import { PortalRequestError } from '../../services/session';
 import type {
   Connection,
   InvestorMandate,
@@ -33,6 +34,8 @@ interface ExploreVenturesSectionProps {
   focusedVentureId?: string | null;
   onSelectVenture: (ventureId: string | null) => void;
   onConnectionCreated: (conn: Connection) => void;
+  /** The server no longer lets this investor open the venture: forget everything loaded about it. */
+  onAccessRefused: (ventureId: string) => void;
   onOpenConversation: (connectionId: string) => void;
   onOpenMeetings: () => void;
 }
@@ -49,6 +52,7 @@ export function ExploreVenturesSection({
   focusedVentureId,
   onSelectVenture,
   onConnectionCreated,
+  onAccessRefused,
   onOpenConversation,
   onOpenMeetings,
 }: ExploreVenturesSectionProps) {
@@ -62,6 +66,8 @@ export function ExploreVenturesSection({
   const [pdpLoading, setPdpLoading] = useState(false);
   const [pdpNotice, setPdpNotice] = useState<PortalVentureNotice | null>(null);
   const [pdpError, setPdpError] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [sending, setSending] = useState(false);
 
   const recommendedList = useMemo(
@@ -111,6 +117,7 @@ export function ExploreVenturesSection({
     );
     setPdpLoading(true);
     setPdpError(null);
+    setRefused(false);
     fetchApprovedVentureDetail(focusedVentureId, token)
       .then((full) => {
         if (!cancelled) {
@@ -120,7 +127,14 @@ export function ExploreVenturesSection({
       })
       .catch((err) => {
         if (!cancelled) {
-          setPdpError(err instanceof Error ? err.message : 'Unable to load venture PDP.');
+          const noAccess = err instanceof PortalRequestError && [401, 403, 404, 410].includes(err.status);
+          if (noAccess) {
+            setPdpVenture(null);
+            setPdpNotice(null);
+            onAccessRefused(focusedVentureId);
+          }
+          setRefused(noAccess);
+          setPdpError(err instanceof PortalRequestError ? err.message : 'Please check your internet connection and try again.');
           setPdpLoading(false);
         }
       });
@@ -134,6 +148,8 @@ export function ExploreVenturesSection({
     focusedConnection?.investor_consent,
     focusedConnection?.founder_consent,
     focusedConnection?.reviewer_approved,
+    attempt,
+    onAccessRefused,
   ]);
 
   const filteredVentures = useMemo(() => {
@@ -230,6 +246,16 @@ export function ExploreVenturesSection({
           onRequestMeeting={requestMeeting}
           notice={pdpNotice}
           onDismissNotice={() => setPdpNotice(null)}
+          header={
+            pdpError && (
+              <div className="status-banner status-banner--error" role="alert">
+                <span>This page could not be refreshed, so it may be out of date.</span>{' '}
+                <button type="button" className="nv-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
+                  Try again
+                </button>
+              </div>
+            )
+          }
         />
       );
     }
@@ -243,9 +269,16 @@ export function ExploreVenturesSection({
               title="This venture could not be opened"
               message={pdpError || 'Please try again.'}
               action={
-                <button type="button" className="nv-btn-secondary" onClick={() => onSelectVenture(null)}>
-                  Back to Explore Ventures
-                </button>
+                <div className="nv-inline-actions">
+                  {!refused && (
+                    <button type="button" className="nv-btn-primary" onClick={() => setAttempt((n) => n + 1)}>
+                      Try again
+                    </button>
+                  )}
+                  <button type="button" className="nv-btn-secondary" onClick={() => onSelectVenture(null)}>
+                    Back to Explore Ventures
+                  </button>
+                </div>
               }
             />
           )}

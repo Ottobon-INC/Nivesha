@@ -975,20 +975,25 @@ export function buildUniversalVentureModel(
           ? (arrRaw.repayment_conflict_note ?? null)
           : null,
   };
+  // Everything this part can show. The extra-money question has its own lock, so it never hides the rest.
   const hasFollowContent = Boolean(
     followData.payoutDefinitions.eligiblePoolDefinition ||
+      followData.payoutDefinitions.permittedDeductions ||
       followData.payoutDefinitions.priorityOrder ||
       followData.waterfallRecoveryOrder ||
       followData.payoutTimeline.firstPayoutExpected ||
-      typeof followData.additionalCapitalObligations.hasObligations === 'boolean'
+      followData.payoutTimeline.fullRecoveryExpected ||
+      typeof followData.payoutTimeline.isExitDependent === 'boolean' ||
+      followData.repaymentConflictNote ||
+      (!addOblRedacted && typeof followData.additionalCapitalObligations.hasObligations === 'boolean')
   );
   const s8: UniversalSectionEnvelope<FollowYourMoneyData> = {
     id: 'follow_your_money',
     number: 8,
     chapter: 'MY_MONEY',
     title: 'Follow Your Money (Payout Rules & Priority)',
-    status: addOblRedacted ? 'restricted' : hasFollowContent ? 'available' : 'missing',
-    provenance: addOblRedacted ? restrictedProv : hasFollowContent ? founderProv : missingProv,
+    status: hasFollowContent ? 'available' : addOblRedacted ? 'restricted' : 'missing',
+    provenance: hasFollowContent ? founderProv : addOblRedacted ? restrictedProv : missingProv,
     data: followData,
   };
 

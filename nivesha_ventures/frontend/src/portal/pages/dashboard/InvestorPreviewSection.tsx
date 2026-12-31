@@ -17,11 +17,13 @@ export function InvestorPreviewSection({ venture, token, onBack }: InvestorPrevi
   const [preview, setPreview] = useState<VentureDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setPreview(null);
     fetchVenturePreview(venture.id, mode, token)
       .then((data) => {
         if (!cancelled) {
@@ -38,7 +40,7 @@ export function InvestorPreviewSection({ venture, token, onBack }: InvestorPrevi
     return () => {
       cancelled = true;
     };
-  }, [venture.id, mode, token]);
+  }, [venture.id, mode, token, attempt]);
 
   if (loading) {
     return (
@@ -55,6 +57,9 @@ export function InvestorPreviewSection({ venture, token, onBack }: InvestorPrevi
           title="Investor Preview Unavailable"
           message={error || 'Could not load investor preview from the backend.'}
         />
+        <button type="button" className="nv-btn-primary" onClick={() => setAttempt((n) => n + 1)}>
+          Try again
+        </button>
       </div>
     );
   }

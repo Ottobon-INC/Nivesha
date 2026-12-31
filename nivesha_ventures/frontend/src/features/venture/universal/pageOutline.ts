@@ -27,7 +27,7 @@ export function listStillToCome(s: Sections): string[] {
     [s.followYourMoney.status === 'missing', 'Who gets paid first, and when'],
     [s.investorRightsAndExit.status === 'missing', 'Your rights and how you can exit'],
     [s.businessPerformance.status === 'missing', 'Past results'],
-    [s.capitalComposition.data.totalSecuredDeclared.disclosureState === 'missing', 'How much has been raised so far'],
+    [s.capitalComposition.data.totalSecuredDeclared.disclosureState === 'missing', 'How much money has been received and promised'],
     [s.useOfFunds.status === 'missing' || s.useOfFunds.data.estimatedFromLegacy, 'A detailed plan for spending the money'],
     [s.marketAndGrowth.status === 'missing', 'Market and growth plans'],
     [s.revenueEcosystem.status === 'missing', 'Where the income comes from'],
