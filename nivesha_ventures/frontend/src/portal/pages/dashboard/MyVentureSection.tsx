@@ -486,7 +486,7 @@ export function MyVentureSection({
       </section>
 
       {/* Correction Request History & Clarification Replies */}
-      {canRequest && (
+      {(canRequest || correctionRequests.length > 0) && (
       <section className="nv-surface">
         <div className="nv-surface-head">
           <div>

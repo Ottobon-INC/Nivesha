@@ -176,3 +176,36 @@ def test_alembic_postgres_offline_sql_includes_rls(capsys, monkeypatch):
     assert "REVOKE ALL ON public.users FROM anon" in sql_text
     assert "REVOKE ALL ON public.connections FROM authenticated" in sql_text
     assert "uq_connections_venture_investor" in sql_text
+
+
+def test_migration_0003_matches_the_models_and_can_be_undone(tmp_path, monkeypatch):
+    """The two new tables are the same whether made by the migration or by the models, and nothing else changes."""
+    from sqlalchemy import create_engine, inspect
+
+    from app.models.models import Base
+
+    def shape(url, name):
+        view = inspect(create_engine(url))
+        return (
+            {(c["name"], str(c["type"]), c["nullable"]) for c in view.get_columns(name)},
+            {(i["name"], tuple(i["column_names"]), bool(i["unique"])) for i in view.get_indexes(name)},
+        )
+
+    migrated, modelled = (f"sqlite:///{(tmp_path / n).as_posix()}" for n in ("migrated.db", "modelled.db"))
+    monkeypatch.setenv("DATABASE_URL", migrated)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    command.upgrade(cfg, "0002_dep08_unique")
+    before = set(inspect(create_engine(migrated)).get_table_names())
+    command.upgrade(cfg, "head")
+    Base.metadata.create_all(create_engine(modelled))
+    for table in ("correction_requests", "enquiries"):
+        assert shape(migrated, table) == shape(modelled, table)
+    command.downgrade(cfg, "0002_dep08_unique")
+    assert set(inspect(create_engine(migrated)).get_table_names()) == before
+
+
+def test_new_tables_are_locked_in_every_sql_script():
+    for name in ("nivesha_create_tables.sql", "supabase_lockdown.sql", "nivesha_reset_tables.sql"):
+        sql = (BACKEND_DIR / name).read_text(encoding="utf-8")
+        assert "'correction_requests','enquiries'" in sql, name

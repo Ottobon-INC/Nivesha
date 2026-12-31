@@ -3,6 +3,8 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy.orm import Session
 
 from app.models.models import (
+    CorrectionRequest,
+    Enquiry,
     User,
     UserRole,
     Venture,
@@ -51,6 +53,8 @@ def sync_supabase_user(email: str, password: str, full_name: str, role: str, fir
 
 def seed_database(db: Session):
     # Clear existing tables in reverse dependency order
+    db.query(CorrectionRequest).delete()
+    db.query(Enquiry).delete()
     db.query(AppointmentRequest).delete()
     db.query(MatchCase).delete()
     db.query(Message).delete()

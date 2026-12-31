@@ -1,30 +1,25 @@
 import { FormEvent, useState } from 'react';
-import type { FounderEnquiry, FounderEnquiryStatus } from '../../types/admin';
-import type { VentureDetail } from '../../types/nivesha';
+import type { EnquiryChange } from '../../services/adminDashboardApi';
+import type { EnquiryRow, FounderEnquiry, FounderEnquiryStatus } from '../../types/admin';
+import { FOUNDER_STATUS_OPTIONS, founderStatusCode, fromFounderForm } from '../../utils/enquiries';
+import type { NewEnquiry } from '../../utils/enquiries';
 import { formatDateShort } from '../../utils/formatters';
 import { BadgePill, EmptyPanel, KeyValueRows } from '../dashboard/DashboardShared';
 
 interface FounderEnquiriesSectionProps {
   enquiries: FounderEnquiry[];
-  ventures: VentureDetail[];
-  onSaveEnquiries: (next: FounderEnquiry[]) => void;
+  /** Both save on the server and throw if it did not work. */
+  onAdd: (enquiry: NewEnquiry) => Promise<EnquiryRow>;
+  onChange: (id: string, change: EnquiryChange) => Promise<void>;
   onScheduleDiscovery: (enquiry: FounderEnquiry) => void;
   onOpenVenture: (ventureId: string) => void;
   onStageVentureDraft: (enquiry: FounderEnquiry) => void;
 }
 
-const STATUS_OPTIONS: FounderEnquiryStatus[] = [
-  'New',
-  'Contacted',
-  'Meeting Scheduled',
-  'Information Collected',
-  'Venture Created',
-];
-
 export function FounderEnquiriesSection({
   enquiries,
-  ventures,
-  onSaveEnquiries,
+  onAdd,
+  onChange,
   onScheduleDiscovery,
   onOpenVenture,
   onStageVentureDraft,
@@ -39,42 +34,51 @@ export function FounderEnquiriesSection({
   const [location, setLocation] = useState('');
   const [briefSummary, setBriefSummary] = useState('');
 
-  const [contactOutcomeInput, setContactOutcomeInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const [internalNotesInput, setInternalNotesInput] = useState('');
 
   const selected = enquiries.find((e) => e.id === selectedId) || null;
 
+  /** Runs one save. The form keeps its text if the server did not accept it. */
+  const save = async (work: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await work();
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : 'This was not saved. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCreateEnquiry = (ev: FormEvent) => {
     ev.preventDefault();
     if (!founderName.trim() || !ventureName.trim() || !email.trim()) return;
-    const item: FounderEnquiry = {
-      id: `fenq-${Date.now()}`,
-      founderName: founderName.trim(),
-      ventureName: ventureName.trim(),
-      category: category.trim(),
-      phone: phone.trim(),
-      email: email.trim(),
-      location: location.trim() || 'India',
-      briefSummary: briefSummary.trim(),
-      receivedDate: new Date().toISOString(),
-      status: 'New',
-      associatedVentureId:
-        ventures.find((v) => v.company_name.toLowerCase() === ventureName.trim().toLowerCase())?.id ||
-        null,
-    };
-    onSaveEnquiries([item, ...enquiries]);
-    setFounderName('');
-    setVentureName('');
-    setPhone('');
-    setEmail('');
-    setLocation('');
-    setBriefSummary('');
-    setAddingNew(false);
-    setSelectedId(item.id);
-  };
-
-  const updateEnquiry = (id: string, patch: Partial<FounderEnquiry>) => {
-    onSaveEnquiries(enquiries.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+    void save(async () => {
+      const row = await onAdd(
+        fromFounderForm({
+          founderName: founderName.trim(),
+          ventureName: ventureName.trim(),
+          category: category.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+          location: location.trim(),
+          briefSummary: briefSummary.trim(),
+        }),
+      );
+      setFounderName('');
+      setVentureName('');
+      setPhone('');
+      setEmail('');
+      setLocation('');
+      setBriefSummary('');
+      setAddingNew(false);
+      setInternalNotesInput('');
+      setSelectedId(row.id);
+    });
   };
 
   return (
@@ -84,7 +88,7 @@ export function FounderEnquiriesSection({
           <div>
             <h2 className="nv-section-title" style={{ margin: 0 }}>Founder Enquiries</h2>
             <span className="nv-muted">
-              Saved in this browser only. Your team and other computers cannot see these yet.
+              Founders who contacted us. The whole review team sees this list.
             </span>
           </div>
           <button
@@ -95,6 +99,12 @@ export function FounderEnquiriesSection({
             {addingNew ? 'Cancel' : '+ Record Founder Enquiry'}
           </button>
         </div>
+
+        {failure && (
+          <div className="status-banner status-banner--error" role="alert" style={{ marginBottom: 12 }}>
+            {failure}
+          </div>
+        )}
 
         {addingNew && (
           <form className="nv-form-grid" style={{ marginBottom: 16 }} onSubmit={handleCreateEnquiry}>
@@ -166,8 +176,8 @@ export function FounderEnquiriesSection({
               />
             </label>
             <div>
-              <button type="submit" className="nv-btn-primary">
-                Save Enquiry
+              <button type="submit" className="nv-btn-primary" disabled={busy}>
+                {busy ? 'Saving...' : 'Save Enquiry'}
               </button>
             </div>
           </form>
@@ -176,7 +186,7 @@ export function FounderEnquiriesSection({
         {enquiries.length === 0 ? (
           <EmptyPanel
             title="No founder enquiries recorded yet"
-            message="Submit or record a basic founder interest enquiry to begin outreach and discovery."
+            message="Add a founder who contacted you."
           />
         ) : (
           <table className="nv-table">
@@ -195,9 +205,9 @@ export function FounderEnquiriesSection({
               {enquiries.map((e) => (
                 <tr key={e.id}>
                   <td><strong>{e.founderName}</strong></td>
-                  <td>{e.ventureName}</td>
-                  <td>{e.category}</td>
-                  <td>{e.phone ? `${e.phone} · ${e.email}` : e.email}</td>
+                  <td>{e.ventureName || 'Not given'}</td>
+                  <td>{e.category || 'Not given'}</td>
+                  <td>{[e.phone, e.email].filter(Boolean).join(' · ')}</td>
                   <td>{formatDateShort(e.receivedDate)}</td>
                   <td>
                     <BadgePill
@@ -217,7 +227,6 @@ export function FounderEnquiriesSection({
                       className="nv-link-btn"
                       onClick={() => {
                         setSelectedId(e.id);
-                        setContactOutcomeInput(e.contactOutcome || '');
                         setInternalNotesInput(e.internalNotes || '');
                       }}
                     >
@@ -235,7 +244,8 @@ export function FounderEnquiriesSection({
         <section className="nv-surface">
           <div className="nv-surface-head">
             <h3 className="nv-section-title" style={{ margin: 0 }}>
-              Enquiry Detail · {selected.founderName} ({selected.ventureName})
+              {selected.founderName}
+              {selected.ventureName && ` (${selected.ventureName})`}
             </h3>
             <button type="button" className="nv-link-btn" onClick={() => setSelectedId(null)}>
               Close
@@ -245,10 +255,10 @@ export function FounderEnquiriesSection({
           <KeyValueRows
             rows={[
               { label: 'Founder', value: selected.founderName },
-              { label: 'Venture', value: selected.ventureName },
-              { label: 'Category', value: selected.category },
-              { label: 'Location', value: selected.location },
-              { label: 'Contact', value: `${selected.phone || '—'} · ${selected.email}` },
+              { label: 'Venture', value: selected.ventureName || 'Not given' },
+              { label: 'Category', value: selected.category || 'Not given' },
+              { label: 'Location', value: selected.location || 'Not given' },
+              { label: 'Contact', value: [selected.phone, selected.email].filter(Boolean).join(' · ') },
               { label: 'Summary', value: selected.briefSummary || 'No summary provided' },
             ]}
           />
@@ -256,33 +266,22 @@ export function FounderEnquiriesSection({
           <div className="nv-form-grid" style={{ marginTop: 14 }}>
             <div className="nv-field-row-2">
               <label className="nv-field">
-                <span>Operational Status</span>
+                <span>Status</span>
                 <select
                   className="field-input"
                   value={selected.status}
                   onChange={(ev) =>
-                    updateEnquiry(selected.id, {
-                      status: ev.target.value as FounderEnquiryStatus,
-                    })
+                    void save(() => onChange(selected.id, { status: founderStatusCode(ev.target.value as FounderEnquiryStatus) }))
                   }
                 >
-                  {STATUS_OPTIONS.map((st) => (
+                  {FOUNDER_STATUS_OPTIONS.map((st) => (
                     <option key={st} value={st}>{st}</option>
                   ))}
                 </select>
               </label>
-              <label className="nv-field">
-                <span>Record Contact Outcome</span>
-                <input
-                  className="field-input"
-                  value={contactOutcomeInput}
-                  onChange={(ev) => setContactOutcomeInput(ev.target.value)}
-                  placeholder="e.g. Spoke on call, discovery scheduled"
-                />
-              </label>
             </div>
             <label className="nv-field">
-              <span>Internal Admin Notes</span>
+              <span>Notes for our team</span>
               <textarea
                 rows={2}
                 className="field-input"
@@ -295,14 +294,10 @@ export function FounderEnquiriesSection({
                 type="button"
                 className="nv-btn-secondary"
                 onClick={() =>
-                  updateEnquiry(selected.id, {
-                    contactOutcome: contactOutcomeInput,
-                    internalNotes: internalNotesInput,
-                    status: selected.status === 'New' ? 'Contacted' : selected.status,
-                  })
+                  void save(() => onChange(selected.id, { internalNotes: internalNotesInput }))
                 }
               >
-                Save Outcome &amp; Notes
+                {busy ? 'Saving...' : 'Save notes'}
               </button>
               <button
                 type="button"

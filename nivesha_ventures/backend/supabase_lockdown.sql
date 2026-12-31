@@ -12,7 +12,8 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'users','ventures','investor_mandates','match_cases','appointment_requests',
-    'connections','messages','founder_profiles','investor_profiles','onboarding_questions'
+    'connections','messages','founder_profiles','investor_profiles','onboarding_questions',
+    'correction_requests','enquiries'
   ] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       -- Turn on row level security with no policies: anon/authenticated get zero rows.

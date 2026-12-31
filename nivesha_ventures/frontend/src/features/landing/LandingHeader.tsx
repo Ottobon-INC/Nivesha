@@ -11,6 +11,7 @@ import {
   subscribeMobileMotionState,
   type MobileMotionState,
 } from './landingRoleBus';
+import { loadStoredSession } from '../../portal/services/session';
 import './LandingHeader.css';
 
 export interface LandingHeaderProps {
@@ -33,6 +34,10 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
   onOpenLogin,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Someone who signed in and came back to this page goes on to their dashboard, not to a sign-in form
+  const [signedInRole] = useState<UserRole | null>(() =>
+    typeof window !== 'undefined' ? (loadStoredSession()?.user.role ?? null) : null
+  );
   const [isScrolled, setIsScrolled] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.scrollY > 80 : false
   );
@@ -190,23 +195,38 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
             </button>
           ))}
 
-          <button
-            type="button"
-            onClick={() => onOpenLogin(selectedRole ?? 'INVESTOR', false)}
-            className="nv-landing-focus nv-landing-signin-btn"
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenLogin(selectedRole ?? 'FOUNDER', true)}
-            className="nv-landing-focus nv-landing-join-btn nv-btn-secondary-rise"
-          >
-            <span className="nv-btn-rise-label">Join</span>
-            <span className="nv-btn-rise-arrow" aria-hidden="true">
-              &rarr;
-            </span>
-          </button>
+          {signedInRole ? (
+            <button
+              type="button"
+              onClick={() => onOpenLogin(signedInRole, false)}
+              className="nv-landing-focus nv-landing-join-btn nv-btn-secondary-rise"
+            >
+              <span className="nv-btn-rise-label">My dashboard</span>
+              <span className="nv-btn-rise-arrow" aria-hidden="true">
+                &rarr;
+              </span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenLogin(selectedRole ?? 'INVESTOR', false)}
+                className="nv-landing-focus nv-landing-signin-btn"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLogin(selectedRole ?? 'FOUNDER', true)}
+                className="nv-landing-focus nv-landing-join-btn nv-btn-secondary-rise"
+              >
+                <span className="nv-btn-rise-label">Join</span>
+                <span className="nv-btn-rise-arrow" aria-hidden="true">
+                  &rarr;
+                </span>
+              </button>
+            </>
+          )}
         </div>
 
         <button
@@ -322,26 +342,41 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({
             )}
           </div>
           <div className="nv-landing-drawer-actions">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenLogin(selectedRole ?? 'INVESTOR', false);
-              }}
-              className="nv-landing-focus nv-landing-drawer-signin"
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenLogin(selectedRole ?? 'FOUNDER', true);
-              }}
-              className="nv-landing-focus nv-landing-drawer-join"
-            >
-              Join &rarr;
-            </button>
+            {signedInRole ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenLogin(signedInRole, false);
+                }}
+                className="nv-landing-focus nv-landing-drawer-join"
+              >
+                My dashboard &rarr;
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenLogin(selectedRole ?? 'INVESTOR', false);
+                  }}
+                  className="nv-landing-focus nv-landing-drawer-signin"
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenLogin(selectedRole ?? 'FOUNDER', true);
+                  }}
+                  className="nv-landing-focus nv-landing-drawer-join"
+                >
+                  Join &rarr;
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}

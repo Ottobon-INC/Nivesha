@@ -4,9 +4,8 @@ import type {
   AdminCopilotMessage,
   DiscoveryMeetingRecord,
   DueDiligenceItem,
+  EnquiryRow,
   ExtractedFieldDraft,
-  FounderEnquiry,
-  InvestorEnquiry,
   VentureSourceMaterial,
 } from '../types/admin';
 import type { MeetingTemplate, VentureTemplateSession } from '../types/templates';
@@ -18,6 +17,8 @@ import type {
   MatchCase,
   VentureDetail,
 } from '../types/nivesha';
+import { fromFounderForm, fromInvestorForm } from '../utils/enquiries';
+import type { NewEnquiry, NewFounderEnquiry, NewInvestorEnquiry } from '../utils/enquiries';
 import { authorizedJson, describeFailedParts, loadParts } from './session';
 
 export interface AdminDashboardSnapshot {
@@ -27,6 +28,7 @@ export interface AdminDashboardSnapshot {
   appointments: AppointmentRequest[];
   mandates: InvestorMandate[];
   accounts: AccountSummary[];
+  enquiries: EnquiryRow[];
   /** Parts that could not be loaded. Their lists are empty only because of that. */
   failedParts: string[];
   backendReachable: boolean;
@@ -34,6 +36,7 @@ export interface AdminDashboardSnapshot {
 }
 
 const KEYS = {
+  oldEnquiries: 'nv_admin_enquiries_to_move_v1',
   founderEnquiries: 'nv_admin_founder_enquiries_v1',
   investorEnquiries: 'nv_admin_investor_enquiries_v1',
   discoveryMeetings: 'nv_admin_discovery_meetings_v1',
@@ -70,6 +73,7 @@ const PART_LABELS = {
   appointments: 'meetings',
   mandates: 'investor preferences',
   accounts: 'accounts',
+  enquiries: 'enquiries',
 };
 
 export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminDashboardSnapshot> {
@@ -80,6 +84,7 @@ export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminD
     appointments: AppointmentRequest[];
     mandates: InvestorMandate[];
     accounts: AccountSummary[];
+    enquiries: EnquiryRow[];
   }>({
     ventures: authorizedJson('/api/ventures', token),
     matches: authorizedJson('/api/matches', token),
@@ -87,6 +92,7 @@ export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminD
     appointments: authorizedJson('/api/appointments', token),
     mandates: authorizedJson('/api/mandates', token),
     accounts: authorizedJson('/api/accounts', token),
+    enquiries: authorizedJson('/api/admin/enquiries', token),
   });
   const total = Object.keys(PART_LABELS).length;
   return {
@@ -96,11 +102,23 @@ export async function fetchAdminDashboardSnapshot(token: string): Promise<AdminD
     appointments: data.appointments ?? [],
     mandates: data.mandates ?? [],
     accounts: data.accounts ?? [],
+    enquiries: data.enquiries ?? [],
     failedParts: failed,
     backendReachable: failed.length < total,
     errorMessage: describeFailedParts(failed, PART_LABELS, total),
   };
 }
+
+export const addEnquiry = (enquiry: NewEnquiry, token: string) =>
+  authorizedJson<EnquiryRow>('/api/admin/enquiries', token, { method: 'POST', body: JSON.stringify(enquiry) });
+
+export type EnquiryChange = Partial<Pick<EnquiryRow, 'status' | 'internalNotes' | 'ventureId' | 'investorId'>>;
+
+export const updateEnquiry = (id: string, change: EnquiryChange, token: string) =>
+  authorizedJson<EnquiryRow>(`/api/admin/enquiries/${encodeURIComponent(id)}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify(change),
+  });
 
 export async function fetchAdminVentureDetail(
   ventureId: string,
@@ -120,14 +138,29 @@ export async function fetchAdminVenturePreview(
   );
 }
 
+/** Everything an admin reads before publishing. */
+const READ_BEFORE_PUBLISHING = [
+  'company_name', 'tag_line', 'business_context', 'sector', 'location', 'stage', 'capital_target', 'ticket_min',
+  'ticket_max', 'capital_structures', 'proposed_arrangement', 'arrangement_details', 'operating_track_record',
+  'growth_plan', 'continuity_plan', 'custom_answers', 'due_diligence_findings', 'missing_information', 'venture_story',
+  'verification_status', 'version',
+];
+
+/**
+ * Saves only if the fields still hold what this admin was looking at. If another admin or the founder changed them
+ * in the meantime, the server refuses and nothing is overwritten. Publishing checks the whole venture.
+ */
 export async function patchAdminVenture(
-  ventureId: string,
+  seen: VentureDetail,
   payload: Record<string, unknown>,
   token: string,
 ): Promise<VentureDetail> {
-  return authorizedJson<VentureDetail>(`/api/ventures/${encodeURIComponent(ventureId)}`, token, {
+  const fields = 'verification_status' in payload ? READ_BEFORE_PUBLISHING : Object.keys(payload);
+  const values = seen as unknown as Record<string, unknown>;
+  const based_on = Object.fromEntries(fields.filter((f) => f in values).map((f) => [f, values[f]]));
+  return authorizedJson<VentureDetail>(`/api/ventures/${encodeURIComponent(seen.id)}`, token, {
     method: 'PATCH',
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, based_on }),
   });
 }
 
@@ -252,17 +285,18 @@ export async function decideAdminCorrectionRequestApi(params: {
 
 // ─── Scoped Local Workspace Stores (Pending Missing Backend Endpoints) ────────
 export const adminWorkspaceStore = {
-  loadFounderEnquiries(): FounderEnquiry[] {
-    return safeReadJson<FounderEnquiry[]>(KEYS.founderEnquiries, []);
+  /** Enquiries saved in this browser before there was a shared list, waiting to be moved there. */
+  loadOldEnquiries(): NewEnquiry[] {
+    return [
+      ...safeReadJson<NewFounderEnquiry[]>(KEYS.founderEnquiries, []).map(fromFounderForm),
+      ...safeReadJson<NewInvestorEnquiry[]>(KEYS.investorEnquiries, []).map(fromInvestorForm),
+      ...safeReadJson<NewEnquiry[]>(KEYS.oldEnquiries, []),
+    ];
   },
-  saveFounderEnquiries(items: FounderEnquiry[]): void {
-    safeWriteJson(KEYS.founderEnquiries, items);
-  },
-  loadInvestorEnquiries(): InvestorEnquiry[] {
-    return safeReadJson<InvestorEnquiry[]>(KEYS.investorEnquiries, []);
-  },
-  saveInvestorEnquiries(items: InvestorEnquiry[]): void {
-    safeWriteJson(KEYS.investorEnquiries, items);
+  saveOldEnquiries(items: NewEnquiry[]): void {
+    safeWriteJson(KEYS.oldEnquiries, items);
+    safeWriteJson(KEYS.founderEnquiries, []);
+    safeWriteJson(KEYS.investorEnquiries, []);
   },
   loadDiscoveryMeetings(): DiscoveryMeetingRecord[] {
     return safeReadJson<DiscoveryMeetingRecord[]>(KEYS.discoveryMeetings, []);

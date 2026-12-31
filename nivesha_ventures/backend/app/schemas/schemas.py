@@ -1,6 +1,6 @@
-from pydantic import BaseModel, Field, ConfigDict, ValidationInfo, field_validator
-from typing import List, Dict, Any, Optional, Union
-from datetime import datetime
+from pydantic import AfterValidator, BaseModel, Field, ConfigDict, ValidationInfo, field_validator
+from typing import Annotated, List, Dict, Any, Optional, Union
+from datetime import datetime, timezone
 import json
 from app.models.models import (
     UserRole,
@@ -41,6 +41,14 @@ class UserResponse(BaseModel):
     bio: Optional[str] = None
     avatar_url: Optional[str] = None
     created_at: datetime
+
+
+def _mark_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+# The database stores UTC without saying so. Without the mark, a browser in India shows times 5½ hours early.
+UtcDateTime = Annotated[datetime, AfterValidator(_mark_utc)]
 
 
 class AccountVentureSummary(BaseModel):
@@ -268,6 +276,7 @@ class VentureCardResponse(BaseModel):
     due_diligence_findings: Dict[str, Any] = Field(default_factory=dict)
     missing_information: List[str] = Field(default_factory=list)
     venture_story: Dict[str, Any] = Field(default_factory=dict)
+    version: int = 1
 
 
 class VentureDetailResponse(VentureCardResponse):
@@ -276,7 +285,6 @@ class VentureDetailResponse(VentureCardResponse):
     diligence_brief: Dict[str, Any] = Field(default_factory=dict)
     custom_answers: Dict[str, Any] = Field(default_factory=dict)
     calculated_metrics: Dict[str, Any] = Field(default_factory=dict)
-    version: int = 1
 
 
 class VentureCreateRequest(BaseModel):

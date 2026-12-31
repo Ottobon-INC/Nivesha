@@ -11,6 +11,8 @@ from sqlalchemy import (
     Text,
     JSON,
     Enum as SQLEnum,
+    Index,
+    text,
 )
 from sqlalchemy.orm import relationship
 import enum
@@ -325,3 +327,73 @@ class OnboardingQuestion(Base):
     placeholder = Column(String(128), nullable=True)
     is_mandatory = Column(Boolean, nullable=False, default=True)
     order = Column(Integer, nullable=False, default=1)
+
+
+OPEN_REQUEST = "status IN ('PENDING', 'UNDER_REVIEW', 'CLARIFICATION_REQUIRED')"
+
+
+class CorrectionRequest(Base):
+    """A founder asks for a change to a published venture. Only a person in the review team decides."""
+
+    __tablename__ = "correction_requests"
+    __table_args__ = (
+        # One open request per question, also if the founder presses Send twice
+        Index(
+            "uq_correction_requests_open",
+            "venture_id",
+            "question_id",
+            unique=True,
+            sqlite_where=text(OPEN_REQUEST),
+            postgresql_where=text(OPEN_REQUEST),
+        ),
+    )
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    venture_id = Column(String(36), ForeignKey("ventures.id"), nullable=False, index=True)
+    founder_id = Column(String(36), ForeignKey("users.id"), nullable=False, index=True)
+    question_id = Column(String(128), nullable=False)
+    question_title = Column(String(256), nullable=False)
+    field_path = Column(String(256), nullable=False)
+    current_value = Column(Text, nullable=True)
+    proposed_value = Column(Text, nullable=False)
+    reason = Column(Text, nullable=False)
+    supporting_reference = Column(String(512), nullable=True)
+    status = Column(String(32), nullable=False, default="PENDING")
+    admin_note = Column(Text, nullable=True)
+    founder_reply = Column(Text, nullable=True)
+    decided_by = Column(String(36), ForeignKey("users.id"), nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    venture_version_at_submit = Column(Integer, nullable=False)
+    applied_value = Column(Text, nullable=True)
+    applied_in_version = Column(Integer, nullable=True)
+    # Every step in order: who, when, what they decided and wrote. Only ever added to.
+    history = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    venture = relationship("Venture")
+    founder = relationship("User", foreign_keys=[founder_id])
+
+
+class Enquiry(Base):
+    """A person who contacted us, from the landing page or typed in by the review team."""
+
+    __tablename__ = "enquiries"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    role = Column(String(16), nullable=False, index=True)
+    source = Column(String(16), nullable=False)
+    name = Column(String(128), nullable=False)
+    email = Column(String(256), nullable=True, index=True)
+    phone = Column(String(32), nullable=True, index=True)
+    details = Column(JSON, nullable=False, default=dict)
+    consent_at = Column(DateTime, nullable=True)
+    consent_text = Column(Text, nullable=True)
+    status = Column(String(32), nullable=False, default="NEW")
+    internal_notes = Column(Text, nullable=True)
+    handled_by = Column(String(36), ForeignKey("users.id"), nullable=True)
+    venture_id = Column(String(36), ForeignKey("ventures.id"), nullable=True)
+    investor_id = Column(String(36), ForeignKey("users.id"), nullable=True)
+    history = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

@@ -3,6 +3,7 @@ import { PortalVenturePage } from '../../components/PortalVenturePage';
 import {
   decideAdminCorrectionRequestApi,
   fetchAdminCorrectionRequestsApi,
+  fetchAdminVentureDetail,
   fetchAdminVenturePreview,
   patchAdminVenture,
 } from '../../services/adminDashboardApi';
@@ -28,6 +29,7 @@ interface ReviewPublishSectionProps {
   adminName: string;
   onVentureUpdated: (updated: VentureDetail) => void;
   onRecordAudit: (ventureId: string, summary: string) => void;
+  onOpenVenture: (ventureId: string) => void;
 }
 
 type PreviewMode = 'FOUNDER_FULL' | 'INVESTOR_PRE_CONSENT' | 'INVESTOR_POST_CONSENT';
@@ -40,6 +42,7 @@ export function ReviewPublishSection({
   adminName,
   onVentureUpdated,
   onRecordAudit,
+  onOpenVenture,
 }: ReviewPublishSectionProps) {
   const [selectedId, setSelectedId] = useState<string>(
     initialVentureId || ventures[0]?.id || '',
@@ -57,11 +60,11 @@ export function ReviewPublishSection({
   const [error, setError] = useState<string | null>(null);
 
   // Founder Correction Requests Management Queue
+  const [crError, setCrError] = useState<string | null>(null);
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequestRecord[]>([]);
   const [correctionsSupported, setCorrectionsSupported] = useState(true);
   const [crStatusFilter, setCrStatusFilter] = useState<string>('ALL');
   const [crVentureFilter, setCrVentureFilter] = useState<string>('ALL');
-  const [crIndustryFilter, setCrIndustryFilter] = useState<string>('ALL');
   const [selectedCrId, setSelectedCrId] = useState<string | null>(null);
   const [crEditedValue, setCrEditedValue] = useState('');
   const [crAdminNote, setCrAdminNote] = useState('');
@@ -95,20 +98,22 @@ export function ReviewPublishSection({
     return correctionRequests.filter((r) => {
       if (crStatusFilter !== 'ALL' && r.status !== crStatusFilter) return false;
       if (crVentureFilter !== 'ALL' && r.ventureId !== crVentureFilter) return false;
-      if (crIndustryFilter !== 'ALL' && r.industry !== crIndustryFilter) return false;
       return true;
     });
-  }, [correctionRequests, crStatusFilter, crVentureFilter, crIndustryFilter]);
+  }, [correctionRequests, crStatusFilter, crVentureFilter]);
 
   const activeCorrectionReq =
     filteredCorrectionRequests.find((r) => r.id === selectedCrId) ||
     filteredCorrectionRequests[0] ||
     null;
 
+  const isClosed = activeCorrectionReq?.status === 'APPROVED_AND_APPLIED' || activeCorrectionReq?.status === 'REJECTED';
+
   const handleCorrectionDecision = async (action: CorrectionRequestDecisionAction) => {
     if (!activeCorrectionReq || crSubmitting) return;
-    if (action === 'REJECT' && !crAdminNote.trim()) {
-      setError('A rejection reason / Admin note is required when rejecting a correction request.');
+    setCrError(null);
+    if ((action === 'REJECT' || action === 'REQUEST_CLARIFICATION') && !crAdminNote.trim()) {
+      setCrError(action === 'REJECT' ? 'Write the reason first. The founder will read it.' : 'Write your question first.');
       return;
     }
     const targetV = ventures.find((v) => v.id === activeCorrectionReq.ventureId);
@@ -120,7 +125,7 @@ export function ReviewPublishSection({
         requestId: activeCorrectionReq.id,
         action,
         finalValue:
-          action === 'EDIT_AND_APPLY' ? crEditedValue.trim() : activeCorrectionReq.proposedValue,
+          action === 'EDIT_AND_APPLY' ? crEditedValue.trim() : undefined,
         adminNote: crAdminNote.trim(),
         expectedVentureVersion: targetV?.version ?? activeCorrectionReq.ventureVersionAtSubmit,
         token,
@@ -132,14 +137,14 @@ export function ReviewPublishSection({
         activeCorrectionReq.ventureId,
         `Correction request ${updatedReq.id} -> ${action}${crAdminNote.trim() ? `: ${crAdminNote.trim()}` : ''}`,
       );
-      setFeedback(`Change request updated: ${plainStatus(updatedReq.status).toLowerCase()}.`);
       setCrAdminNote('');
+      setCrEditedValue('');
+      if (updatedReq.status === 'APPROVED_AND_APPLIED') {
+        // The server took the venture back to "being checked", so show that here too
+        onVentureUpdated(await fetchAdminVentureDetail(updatedReq.ventureId, token));
+      }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? `Correction decision failed: ${err.message}`
-          : 'Correction decision failed.',
-      );
+      setCrError(err instanceof Error ? err.message : 'This was not saved. Please try again.');
     } finally {
       setCrSubmitting(false);
     }
@@ -193,7 +198,7 @@ export function ReviewPublishSection({
       if (correctionTagline.trim() && correctionTagline.trim() !== selectedVenture.tag_line) {
         payload.tag_line = correctionTagline.trim();
       }
-      const updated = await patchAdminVenture(selectedVenture.id, payload, token);
+      const updated = await patchAdminVenture(selectedVenture, payload, token);
       onVentureUpdated(updated);
       onRecordAudit(
         selectedVenture.id,
@@ -409,26 +414,13 @@ export function ReviewPublishSection({
               <option key={v.id} value={v.id}>{v.company_name}</option>
             ))}
           </select>
-          <select
-            className="field-input"
-            value={crIndustryFilter}
-            onChange={(e) => setCrIndustryFilter(e.target.value)}
-            aria-label="Filter correction requests by industry"
-          >
-            <option value="ALL">All Industries</option>
-            <option value="Film Production">Film Production</option>
-            <option value="Manufacturing">Manufacturing</option>
-            <option value="Real Estate">Real Estate</option>
-            <option value="Technology Startups">Technology Startups</option>
-            <option value="General Enterprise">General Enterprise</option>
-          </select>
         </div>
 
         {filteredCorrectionRequests.length === 0 ? (
           <EmptyPanel
             title={
               correctionsSupported
-                ? 'No matching founder correction requests'
+                ? 'No change requests'
                 : 'Founders cannot send change requests yet'
             }
             message={
@@ -442,7 +434,7 @@ export function ReviewPublishSection({
             <table className="nv-table">
               <thead>
                 <tr>
-                  <th>ID &amp; Venture</th>
+                  <th>Venture</th>
                   <th>Question</th>
                   <th>Founder</th>
                   <th>Submitted</th>
@@ -455,9 +447,9 @@ export function ReviewPublishSection({
                   <tr key={req.id}>
                     <td>
                       <strong>{req.ventureName}</strong>
-                      <div className="nv-muted" style={{ fontSize: 11 }}>{req.id} · {req.industry}</div>
+                      <div className="nv-muted" style={{ fontSize: 11 }}>{req.industry}</div>
                     </td>
-                    <td>{req.questionTitle} ({req.questionId})</td>
+                    <td>{req.questionTitle}</td>
                     <td>{req.founderName}</td>
                     <td>{formatDateTime(req.createdAt)}</td>
                     <td>
@@ -478,11 +470,12 @@ export function ReviewPublishSection({
                         className="nv-link-btn"
                         onClick={() => {
                           setSelectedCrId(req.id);
-                          setCrEditedValue(req.proposedValue);
+                          setCrEditedValue('');
                           setCrAdminNote('');
+                          setCrError(null);
                         }}
                       >
-                        {req.id === activeCorrectionReq?.id ? 'Selected' : 'Inspect'}
+                        {req.id === activeCorrectionReq?.id ? 'Selected' : 'Open'}
                       </button>
                     </td>
                   </tr>
@@ -494,73 +487,81 @@ export function ReviewPublishSection({
               <div style={{ border: '1px solid var(--border-stone)', borderRadius: 8, padding: 14, background: '#faf8f5' }}>
                 <div className="nv-surface-head">
                   <strong>
-                    Inspecting {activeCorrectionReq.id} &middot; {activeCorrectionReq.questionTitle}
+                    {activeCorrectionReq.ventureName}: {activeCorrectionReq.questionTitle}
                   </strong>
-                  <span className="nv-muted" style={{ fontSize: 12 }}>
-                    Submitted at venture v{activeCorrectionReq.ventureVersionAtSubmit} · Reason: {activeCorrectionReq.reason}
-                  </span>
                 </div>
                 <div className="nv-field-row-2" style={{ marginTop: 10 }}>
                   <div>
-                    <strong style={{ fontSize: 12 }}>Current Approved Information</strong>
-                    <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, background: '#fff', padding: 10, borderRadius: 6, marginTop: 4 }}>
-                      {activeCorrectionReq.currentApprovedValue}
-                    </pre>
+                    <strong style={{ fontSize: 13 }}>When the founder asked, it said</strong>
+                    <p style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{activeCorrectionReq.currentApprovedValue || 'Nothing was filled in.'}</p>
                   </div>
                   <div>
-                    <strong style={{ fontSize: 12 }}>Founder Requested Information (Editable Final Value)</strong>
-                    <textarea
-                      rows={4}
-                      className="field-input"
-                      style={{ marginTop: 4 }}
-                      value={crEditedValue}
-                      onChange={(e) => setCrEditedValue(e.target.value)}
-                    />
+                    <strong style={{ fontSize: 13 }}>The founder wants</strong>
+                    <p style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{activeCorrectionReq.proposedValue}</p>
+                    <span className="nv-muted">
+                      Reason: {activeCorrectionReq.reason}
+                      {activeCorrectionReq.supportingReference ? ` Proof: ${activeCorrectionReq.supportingReference}` : ''}
+                      {activeCorrectionReq.founderReply ? ` Reply: ${activeCorrectionReq.founderReply}` : ''}
+                    </span>
                   </div>
                 </div>
-                <label className="nv-field" style={{ marginTop: 10 }}>
-                  <span>Admin Reviewer Note / Rejection Reason</span>
-                  <input
-                    className="field-input"
-                    value={crAdminNote}
-                    onChange={(e) => setCrAdminNote(e.target.value)}
-                    placeholder="Record approval verification note, clarification question, or rejection reason..."
-                  />
-                </label>
-                <div className="nv-inline-actions" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="nv-btn-primary"
-                    disabled={crSubmitting}
-                    onClick={() => void handleCorrectionDecision('APPROVE_AND_APPLY')}
-                  >
-                    Approve &amp; Apply
-                  </button>
-                  <button
-                    type="button"
-                    className="nv-btn-secondary"
-                    disabled={crSubmitting}
-                    onClick={() => void handleCorrectionDecision('EDIT_AND_APPLY')}
-                  >
-                    Edit Proposed Value &amp; Apply
-                  </button>
-                  <button
-                    type="button"
-                    className="nv-btn-secondary"
-                    disabled={crSubmitting}
-                    onClick={() => void handleCorrectionDecision('REQUEST_CLARIFICATION')}
-                  >
-                    Request Clarification
-                  </button>
-                  <button
-                    type="button"
-                    className="nv-btn-secondary"
-                    disabled={crSubmitting}
-                    onClick={() => void handleCorrectionDecision('REJECT')}
-                  >
-                    Reject with Reason
-                  </button>
-                </div>
+
+                {isClosed ? (
+                  <p className="nv-muted" style={{ marginTop: 12 }}>
+                    {plainStatus(activeCorrectionReq.status)}.
+                    {activeCorrectionReq.adminNote ? ` Note: ${activeCorrectionReq.adminNote}` : ''}
+                  </p>
+                ) : (
+                  <>
+                    <p style={{ margin: '14px 0 0', fontSize: 14 }}>
+                      <strong>To accept:</strong> first open the venture and make the change yourself. Then come back and
+                      close this request. From your first change, no investor can see the venture until you check it and publish it again.
+                      Investors who are already connected stay connected.
+                    </p>
+                    <label className="nv-field" style={{ marginTop: 10 }}>
+                      <span>Your note or question for the founder</span>
+                      <input className="field-input" value={crAdminNote} onChange={(e) => setCrAdminNote(e.target.value)} />
+                    </label>
+                    <label className="nv-field" style={{ marginTop: 10 }}>
+                      <span>What you wrote in the venture, if it is different from the founder's words (optional)</span>
+                      <textarea rows={2} className="field-input" value={crEditedValue} onChange={(e) => setCrEditedValue(e.target.value)} />
+                    </label>
+                    {crError && (
+                      <div className="status-banner status-banner--error" role="alert" style={{ marginTop: 10 }}>
+                        {crError}
+                      </div>
+                    )}
+                    <div className="nv-inline-actions" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+                      <button type="button" className="nv-btn-secondary" onClick={() => onOpenVenture(activeCorrectionReq.ventureId)}>
+                        1. Open the venture
+                      </button>
+                      <button
+                        type="button"
+                        className="nv-btn-primary"
+                        disabled={crSubmitting}
+                        onClick={() => void handleCorrectionDecision(crEditedValue.trim() ? 'EDIT_AND_APPLY' : 'APPROVE_AND_APPLY')}
+                      >
+                        2. I changed it, close the request
+                      </button>
+                      <button
+                        type="button"
+                        className="nv-btn-secondary"
+                        disabled={crSubmitting}
+                        onClick={() => void handleCorrectionDecision('REQUEST_CLARIFICATION')}
+                      >
+                        Ask the founder
+                      </button>
+                      <button
+                        type="button"
+                        className="nv-btn-secondary"
+                        disabled={crSubmitting}
+                        onClick={() => void handleCorrectionDecision('REJECT')}
+                      >
+                        Say no
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>

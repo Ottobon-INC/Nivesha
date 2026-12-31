@@ -21,6 +21,7 @@ interface AdminOverviewSectionProps {
   appointments: AppointmentRequest[];
   /** Null when the list could not be loaded. */
   accounts: AccountSummary[] | null;
+  enquiriesFailed: boolean;
   founderEnquiries: FounderEnquiry[];
   investorEnquiries: InvestorEnquiry[];
   discoveryMeetings: DiscoveryMeetingRecord[];
@@ -34,6 +35,7 @@ export function AdminOverviewSection({
   connections,
   appointments,
   accounts,
+  enquiriesFailed,
   founderEnquiries,
   investorEnquiries,
   discoveryMeetings,
@@ -68,11 +70,11 @@ export function AdminOverviewSection({
         </button>
         <button type="button" className="nv-metric-cell" onClick={() => onNavigate('founder-enquiries')}>
           <span className="nv-metric-label">New Founder Enquiries</span>
-          <strong className="nv-metric-value">{newFounderEnquiries.length}</strong>
+          <strong className="nv-metric-value">{enquiriesFailed ? '–' : newFounderEnquiries.length}</strong>
         </button>
         <button type="button" className="nv-metric-cell" onClick={() => onNavigate('investor-enquiries')}>
           <span className="nv-metric-label">New Investor Enquiries</span>
-          <strong className="nv-metric-value">{newInvestorEnquiries.length}</strong>
+          <strong className="nv-metric-value">{enquiriesFailed ? '–' : newInvestorEnquiries.length}</strong>
         </button>
         <button type="button" className="nv-metric-cell" onClick={() => onNavigate('ventures')}>
           <span className="nv-metric-label">Total Ventures</span>
@@ -148,10 +150,10 @@ export function AdminOverviewSection({
               <li key={e.id} className="nv-flat-row">
                 <div>
                   <span className="nv-row-primary">
-                    New Founder Enquiry: {e.founderName} ({e.ventureName})
+                    New Founder Enquiry: {e.founderName}{e.ventureName ? ` (${e.ventureName})` : ''}
                   </span>
                   <span className="nv-muted">
-                    {e.category} · Received {formatDateShort(e.receivedDate)}
+                    {e.category ? `${e.category} · ` : ''}Received {formatDateShort(e.receivedDate)}
                   </span>
                 </div>
                 <button

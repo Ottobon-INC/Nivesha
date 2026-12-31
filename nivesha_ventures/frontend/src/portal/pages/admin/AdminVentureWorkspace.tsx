@@ -286,7 +286,7 @@ export function AdminVentureWorkspace({
         onVentureUpdated(latest);
         throw new Error(`the venture was updated elsewhere (now v${latest.version}). The latest record has been loaded; please re-apply your edit.`);
       }
-      const updated = await patchAdminVenture(venture.id, payload, token);
+      const updated = await patchAdminVenture(venture, payload, token);
       setVenture(updated);
       onVentureUpdated(updated);
       onAppendActivity({
@@ -297,7 +297,7 @@ export function AdminVentureWorkspace({
       });
       setSavingMsg(`Saved ${changedLabels.length} change(s) in ${sectionTitle}.`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? `Not saved: ${err.message}. Your edits are still here.` : 'Not saved. Your edits are still here.');
+      setErrorMsg(err instanceof Error ? `Not saved: ${err.message.replace(/\.$/, '')}. Your edits are still here.` : 'Not saved. Your edits are still here.');
       throw err;
     } finally {
       setSavingFields(false);
@@ -326,7 +326,7 @@ export function AdminVentureWorkspace({
               }
             : undefined,
       });
-      const updated = await patchAdminVenture(venture.id, payload, token);
+      const updated = await patchAdminVenture(venture, payload, token);
       setVenture(updated);
       onVentureUpdated(updated);
       onAppendActivity({
@@ -340,7 +340,7 @@ export function AdminVentureWorkspace({
     } catch (err) {
       setErrorMsg(
         err instanceof Error
-          ? `Not saved: ${err.message}. Your draft is still here.`
+          ? `Not saved: ${err.message.replace(/\.$/, '')}. Your draft is still here.`
           : 'Not saved. Your changes are still here.',
       );
     } finally {
@@ -364,7 +364,6 @@ export function AdminVentureWorkspace({
         lastReviewedDate: new Date().toISOString().slice(0, 10),
       },
     };
-    onSaveDiligenceOverrides(nextOverrides);
 
     // Sync pillar finding to real backend PATCH /api/ventures/{id}
     const mappedBackendStatus =
@@ -385,10 +384,11 @@ export function AdminVentureWorkspace({
 
     try {
       const updated = await patchAdminVenture(
-        venture.id,
+        venture,
         { due_diligence_findings: nextFindings },
         token,
       );
+      onSaveDiligenceOverrides(nextOverrides);
       setVenture(updated);
       onVentureUpdated(updated);
       onAppendActivity({

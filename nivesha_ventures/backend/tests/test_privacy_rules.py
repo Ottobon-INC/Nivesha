@@ -290,11 +290,15 @@ def test_unpublished_ventures_are_hidden_everywhere(env, vid):
         assert vid in [v["id"] for v in client.get("/api/ventures", headers=headers).json()]
 
 
-def test_connected_investor_keeps_a_venture_that_is_under_review(env):
+def test_connected_investor_waits_until_a_venture_is_published_again(env):
     client, Session = env
     _connect(Session, "ven-review")
-    assert client.get("/api/ventures/ven-review", headers=INV).status_code == 200
-    assert "ven-review" in [v["id"] for v in client.get("/api/ventures", headers=INV).json()]
+    refused = client.get("/api/ventures/ven-review", headers=INV)
+    assert refused.status_code == 403 and "Your connection with the founder stays" in refused.json()["detail"]
+    assert "ven-review" not in [v["id"] for v in client.get("/api/ventures", headers=INV).json()]
+    published = client.patch("/api/ventures/ven-review", json={"verification_status": "VERIFIED"}, headers=REVIEWER)
+    assert published.status_code == 200
+    assert client.get("/api/ventures/ven-review", headers=INV).json()["founder_name"] == NAME  # still connected
 
 
 # ── 3. Preferences are never invented ───────────────────────────────────────────
@@ -477,13 +481,13 @@ def test_connection_invalidated_by_an_edit_cannot_be_approved_until_published(en
     assert client.get("/api/ventures/ven-live", headers=INV).status_code == 403
 
 
-def test_connected_investor_is_unaffected_when_a_review_starts(env):
+def test_connection_stays_when_a_review_starts(env):
     client, Session = env
     _connect(Session, "ven-review")
     url = "/api/connections/conn-ven-review"
     assert client.post(f"{url}/review", json={"approved": True}, headers=REVIEWER).json()["status"] == "CONNECTED"
     assert client.post(f"{url}/consent", json={"consent": True}, headers=INV).json()["status"] == "CONNECTED"
-    assert client.get("/api/ventures/ven-review", headers=INV).json()["founder_name"] == NAME
+    assert client.get("/api/ventures/ven-review", headers=INV).status_code == 403
 
 
 # ── 7. Withdrawing consent and the visibility flag (PR review) ──────────────────

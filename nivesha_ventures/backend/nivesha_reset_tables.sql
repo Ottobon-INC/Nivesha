@@ -2,13 +2,15 @@
 -- WARNING: DESTRUCTIVE SCRIPT — LOCAL OR EXPLICITLY AGREED USE ONLY
 -- NEVER run this against the live shared Supabase database or production.
 -- NIVESHA VENTURES: RESET (drop all Nivesha tables and status types)
--- This permanently deletes every row in all 10 tables.
+-- This permanently deletes every row in all 12 tables.
 -- After running on an agreed local/empty DB, run nivesha_create_tables.sql.
 -- ====================================================================
 
 BEGIN;
 
 DROP TABLE IF EXISTS
+  correction_requests,
+  enquiries,
   messages,
   appointment_requests,
   match_cases,
@@ -36,4 +38,5 @@ COMMIT;
 SELECT table_name FROM information_schema.tables
 WHERE table_schema = 'public'
   AND table_name IN ('users','ventures','investor_mandates','match_cases','appointment_requests',
-                     'connections','messages','founder_profiles','investor_profiles','onboarding_questions');
+                     'connections','messages','founder_profiles','investor_profiles','onboarding_questions',
+                     'correction_requests','enquiries');

@@ -274,6 +274,70 @@ CREATE INDEX ix_messages_recipient_id ON messages (recipient_id);
 
 CREATE INDEX ix_messages_sender_id ON messages (sender_id);
 
+CREATE TABLE correction_requests (
+	id VARCHAR(36) NOT NULL, 
+	venture_id VARCHAR(36) NOT NULL, 
+	founder_id VARCHAR(36) NOT NULL, 
+	question_id VARCHAR(128) NOT NULL, 
+	question_title VARCHAR(256) NOT NULL, 
+	field_path VARCHAR(256) NOT NULL, 
+	current_value TEXT, 
+	proposed_value TEXT NOT NULL, 
+	reason TEXT NOT NULL, 
+	supporting_reference VARCHAR(512), 
+	status VARCHAR(32) NOT NULL, 
+	admin_note TEXT, 
+	founder_reply TEXT, 
+	decided_by VARCHAR(36), 
+	decided_at TIMESTAMP WITHOUT TIME ZONE, 
+	venture_version_at_submit INTEGER NOT NULL, 
+	applied_value TEXT, 
+	applied_in_version INTEGER, 
+	history JSON NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(venture_id) REFERENCES ventures (id), 
+	FOREIGN KEY(founder_id) REFERENCES users (id), 
+	FOREIGN KEY(decided_by) REFERENCES users (id)
+);
+
+CREATE INDEX ix_correction_requests_founder_id ON correction_requests (founder_id);
+
+CREATE INDEX ix_correction_requests_venture_id ON correction_requests (venture_id);
+
+CREATE UNIQUE INDEX uq_correction_requests_open ON correction_requests (venture_id, question_id) WHERE status IN ('PENDING', 'UNDER_REVIEW', 'CLARIFICATION_REQUIRED');
+
+CREATE TABLE enquiries (
+	id VARCHAR(36) NOT NULL, 
+	role VARCHAR(16) NOT NULL, 
+	source VARCHAR(16) NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	email VARCHAR(256), 
+	phone VARCHAR(32), 
+	details JSON NOT NULL, 
+	consent_at TIMESTAMP WITHOUT TIME ZONE, 
+	consent_text TEXT, 
+	status VARCHAR(32) NOT NULL, 
+	internal_notes TEXT, 
+	handled_by VARCHAR(36), 
+	venture_id VARCHAR(36), 
+	investor_id VARCHAR(36), 
+	history JSON NOT NULL, 
+	created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(handled_by) REFERENCES users (id), 
+	FOREIGN KEY(venture_id) REFERENCES ventures (id), 
+	FOREIGN KEY(investor_id) REFERENCES users (id)
+);
+
+CREATE INDEX ix_enquiries_email ON enquiries (email);
+
+CREATE INDEX ix_enquiries_phone ON enquiries (phone);
+
+CREATE INDEX ix_enquiries_role ON enquiries (role);
+
 -- --------------------------------------------------------------------
 -- PART 2: lock tables away from Supabase's public REST API
 -- Without this, anyone with the publishable (anon) key could read
@@ -286,7 +350,8 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'users','ventures','investor_mandates','match_cases','appointment_requests',
-    'connections','messages','founder_profiles','investor_profiles','onboarding_questions'
+    'connections','messages','founder_profiles','investor_profiles','onboarding_questions',
+    'correction_requests','enquiries'
   ] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
@@ -301,7 +366,7 @@ END $$;
 COMMIT;
 
 -- --------------------------------------------------------------------
--- PART 3: check the result. Expect 10 rows, every rls_enabled = true.
+-- PART 3: check the result. Expect 12 rows, every rls_enabled = true.
 -- --------------------------------------------------------------------
 SELECT c.relname AS table_name, c.relrowsecurity AS rls_enabled
 FROM pg_class c

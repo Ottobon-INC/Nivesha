@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -15,7 +16,9 @@ from app.models.database import get_db
 from app.models.models import (
     Connection,
     ConnectionStatus,
+    CorrectionRequest,
     MatchCase,
+    OPEN_REQUEST,
     ReviewStage,
     User,
     UserRole,
@@ -31,6 +34,7 @@ from app.schemas.schemas import (
 )
 from app.api.auth import get_current_user
 from app.services.confidentiality_service import (
+    PUBLISHED_STATUSES,
     WITHHELD_FOUNDER_NAME,
     apply_level_visibility_envelopes,
     can_see_founder_identity,
@@ -485,6 +489,7 @@ def _build_card_for_rank(
         due_diligence_findings=safe(safe_findings),
         missing_information=safe(v.missing_information or []),
         venture_story=safe(envelopes["venture_story"]),
+        version=v.version,
     )
 
 
@@ -528,7 +533,6 @@ def _build_detail_for_rank(
         diligence_brief=scrub_founder_identity(safe_brief, v, max_allowed_rank),
         custom_answers=scrub_founder_identity(envelopes["custom_answers"], v, max_allowed_rank),
         calculated_metrics=safe_calcs,
-        version=v.version,
     )
 
 
@@ -724,7 +728,12 @@ def get_venture_detail(
     if not is_venture_visible_to(v, current_user, db):
         raise HTTPException(
             status_code=403,
-            detail="Draft and under-review ventures are only visible to the owning founder and authorized reviewers.",
+            detail=(
+                "Our team is checking this venture again. You can read it here as soon as it is published. "
+                "Your connection with the founder stays."
+                if _caller_has_post_consent_access(v, current_user, db)
+                else "This venture is not published."
+            ),
         )
 
     return _build_detail_response(v, current_user, db)
@@ -818,19 +827,31 @@ def create_venture(
     return _build_detail_response(v, current_user, db)
 
 
-def _refuse_if_changed_since(v: Venture, based_on: Dict[str, Any]) -> None:
+def _has_open_correction_request(db: Session, venture_id: str) -> bool:
+    return (
+        db.query(CorrectionRequest.id)
+        .filter(CorrectionRequest.venture_id == venture_id, text(OPEN_REQUEST))
+        .first()
+        is not None
+    )
+
+
+def _refuse_if_changed_since(v: Venture, based_on: Dict[str, Any], by_admin: bool) -> None:
     """409 if a field the sender is changing no longer holds the value they were looking at."""
     for field, seen in based_on.items():
-        if field == "venture_story":
+        if field == "venture_story" and not by_admin:
             story = v.venture_story or {}
             changed = isinstance(seen, dict) and any(story.get(key) != value for key, value in seen.items())
         else:
-            changed = field in VentureUpdateRequest.model_fields and getattr(v, field, seen) != seen
+            # An empty field is stored as nothing but shown as an empty list or text
+            known = field == "version" or field in VentureUpdateRequest.model_fields
+            changed = known and (getattr(v, field, seen) or None) != (seen or None)
         if changed:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Our team changed these details while you were editing, so nothing was saved. "
-                "Copy your text, press Cancel, refresh the page and make your change again.",
+                detail=("Someone else" if by_admin else "Our team")
+                + " changed these details while you were editing, so nothing was saved. "
+                "Copy your text, refresh the page and make your change again.",
             )
 
 
@@ -852,7 +873,7 @@ def update_venture(
     based_on = update_data.pop("based_on", None)
     if based_on:
         db.refresh(v, with_for_update=True)  # nobody else can save between this check and our own save
-        _refuse_if_changed_since(v, based_on)
+        _refuse_if_changed_since(v, based_on, current_user.role == UserRole.REVIEWER)
 
     # Founders cannot mutate reviewer-only diligence findings or assign VERIFIED status (DEP-04)
     if current_user.role != UserRole.REVIEWER:
@@ -946,6 +967,17 @@ def update_venture(
             update_data.get("venture_story"),
         )
     )
+    # An admin who works on a founder's change request takes the venture back for checking with the first edit,
+    # so a half-made correction is never shown to investors. Publishing is always a separate decision.
+    if (
+        current_user.role == UserRole.REVIEWER
+        and v.verification_status == previous_status
+        and v.verification_status in PUBLISHED_STATUSES
+        and any(old_values[field] != getattr(v, field) for field in update_data)
+        and _has_open_correction_request(db, v.id)
+    ):
+        v.verification_status = VerificationStatus.UNDER_REVIEW
+        status_changed = True
     material_edit = material_field_changed or material_story_changed or status_changed
 
     try:

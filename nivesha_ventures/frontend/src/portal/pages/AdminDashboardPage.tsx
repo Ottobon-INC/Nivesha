@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  addEnquiry,
   AdminDashboardSnapshot,
   adminWorkspaceStore,
+  EnquiryChange,
   fetchAdminDashboardSnapshot,
+  updateEnquiry,
 } from '../services/adminDashboardApi';
 import type {
   AdminActivityEvent,
@@ -10,10 +13,10 @@ import type {
   AdminNavKey,
   DiscoveryMeetingRecord,
   DueDiligenceItem,
+  EnquiryRow,
   ExtractedFieldDraft,
   ExtractionSessionRecord,
   FounderEnquiry,
-  InvestorEnquiry,
   VentureSourceMaterial,
 } from '../types/admin';
 import type {
@@ -27,6 +30,8 @@ import {
   detectTranscriptVentureMismatch,
   extractStructuredDraftFromSource,
 } from '../utils/adminCopilotEngine';
+import { toFounderEnquiry, toInvestorEnquiry } from '../utils/enquiries';
+import type { NewEnquiry } from '../utils/enquiries';
 import { detectVentureCategory } from '../utils/ventureMapping';
 import { BadgePill, EmptyPanel, LoadFailedPanel } from './dashboard/DashboardShared';
 import { AdminCopilotPanel } from './admin/AdminCopilotPanel';
@@ -65,7 +70,8 @@ const SIDEBAR_ITEMS: Array<{ key: AdminNavKey; label: string; subtitle: string }
 const SECTION_NEEDS: Record<string, string[] | undefined> = {
   overview: ['ventures', 'matches', 'connections', 'appointments'],
   accounts: ['accounts'],
-  'investor-enquiries': ['mandates'],
+  'founder-enquiries': ['enquiries', 'ventures'],
+  'investor-enquiries': ['enquiries', 'mandates'],
   ventures: ['ventures'],
   templates: ['ventures'],
   'review-publish': ['ventures'],
@@ -100,18 +106,16 @@ export function AdminDashboardPage({
     appointments: [],
     mandates: [],
     accounts: [],
+    enquiries: [],
     failedParts: [],
     backendReachable: true,
     errorMessage: null,
   });
 
   // Scoped local workspace state for missing backend persistence layers
-  const [founderEnquiries, setFounderEnquiries] = useState<FounderEnquiry[]>(() =>
-    adminWorkspaceStore.loadFounderEnquiries(),
-  );
-  const [investorEnquiries, setInvestorEnquiries] = useState<InvestorEnquiry[]>(() =>
-    adminWorkspaceStore.loadInvestorEnquiries(),
-  );
+  // Enquiries saved in this browser before there was a shared list
+  const [oldEnquiries, setOldEnquiries] = useState(() => adminWorkspaceStore.loadOldEnquiries());
+  const [moving, setMoving] = useState(false);
   const [discoveryMeetings, setDiscoveryMeetings] = useState<DiscoveryMeetingRecord[]>(() =>
     adminWorkspaceStore.loadDiscoveryMeetings(),
   );
@@ -173,6 +177,14 @@ export function AdminDashboardPage({
     void loadSnapshot();
   }, [loadSnapshot]);
 
+  const founderEnquiries = useMemo(
+    () => snapshot.enquiries.filter((e) => e.role === 'FOUNDER').map(toFounderEnquiry),
+    [snapshot.enquiries],
+  );
+  const investorEnquiries = useMemo(
+    () => snapshot.enquiries.filter((e) => e.role === 'INVESTOR').map(toInvestorEnquiry),
+    [snapshot.enquiries],
+  );
   const adminId = adminUser?.id || 'admin';
   const copilotContextKey = selectedVentureId || '_global';
 
@@ -230,14 +242,32 @@ export function AdminDashboardPage({
     }));
   };
 
-  const handleSaveFounderEnquiries = (next: FounderEnquiry[]) => {
-    setFounderEnquiries(next);
-    adminWorkspaceStore.saveFounderEnquiries(next);
+  const handleAddEnquiry = async (enquiry: NewEnquiry): Promise<EnquiryRow> => {
+    const row = await addEnquiry(enquiry, accessToken);
+    setSnapshot((prev) => ({ ...prev, enquiries: [row, ...prev.enquiries] }));
+    return row;
   };
 
-  const handleSaveInvestorEnquiries = (next: InvestorEnquiry[]) => {
-    setInvestorEnquiries(next);
-    adminWorkspaceStore.saveInvestorEnquiries(next);
+  const handleChangeEnquiry = async (id: string, change: EnquiryChange) => {
+    const row = await updateEnquiry(id, change, accessToken);
+    setSnapshot((prev) => ({ ...prev, enquiries: prev.enquiries.map((e) => (e.id === id ? row : e)) }));
+  };
+
+  /** One at a time, and each is removed from this browser only after the server has it. */
+  const handleMoveOldEnquiries = async () => {
+    setMoving(true);
+    let left = oldEnquiries;
+    try {
+      while (left.length > 0) {
+        await handleAddEnquiry(left[0]);
+        left = left.slice(1);
+        adminWorkspaceStore.saveOldEnquiries(left);
+      }
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Some enquiries were not moved. Please try again.');
+    }
+    setOldEnquiries(left);
+    setMoving(false);
   };
 
   const handleSaveDiscoveryMeetings = (next: DiscoveryMeetingRecord[]) => {
@@ -259,8 +289,8 @@ export function AdminDashboardPage({
       notes: enq.briefSummary || '',
     };
     handleSaveDiscoveryMeetings([meeting, ...discoveryMeetings]);
-    handleSaveFounderEnquiries(
-      founderEnquiries.map((e) => (e.id === enq.id ? { ...e, status: 'Meeting Scheduled' } : e)),
+    handleChangeEnquiry(enq.id, { status: 'MEETING_PLANNED' }).catch(() =>
+      window.alert('The meeting is saved, but the enquiry still has its old status. Please change it by hand.'),
     );
     setActiveNav('meetings');
   };
@@ -270,16 +300,14 @@ export function AdminDashboardPage({
       (v) => v.company_name.toLowerCase() === enq.ventureName.toLowerCase(),
     );
     if (matched) {
-      handleSaveFounderEnquiries(
-        founderEnquiries.map((e) =>
-          e.id === enq.id ? { ...e, associatedVentureId: matched.id, status: 'Venture Created' } : e,
-        ),
+      handleChangeEnquiry(enq.id, { ventureId: matched.id, status: 'CONVERTED' }).catch(() =>
+        window.alert('The venture is open, but it was not linked to the enquiry. Please try again.'),
       );
       handleOpenVenture(matched.id);
       return;
     }
     window.alert(
-      `"${enq.ventureName}" does not exist yet, and only its founder can create it for now.\nAsk ${enq.email} to sign in as a founder and add the venture.`,
+      `This venture does not exist yet, and only its founder can create it.\nAsk ${enq.founderName} (${enq.email || enq.phone}) to join as a founder and add the venture.`,
     );
   };
 
@@ -569,6 +597,7 @@ export function AdminDashboardPage({
                   connections={snapshot.connections}
                   appointments={snapshot.appointments}
                   accounts={snapshot.failedParts.includes('accounts') ? null : snapshot.accounts}
+                  enquiriesFailed={snapshot.failedParts.includes('enquiries')}
                   founderEnquiries={founderEnquiries}
                   investorEnquiries={investorEnquiries}
                   discoveryMeetings={discoveryMeetings}
@@ -585,11 +614,21 @@ export function AdminDashboardPage({
                 />
               )}
 
+              {(activeNav === 'founder-enquiries' || activeNav === 'investor-enquiries') && oldEnquiries.length > 0 && (
+                <div className="status-banner status-banner--info" style={{ marginBottom: 16 }}>
+                  {oldEnquiries.length === 1 ? '1 enquiry is' : `${oldEnquiries.length} enquiries are`} still saved only in
+                  this browser.{' '}
+                  <button type="button" className="nv-link-btn" disabled={moving} onClick={() => void handleMoveOldEnquiries()}>
+                    {moving ? 'Moving...' : 'Move to the shared list'}
+                  </button>
+                </div>
+              )}
+
               {activeNav === 'founder-enquiries' && (
                 <FounderEnquiriesSection
                   enquiries={founderEnquiries}
-                  ventures={snapshot.ventures}
-                  onSaveEnquiries={handleSaveFounderEnquiries}
+                  onAdd={handleAddEnquiry}
+                  onChange={handleChangeEnquiry}
                   onScheduleDiscovery={handleScheduleDiscoveryFromEnquiry}
                   onOpenVenture={handleOpenVenture}
                   onStageVentureDraft={handleStageVentureDraftFromEnquiry}
@@ -600,7 +639,8 @@ export function AdminDashboardPage({
                 <InvestorEnquiriesSection
                   enquiries={investorEnquiries}
                   mandates={snapshot.mandates}
-                  onSaveEnquiries={handleSaveInvestorEnquiries}
+                  onAdd={handleAddEnquiry}
+                  onChange={handleChangeEnquiry}
                 />
               )}
 
@@ -703,6 +743,7 @@ export function AdminDashboardPage({
                   token={accessToken}
                   adminName={adminUser.full_name}
                   onVentureUpdated={handleVentureUpdated}
+                  onOpenVenture={handleOpenVenture}
                   onRecordAudit={(vid, summary) => {
                     const next = adminWorkspaceStore.appendActivity(vid, {
                       id: `act-${Date.now()}`,

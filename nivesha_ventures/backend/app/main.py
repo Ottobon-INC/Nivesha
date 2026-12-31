@@ -16,6 +16,8 @@ from app.api.connections import router as connections_router
 from app.api.messages import router as messages_router
 from app.api.ai_chat import router as ai_router
 from app.api.accounts import router as accounts_router
+from app.api.correction_requests import router as correction_requests_router
+from app.api.enquiries import router as enquiries_router
 from app.api.onboarding import router as onboarding_router
 from app.api.matches import router as matches_router
 from app.api.appointments import router as appointments_router
@@ -107,6 +109,8 @@ app.add_middleware(
 # Register routers with /api prefix
 app.include_router(auth_router, prefix="/api")
 app.include_router(accounts_router, prefix="/api")
+app.include_router(correction_requests_router, prefix="/api")
+app.include_router(enquiries_router, prefix="/api")
 app.include_router(ventures_router, prefix="/api")
 app.include_router(investors_router, prefix="/api")
 app.include_router(connections_router, prefix="/api")

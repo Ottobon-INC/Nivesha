@@ -69,6 +69,13 @@ def get_my_mandate(
     return InvestorMandateResponse.model_validate(mandate)
 
 
+def _check_investment_amounts(smallest, largest) -> None:
+    if any(amount is not None and (not math.isfinite(amount) or amount <= 0) for amount in (smallest, largest)):
+        raise HTTPException(status_code=422, detail="The investment amount must be more than zero.")
+    if smallest is not None and largest is not None and smallest > largest:
+        raise HTTPException(status_code=422, detail="The smallest amount cannot be more than the largest amount.")
+
+
 @router.patch("/me", response_model=InvestorMandateResponse)
 def update_my_mandate(
     payload: InvestorMandateRequest,
@@ -81,6 +88,9 @@ def update_my_mandate(
     mandate = db.query(InvestorMandate).filter(InvestorMandate.investor_id == current_user.id).first()
     update_data = payload.model_dump(exclude_unset=True)
     update_data.pop("investor_id", None)  # Owner always comes from authenticated token
+    amounts = {key: update_data.get(key, getattr(mandate, key, None)) for key in ("ticket_min", "ticket_max")}
+    if any(key in update_data for key in amounts):
+        _check_investment_amounts(amounts["ticket_min"], amounts["ticket_max"])
 
     if not mandate:
         # These columns are required; record "not stated" instead of an assumed answer
@@ -278,16 +288,12 @@ def submit_investor_onboarding(
         if value in (None, ""):
             return None
         try:
-            amount = float(value)
+            return float(value)
         except (TypeError, ValueError):
-            amount = 0.0
-        if not math.isfinite(amount) or amount <= 0:
-            raise HTTPException(status_code=422, detail="The investment amount must be more than zero.")
-        return amount
+            return 0.0
 
     ticket_min, ticket_max = _amount("ticket_min"), _amount("ticket_max")
-    if ticket_min is not None and ticket_max is not None and ticket_min > ticket_max:
-        raise HTTPException(status_code=422, detail="The smallest amount cannot be more than the largest amount.")
+    _check_investment_amounts(ticket_min, ticket_max)
 
     # 1. Upsert InvestorProfile (background & risk separate from matching mandate)
     profile = db.query(InvestorProfile).filter(InvestorProfile.investor_id == current_user.id).first()

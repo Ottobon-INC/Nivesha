@@ -30,12 +30,29 @@ export type VentureWorkspaceTab =
   | 'engagement'
   | 'activity';
 
+/** One enquiry as the server keeps it. */
+export interface EnquiryRow {
+  id: string;
+  role: 'FOUNDER' | 'INVESTOR';
+  source: 'LANDING' | 'ADMIN';
+  name: string;
+  email: string | null;
+  phone: string | null;
+  details: Record<string, unknown>;
+  consentAt: string | null;
+  status: 'NEW' | 'CONTACTED' | 'MEETING_PLANNED' | 'CONVERTED' | 'CLOSED';
+  internalNotes: string | null;
+  ventureId: string | null;
+  investorId: string | null;
+  createdAt: string;
+}
+
 export type FounderEnquiryStatus =
   | 'New'
   | 'Contacted'
   | 'Meeting Scheduled'
-  | 'Information Collected'
-  | 'Venture Created';
+  | 'Venture Created'
+  | 'Closed';
 
 export interface FounderEnquiry {
   id: string;
@@ -48,12 +65,11 @@ export interface FounderEnquiry {
   briefSummary: string;
   receivedDate: string;
   status: FounderEnquiryStatus;
-  contactOutcome?: string;
   internalNotes?: string;
   associatedVentureId?: string | null;
 }
 
-export type InvestorEnquiryStatus = 'New' | 'Contacted' | 'Profile Configured';
+export type InvestorEnquiryStatus = 'New' | 'Contacted' | 'Meeting Scheduled' | 'Profile Configured' | 'Closed';
 
 export interface InvestorEnquiry {
   id: string;
@@ -69,7 +85,7 @@ export interface InvestorEnquiry {
   contactConsent: boolean;
   enquiryDate: string;
   status: InvestorEnquiryStatus;
-  linkedMandateId?: string | null;
+  linkedInvestorId?: string | null;
   internalNotes?: string;
 }
 

@@ -1,19 +1,25 @@
 import { FormEvent, useState } from 'react';
-import type { InvestorEnquiry } from '../../types/admin';
+import type { EnquiryChange } from '../../services/adminDashboardApi';
+import type { EnquiryRow, InvestorEnquiry } from '../../types/admin';
 import type { InvestorMandate } from '../../types/nivesha';
+import { fromInvestorForm } from '../../utils/enquiries';
+import type { NewEnquiry } from '../../utils/enquiries';
 import { formatDateShort, formatINR, humanizeArrangement } from '../../utils/formatters';
 import { BadgePill, EmptyPanel, KeyValueRows } from '../dashboard/DashboardShared';
 
 interface InvestorEnquiriesSectionProps {
   enquiries: InvestorEnquiry[];
   mandates: InvestorMandate[];
-  onSaveEnquiries: (next: InvestorEnquiry[]) => void;
+  /** Both save on the server and throw if it did not work. */
+  onAdd: (enquiry: NewEnquiry) => Promise<EnquiryRow>;
+  onChange: (id: string, change: EnquiryChange) => Promise<void>;
 }
 
 export function InvestorEnquiriesSection({
   enquiries,
   mandates,
-  onSaveEnquiries,
+  onAdd,
+  onChange,
 }: InvestorEnquiriesSectionProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [addingNew, setAddingNew] = useState(false);
@@ -28,61 +34,65 @@ export function InvestorEnquiriesSection({
   const [rangeMax, setRangeMax] = useState('');
   const [preferredArrangement, setPreferredArrangement] = useState('');
   const [optionalRequirements, setOptionalRequirements] = useState('');
-  const [contactConsent, setContactConsent] = useState(true);
+  // Never ticked for the admin: consent is something the person said
+  const [contactConsent, setContactConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const selected = enquiries.find((e) => e.id === selectedId) || null;
+
+  /** Runs one save. The form keeps its text if the server did not accept it. */
+  const save = async (work: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await work();
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : 'This was not saved. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSubmit = (ev: FormEvent) => {
     ev.preventDefault();
     if (!fullName.trim() || !mobileNumber.trim() || !email.trim() || !background.trim()) return;
-    const item: InvestorEnquiry = {
-      id: `ienq-${Date.now()}`,
-      fullName: fullName.trim(),
-      mobileNumber: mobileNumber.trim(),
-      email: email.trim(),
-      background: background.trim(),
-      preferredIndustries: preferredIndustries
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-      investmentRangeMin: rangeMin ? Number(rangeMin) : null,
-      investmentRangeMax: rangeMax ? Number(rangeMax) : null,
-      preferredArrangement: preferredArrangement.trim(),
-      optionalRequirements: optionalRequirements.trim() || undefined,
-      contactConsent,
-      enquiryDate: new Date().toISOString(),
-      status: 'New',
-      linkedMandateId:
-        mandates.find((m) => m.investor_id.toLowerCase().includes(fullName.toLowerCase()))?.id ||
-        null,
-    };
-    onSaveEnquiries([item, ...enquiries]);
-    setFullName('');
-    setMobileNumber('');
-    setEmail('');
-    setBackground('');
-    setPreferredIndustries('');
-    setRangeMin('');
-    setRangeMax('');
-    setPreferredArrangement('');
-    setOptionalRequirements('');
-    setAddingNew(false);
-    setSelectedId(item.id);
+    void save(async () => {
+      const row = await onAdd(
+        fromInvestorForm({
+          fullName: fullName.trim(),
+          mobileNumber: mobileNumber.trim(),
+          email: email.trim(),
+          background: background.trim(),
+          preferredIndustries: preferredIndustries
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          investmentRangeMin: rangeMin ? Number(rangeMin) : null,
+          investmentRangeMax: rangeMax ? Number(rangeMax) : null,
+          preferredArrangement: preferredArrangement.trim(),
+          optionalRequirements: optionalRequirements.trim() || undefined,
+          contactConsent,
+        }),
+      );
+      setFullName('');
+      setMobileNumber('');
+      setEmail('');
+      setBackground('');
+      setPreferredIndustries('');
+      setRangeMin('');
+      setRangeMax('');
+      setPreferredArrangement('');
+      setOptionalRequirements('');
+      setAddingNew(false);
+      setContactConsent(false);
+      setSelectedId(row.id);
+    });
   };
 
-  const handleAssignMandate = (enquiryId: string, mandateId: string) => {
-    onSaveEnquiries(
-      enquiries.map((e) =>
-        e.id === enquiryId
-          ? {
-              ...e,
-              linkedMandateId: mandateId || null,
-              status: mandateId ? 'Profile Configured' : e.status,
-            }
-          : e,
-      ),
-    );
-  };
+  const handleLinkInvestor = (enquiryId: string, investorId: string) =>
+    save(() => onChange(enquiryId, { investorId: investorId || null, ...(investorId && { status: 'CONVERTED' as const }) }));
 
   return (
     <div className="nv-stack">
@@ -91,7 +101,7 @@ export function InvestorEnquiriesSection({
           <div>
             <h2 className="nv-section-title" style={{ margin: 0 }}>Investor Enquiries</h2>
             <span className="nv-muted">
-              Saved in this browser only. Your team and other computers cannot see these yet.
+              Investors who contacted us. The whole review team sees this list.
             </span>
           </div>
           <button
@@ -102,6 +112,12 @@ export function InvestorEnquiriesSection({
             {addingNew ? 'Cancel' : '+ Record Investor Enquiry'}
           </button>
         </div>
+
+        {failure && (
+          <div className="status-banner status-banner--error" role="alert" style={{ marginBottom: 12 }}>
+            {failure}
+          </div>
+        )}
 
         {addingNew && (
           <form className="nv-form-grid" style={{ marginBottom: 16 }} onSubmit={handleSubmit}>
@@ -184,11 +200,11 @@ export function InvestorEnquiriesSection({
                 checked={contactConsent}
                 onChange={(e) => setContactConsent(e.target.checked)}
               />
-              <span>Investor provided explicit contact consent</span>
+              <span>The investor told us that we may contact them</span>
             </label>
             <div>
-              <button type="submit" className="nv-btn-primary">
-                Save Investor Enquiry
+              <button type="submit" className="nv-btn-primary" disabled={busy}>
+                {busy ? 'Saving...' : 'Save Investor Enquiry'}
               </button>
             </div>
           </form>
@@ -250,15 +266,15 @@ export function InvestorEnquiriesSection({
           <KeyValueRows
             rows={[
               { label: '1. Full Name', value: selected.fullName },
-              { label: '2. Mobile Number', value: selected.mobileNumber },
-              { label: '3. Email Address', value: selected.email },
-              { label: '4. Background', value: selected.background },
-              { label: '5. Preferred Industries', value: selected.preferredIndustries.join(', ') },
+              { label: '2. Mobile Number', value: selected.mobileNumber || 'Not given' },
+              { label: '3. Email Address', value: selected.email || 'Not given' },
+              { label: '4. Background', value: selected.background || 'Not given' },
+              { label: '5. Preferred Industries', value: selected.preferredIndustries.join(', ') || 'Not given' },
               {
                 label: '6. Investment Range',
                 value: `${selected.investmentRangeMin ? formatINR(selected.investmentRangeMin) : 'Not provided'} – ${selected.investmentRangeMax ? formatINR(selected.investmentRangeMax) : 'Not provided'}`,
               },
-              { label: '7. Preferred Arrangement', value: selected.preferredArrangement },
+              { label: '7. Preferred Arrangement', value: selected.preferredArrangement || 'Not given' },
               { label: 'Optional Requirements', value: selected.optionalRequirements || 'None specified' },
               { label: 'Contact Consent', value: selected.contactConsent ? 'Granted' : 'Not granted' },
             ]}
@@ -268,12 +284,13 @@ export function InvestorEnquiriesSection({
               <span>Link to this investor's saved preferences</span>
               <select
                 className="field-input"
-                value={selected.linkedMandateId || ''}
-                onChange={(ev) => handleAssignMandate(selected.id, ev.target.value)}
+                value={selected.linkedInvestorId || ''}
+                disabled={busy}
+                onChange={(ev) => void handleLinkInvestor(selected.id, ev.target.value)}
               >
                 <option value="">Not linked yet</option>
                 {mandates.map((m) => (
-                  <option key={m.id} value={m.id}>
+                  <option key={m.id} value={m.investor_id}>
                     {m.firm_name} ({m.target_sectors.join(', ')})
                   </option>
                 ))}

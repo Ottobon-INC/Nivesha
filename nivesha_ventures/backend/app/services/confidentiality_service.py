@@ -72,17 +72,14 @@ PUBLISHED_STATUSES = (VerificationStatus.VERIFIED, VerificationStatus.PARTIALLY_
 def is_venture_visible_to(v: Venture, current_user: Optional[User], db: Session) -> bool:
     """Published ventures are visible to signed-in users; DRAFT and UNDER_REVIEW only to owner/reviewer.
 
-    An investor who already holds a fully approved connection keeps access while a venture is UNDER_REVIEW.
+    That includes connected investors: only the current text is stored, so while a correction is being checked there is
+    no approved version to show them. Their connection stays, and so does their access once it is published again.
     """
     if not current_user:
         return False
     if current_user.role == UserRole.REVIEWER or v.founder_id == current_user.id:
         return True
-    if v.verification_status in PUBLISHED_STATUSES:
-        return True
-    if v.verification_status == VerificationStatus.UNDER_REVIEW:
-        return has_valid_post_consent_access(v, current_user, db)
-    return False
+    return v.verification_status in PUBLISHED_STATUSES
 
 
 def visible_ventures_filter(current_user: User, db: Session):
@@ -91,20 +88,7 @@ def visible_ventures_filter(current_user: User, db: Session):
         return None
     published = Venture.verification_status.in_(PUBLISHED_STATUSES)
     if current_user.role == UserRole.INVESTOR:
-        connected_ids = db.query(Connection.venture_id).filter(
-            Connection.investor_id == current_user.id,
-            Connection.status == ConnectionStatus.CONNECTED,
-            Connection.investor_consent == True,
-            Connection.founder_consent == True,
-            Connection.reviewer_approved == True,
-        )
-        return or_(
-            published,
-            and_(
-                Venture.verification_status == VerificationStatus.UNDER_REVIEW,
-                Venture.id.in_(connected_ids),
-            ),
-        )
+        return published
     return or_(published, Venture.founder_id == current_user.id)
 
 
