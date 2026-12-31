@@ -29,6 +29,7 @@ from app.models.models import (
 from app.schemas.schemas import VentureCardResponse, VentureDetailResponse
 from app.services.ai_service import AIAssistantService
 from app.services.confidentiality_service import scrub_founder_identity
+from tests.admin_save import save_as_admin
 
 NAME = "Dr. Hariprasad Varma"
 EMAIL = "hariprasad@example.in"
@@ -296,7 +297,7 @@ def test_connected_investor_waits_until_a_venture_is_published_again(env):
     refused = client.get("/api/ventures/ven-review", headers=INV)
     assert refused.status_code == 403 and "Your connection with the founder stays" in refused.json()["detail"]
     assert "ven-review" not in [v["id"] for v in client.get("/api/ventures", headers=INV).json()]
-    published = client.patch("/api/ventures/ven-review", json={"verification_status": "VERIFIED"}, headers=REVIEWER)
+    published = save_as_admin(client, "/api/ventures/ven-review", json={"verification_status": "VERIFIED"}, headers=REVIEWER)
     assert published.status_code == 200
     assert client.get("/api/ventures/ven-review", headers=INV).json()["founder_name"] == NAME  # still connected
 
@@ -466,7 +467,7 @@ def test_connection_cannot_be_approved_during_review(env):
     assert client.post(f"{url}/review", json={"approved": True}, headers=REVIEWER).status_code == 400
     assert client.get("/api/ventures/ven-review", headers=INV).status_code == 403
 
-    client.patch("/api/ventures/ven-review", json={"verification_status": "PARTIALLY_VERIFIED"}, headers=REVIEWER)
+    save_as_admin(client, "/api/ventures/ven-review", json={"verification_status": "PARTIALLY_VERIFIED"}, headers=REVIEWER)
     approved = client.post(f"{url}/review", json={"approved": True}, headers=REVIEWER)
     assert approved.status_code == 200 and approved.json()["status"] == "CONNECTED"
 

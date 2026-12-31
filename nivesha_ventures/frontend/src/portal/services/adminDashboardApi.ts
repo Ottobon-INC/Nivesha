@@ -263,7 +263,7 @@ export async function fetchAdminCorrectionRequestsApi(
 export async function decideAdminCorrectionRequestApi(params: {
   requestId: string;
   action: import('../types/admin').CorrectionRequestDecisionAction;
-  finalValue?: string;
+  correctedFields: string[];
   adminNote: string;
   expectedVentureVersion: number;
   token: string;
@@ -275,7 +275,7 @@ export async function decideAdminCorrectionRequestApi(params: {
       method: 'POST',
       body: JSON.stringify({
         action: params.action,
-        final_value: params.finalValue,
+        corrected_fields: params.correctedFields,
         admin_note: params.adminNote,
         expected_venture_version: params.expectedVentureVersion,
       }),

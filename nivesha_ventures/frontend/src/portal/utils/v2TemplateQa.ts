@@ -1,4 +1,5 @@
 import { selectV2TemplateForVenture } from '../data/meetingTemplates';
+import { fieldLabel } from './fieldVisibilityPolicy';
 import type {
   CorrectionRequestDecisionAction,
   CorrectionRequestRecord,
@@ -324,7 +325,7 @@ export function buildCanonicalV2QuestionAnswers(
     ];
   };
 
-  return [
+  const rows = [
     buildRow(1, q1Answer, q1Fields, 'Evidence Supported', 'INVESTOR_POST_CONSENT'),
     buildRow(2, q2Answer, q2Fields, 'Founder Declared', 'INVESTOR_PRE_CONSENT'),
     buildRow(3, q3Answer, q3Fields, 'Evidence Supported', 'INVESTOR_PRE_CONSENT'),
@@ -332,6 +333,12 @@ export function buildCanonicalV2QuestionAnswers(
     buildRow(5, q5Answer, q5Fields, 'Founder Declared', 'INVESTOR_PRE_CONSENT'),
     ...buildIndustryQuestions(),
   ];
+  // The one field that "Edit answer" changes must always be readable here, also when no line above uses it
+  return rows.map((row) => {
+    const { path, text } = editableField(venture, row.questionNumber);
+    if (!path || !text || row.approvedAnswer.includes(text)) return row;
+    return { ...row, approvedAnswer: nonEmpty([row.approvedAnswer, `• ${fieldLabel(path)}: ${text}`]) };
+  });
 }
 
 /**
@@ -448,6 +455,33 @@ export function buildVenturePatchFromQuestionEdit(params: {
   }
 
   return payload;
+}
+
+const MARK = '\u0000edited\u0000';
+
+function pathOfMark(value: unknown, path = ''): string | null {
+  if (value === MARK) return path;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  for (const [key, child] of Object.entries(value)) {
+    const hit = pathOfMark(child, path ? `${path}.${key}` : key);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * The single field that "Edit answer" writes for a question, and its text now. An answer shows several fields together,
+ * so the edit box must start from this text: saving the whole answer would copy all the other fields into this one.
+ */
+export function editableField(venture: VentureDetail, questionNumber: number): { path: string; text: string } {
+  const path = pathOfMark(buildVenturePatchFromQuestionEdit({ venture, questionNumber, editedAnswer: MARK })) ?? '';
+  const [first, ...rest] = path.split('.');
+  if (first === 'venture_story' && rest.length === 1) return { path, text: resolveStoryText(venture, rest[0]) };
+  const value = rest.reduce<unknown>(
+    (at, key) => (at && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined),
+    (venture as unknown as Record<string, unknown>)[first],
+  );
+  return { path, text: value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value) };
 }
 
 export function extractV2CorrectionTargetValue(

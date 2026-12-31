@@ -232,7 +232,6 @@ export type CorrectionRequestStatus =
 
 export type CorrectionRequestDecisionAction =
   | 'APPROVE_AND_APPLY'
-  | 'EDIT_AND_APPLY'
   | 'REQUEST_CLARIFICATION'
   | 'REJECT';
 
@@ -256,6 +255,8 @@ export interface CorrectionRequestRecord {
   adminNote?: string;
   appliedFinalValue?: string;
   appliedInVersion?: number;
+  /** What our team changed in the venture since the founder asked. Empty for the founder. */
+  changedFields: Array<{ field: string; before: string; now: string; asked: boolean }>;
   createdAt: string;
   updatedAt: string;
 }

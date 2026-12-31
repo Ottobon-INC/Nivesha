@@ -19,6 +19,7 @@ import {
   getPublicationBadge,
   plainStatus,
 } from '../../utils/formatters';
+import { fieldLabel } from '../../utils/fieldVisibilityPolicy';
 import { BadgePill, EmptyPanel } from '../dashboard/DashboardShared';
 
 interface ReviewPublishSectionProps {
@@ -66,7 +67,8 @@ export function ReviewPublishSection({
   const [crStatusFilter, setCrStatusFilter] = useState<string>('ALL');
   const [crVentureFilter, setCrVentureFilter] = useState<string>('ALL');
   const [selectedCrId, setSelectedCrId] = useState<string | null>(null);
-  const [crEditedValue, setCrEditedValue] = useState('');
+  /** The changes the admin ticked as the answer to the open request. */
+  const [crTicked, setCrTicked] = useState<string[]>([]);
   const [crAdminNote, setCrAdminNote] = useState('');
   const [crSubmitting, setCrSubmitting] = useState(false);
 
@@ -79,7 +81,6 @@ export function ReviewPublishSection({
           setCorrectionsSupported(true);
           if (rows[0]) {
             setSelectedCrId(rows[0].id);
-            setCrEditedValue(rows[0].proposedValue);
           }
         }
       })
@@ -124,8 +125,7 @@ export function ReviewPublishSection({
       const updatedReq = await decideAdminCorrectionRequestApi({
         requestId: activeCorrectionReq.id,
         action,
-        finalValue:
-          action === 'EDIT_AND_APPLY' ? crEditedValue.trim() : undefined,
+        correctedFields: action === 'APPROVE_AND_APPLY' ? crTicked : [],
         adminNote: crAdminNote.trim(),
         expectedVentureVersion: targetV?.version ?? activeCorrectionReq.ventureVersionAtSubmit,
         token,
@@ -138,7 +138,7 @@ export function ReviewPublishSection({
         `Correction request ${updatedReq.id} -> ${action}${crAdminNote.trim() ? `: ${crAdminNote.trim()}` : ''}`,
       );
       setCrAdminNote('');
-      setCrEditedValue('');
+      setCrTicked([]);
       if (updatedReq.status === 'APPROVED_AND_APPLIED') {
         // The server took the venture back to "being checked", so show that here too
         onVentureUpdated(await fetchAdminVentureDetail(updatedReq.ventureId, token));
@@ -470,7 +470,7 @@ export function ReviewPublishSection({
                         className="nv-link-btn"
                         onClick={() => {
                           setSelectedCrId(req.id);
-                          setCrEditedValue('');
+                          setCrTicked([]);
                           setCrAdminNote('');
                           setCrError(null);
                         }}
@@ -514,17 +514,37 @@ export function ReviewPublishSection({
                 ) : (
                   <>
                     <p style={{ margin: '14px 0 0', fontSize: 14 }}>
-                      <strong>To accept:</strong> first open the venture and make the change yourself. Then come back and
-                      close this request. From your first change, no investor can see the venture until you check it and publish it again.
+                      <strong>To accept:</strong> first open the venture and make the change yourself. Then come back,
+                      tick the change and close this request. From your first change, no investor can see the venture until you check it and publish it again.
                       Investors who are already connected stay connected.
                     </p>
+                    {activeCorrectionReq.changedFields.length > 0 && (
+                      <fieldset className="nv-changed-fields">
+                        <legend>Tick the change that answers this request</legend>
+                        {activeCorrectionReq.changedFields.map((change) => (
+                          <label key={change.field}>
+                            <input
+                              type="checkbox"
+                              checked={crTicked.includes(change.field)}
+                              onChange={(e) =>
+                                setCrTicked((prev) =>
+                                  e.target.checked ? [...prev, change.field] : prev.filter((f) => f !== change.field),
+                                )
+                              }
+                            />
+                            <span>
+                              <strong>{fieldLabel(change.field)}</strong>
+                              {!change.asked && <em> The founder asked about a different field. Explain it in the note.</em>}
+                              <span className="nv-changed-before">Before: {change.before || 'Nothing was filled in.'}</span>
+                              <span>Now: {change.now || 'Empty'}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    )}
                     <label className="nv-field" style={{ marginTop: 10 }}>
                       <span>Your note or question for the founder</span>
                       <input className="field-input" value={crAdminNote} onChange={(e) => setCrAdminNote(e.target.value)} />
-                    </label>
-                    <label className="nv-field" style={{ marginTop: 10 }}>
-                      <span>What you wrote in the venture, if it is different from the founder's words (optional)</span>
-                      <textarea rows={2} className="field-input" value={crEditedValue} onChange={(e) => setCrEditedValue(e.target.value)} />
                     </label>
                     {crError && (
                       <div className="status-banner status-banner--error" role="alert" style={{ marginTop: 10 }}>
@@ -539,7 +559,7 @@ export function ReviewPublishSection({
                         type="button"
                         className="nv-btn-primary"
                         disabled={crSubmitting}
-                        onClick={() => void handleCorrectionDecision(crEditedValue.trim() ? 'EDIT_AND_APPLY' : 'APPROVE_AND_APPLY')}
+                        onClick={() => void handleCorrectionDecision('APPROVE_AND_APPLY')}
                       >
                         2. I changed it, close the request
                       </button>

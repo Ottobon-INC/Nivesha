@@ -58,6 +58,14 @@ export const FIELD_VISIBILITY_POLICY: FieldVisibilityPolicyEntry[] = [
   { fieldPathPattern: 'copilot_extraction_drafts', label: 'Unapproved Copilot Staging Drafts', visibility: 'ADMIN_INTERNAL_ONLY', notes: 'Not visible until approved by Admin' },
 ];
 
+/** A name people understand for a field path such as "venture_story.use_of_capital". */
+export function fieldLabel(fieldPath: string): string {
+  const known = FIELD_VISIBILITY_POLICY.find((entry) => entry.fieldPathPattern === fieldPath)?.label;
+  if (known) return known;
+  const words = (fieldPath.split('.').pop() ?? fieldPath).replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function getFieldVisibilityPolicy(fieldPath: string): FieldVisibilityLevel {
   const clean = fieldPath.trim();
   const exact = FIELD_VISIBILITY_POLICY.find((e) => e.fieldPathPattern === clean);

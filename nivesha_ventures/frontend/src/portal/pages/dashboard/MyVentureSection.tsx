@@ -14,7 +14,7 @@ import {
   humanizeArrangement,
   plainStatus,
 } from '../../utils/formatters';
-import { buildCanonicalV2QuestionAnswers } from '../../utils/v2TemplateQa';
+import { buildCanonicalV2QuestionAnswers, editableField } from '../../utils/v2TemplateQa';
 import {
   detectVentureCategory,
   extractArrangementTermsRows,
@@ -138,7 +138,7 @@ export function MyVentureSection({
         ventureId: venture.id,
         questionId: activeQuestionForRequest.questionId,
         questionTitle: activeQuestionForRequest.questionTitle,
-        fieldPath: activeQuestionForRequest.canonicalFieldPaths[0] || 'venture_story',
+        fieldPath: editableField(venture, activeQuestionForRequest.questionNumber).path || 'venture_story',
         currentApprovedValue: activeQuestionForRequest.approvedAnswer,
         proposedValue: proposedValue.trim(),
         reason: reasonForChange.trim(),

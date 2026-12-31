@@ -1,6 +1,7 @@
 """The review team can see who signed up, and a new founder can send a venture that stays hidden until it is checked."""
 import pytest
 
+from tests.admin_save import save_as_admin
 from tests.test_investor_remediation import _headers, isolated_env  # noqa: F401
 from app.models.models import UserRole
 
@@ -69,7 +70,7 @@ def test_a_new_venture_is_hidden_from_investors_until_it_is_checked(isolated_env
     assert client.get(f"/api/ventures/{vid}", headers=investor).status_code == 403
     assert client.patch(f"/api/ventures/{vid}", json={"location": "Erode"}, headers=founder).json()["location"] == "Erode"
     assert not listed(investor)
-    done = client.patch(f"/api/ventures/{vid}", json={"verification_status": "PARTIALLY_VERIFIED"}, headers=reviewer)
+    done = save_as_admin(client, f"/api/ventures/{vid}", json={"verification_status": "PARTIALLY_VERIFIED"}, headers=reviewer)
     assert done.status_code == 200, done.text
     assert listed(investor)
 
@@ -94,7 +95,7 @@ def test_a_founder_save_keeps_the_story_our_team_wrote(isolated_env):  # noqa: F
     founder, reviewer, vid = _under_review(client, "meena.s@example.com")
     # The founder has the form open; meanwhile the admin writes the story
     story = {**VENTURE["venture_story"], "current_position": "Twenty looms running.", "opportunity": "Two new districts."}
-    assert client.patch(f"/api/ventures/{vid}", json={"venture_story": story}, headers=reviewer).status_code == 200
+    assert save_as_admin(client, f"/api/ventures/{vid}", json={"venture_story": story}, headers=reviewer).status_code == 200
     saved = client.patch(
         f"/api/ventures/{vid}",
         json={"venture_story": {"use_of_capital": "Twelve looms"}, "based_on": {"venture_story": {"use_of_capital": "Ten looms and yarn stock"}}},
@@ -114,7 +115,7 @@ def test_a_founder_save_keeps_the_story_our_team_wrote(isolated_env):  # noqa: F
 def test_a_founder_cannot_overwrite_what_our_team_just_changed(isolated_env, admin, founder_change, seen):  # noqa: F811
     client, _ = isolated_env
     founder, reviewer, vid = _under_review(client, "meena.o@example.com")
-    client.patch(f"/api/ventures/{vid}", json=admin, headers=reviewer)
+    save_as_admin(client, f"/api/ventures/{vid}", json=admin, headers=reviewer)
     def saved():
         body = client.get(f"/api/ventures/{vid}", headers=reviewer).json()
         return {key: body[key] for key in ("venture_story", "tag_line", "location")}
@@ -128,7 +129,7 @@ def test_a_founder_cannot_overwrite_what_our_team_just_changed(isolated_env, adm
 def test_a_normal_founder_edit_still_saves(isolated_env):  # noqa: F811
     client, _ = isolated_env
     founder, reviewer, vid = _under_review(client, "meena.n@example.com")
-    client.patch(f"/api/ventures/{vid}", json={"tag_line": "Handloom unit in Salem"}, headers=reviewer)
+    save_as_admin(client, f"/api/ventures/{vid}", json={"tag_line": "Handloom unit in Salem"}, headers=reviewer)
     res = client.patch(f"/api/ventures/{vid}", json={"capital_target": 3000000, "ticket_min": 300000, "based_on": {"capital_target": 2500000, "ticket_min": None}}, headers=founder)
     assert res.status_code == 200, res.text
     assert (res.json()["capital_target"], res.json()["tag_line"]) == (3000000, "Handloom unit in Salem")

@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 import math
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -836,6 +837,60 @@ def _has_open_correction_request(db: Session, venture_id: str) -> bool:
     )
 
 
+# Read by an admin before publishing. Everything else that investors read raises the version when it changes.
+_READ_BEFORE_PUBLISHING = {
+    "version",
+    "company_name",
+    "tag_line",
+    "business_context",
+    "venture_story",
+    "due_diligence_findings",
+}
+
+
+def _refuse_blind_admin_save(update_data: Dict[str, Any], based_on: Dict[str, Any]) -> None:
+    """428 if an admin's save does not say what they were looking at. Without it an old screen could overwrite newer work."""
+    needed = set(update_data)
+    if "verification_status" in update_data:
+        needed |= _READ_BEFORE_PUBLISHING
+    if needed - set(based_on):
+        raise HTTPException(
+            status_code=status.HTTP_428_PRECONDITION_REQUIRED,
+            detail="We could not tell which version you were looking at, so nothing was saved. "
+            "Refresh the page and make your change again.",
+        )
+
+
+def _leaves(value: Any, path: str) -> Dict[str, Any]:
+    if isinstance(value, dict) and value:
+        return {k: v for key, child in value.items() for k, v in _leaves(child, f"{path}.{key}").items()}
+    return {path: value}
+
+
+def _note_admin_edit(db: Session, v: Venture, old_values: Dict[str, Any], user: User) -> None:
+    """Write down on every open change request which fields this save really changed, from what to what."""
+    changes = []
+    for field, old in old_values.items():
+        if field in ("verification_status", "due_diligence_findings"):  # our own work, never a founder's correction
+            continue
+        before, after = _leaves(old, field), _leaves(getattr(v, field), field)
+        for path in {**before, **after}:
+            if (before.get(path) or None) != (after.get(path) or None):
+                changes.append({"field": path, "from": before.get(path), "to": after.get(path)})
+    if not changes:
+        return
+    step = {
+        "at": datetime.now(timezone.utc).isoformat(),
+        "by": user.id,
+        "by_role": user.role.value,
+        "action": "EDITED",
+        "changes": jsonable_encoder(changes),
+    }
+    open_requests = db.query(CorrectionRequest).filter(CorrectionRequest.venture_id == v.id, text(OPEN_REQUEST))
+    for request in open_requests.with_for_update():
+        request.history = [*(request.history or []), step]
+
+
 def _refuse_if_changed_since(v: Venture, based_on: Dict[str, Any], by_admin: bool) -> None:
     """409 if a field the sender is changing no longer holds the value they were looking at."""
     for field, seen in based_on.items():
@@ -870,7 +925,9 @@ def update_venture(
         raise HTTPException(status_code=403, detail="You can only modify your own venture showcase.")
 
     update_data = payload.model_dump(exclude_unset=True)
-    based_on = update_data.pop("based_on", None)
+    based_on = update_data.pop("based_on", None) or {}
+    if current_user.role == UserRole.REVIEWER:
+        _refuse_blind_admin_save(update_data, based_on)
     if based_on:
         db.refresh(v, with_for_update=True)  # nobody else can save between this check and our own save
         _refuse_if_changed_since(v, based_on, current_user.role == UserRole.REVIEWER)
@@ -983,6 +1040,8 @@ def update_venture(
     try:
         if material_edit and current_user.role == UserRole.FOUNDER:
             invalidate_stale_venture_approvals(v, db, reconcile_match_cases=True)
+        if current_user.role == UserRole.REVIEWER:
+            _note_admin_edit(db, v, old_values, current_user)
         if material_edit:
             v.version += 1
             db.flush()

@@ -35,7 +35,9 @@ import {
 import {
   buildCanonicalV2QuestionAnswers,
   buildVenturePatchFromQuestionEdit,
+  editableField,
 } from '../../utils/v2TemplateQa';
+import { fieldLabel } from '../../utils/fieldVisibilityPolicy';
 import {
   buildVentureDiligenceChecklist,
   computeDiligenceProgress,
@@ -770,7 +772,7 @@ export function AdminVentureWorkspace({
                         {isEditing ? (
                           <div className="nv-form-grid" style={{ marginBottom: 12 }}>
                             <label className="nv-field">
-                              <span>Approved answer</span>
+                              <span>{fieldLabel(editableField(venture, qa.questionNumber).path)}</span>
                               <textarea
                                 rows={4}
                                 className="field-input"
@@ -848,7 +850,7 @@ export function AdminVentureWorkspace({
                                 className="nv-btn-secondary"
                                 onClick={() => {
                                   setEditingQuestionNum(qa.questionNumber);
-                                  setEditAnswerText(qa.approvedAnswer);
+                                  setEditAnswerText(editableField(venture, qa.questionNumber).text);
                                   setEditCapitalTargetInput(String(venture.capital_target || ''));
                                   setEditArrangementInput(venture.proposed_arrangement || '');
                                 }}

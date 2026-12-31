@@ -9,6 +9,7 @@ from app.main import app
 from app.models.database import Base, get_db
 from app.models.models import InvestorMandate, User, UserRole, Venture
 from app.services.confidentiality_service import RESTRICTED_REVIEWER_SUBKEYS
+from tests.admin_save import save_as_admin
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
 test_engine = create_engine(
@@ -206,7 +207,8 @@ def test_reviewer_confidentiality_and_recursive_subkey_stripping(rev_conf_client
     rev_hdr = _hdr("usr-t2a-reviewer", "REVIEWER")
 
     # A reviewer finishes checking the venture before investors can see it
-    published = rev_conf_client.patch(
+    published = save_as_admin(
+        rev_conf_client,
         f"/api/ventures/{vid}",
         json={"verification_status": "PARTIALLY_VERIFIED"},
         headers=rev_hdr,

@@ -20,6 +20,7 @@ from app.models.models import (
     VerificationStatus,
 )
 from app.services.ai_service import AIAssistantService
+from tests.admin_save import save_as_admin
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
 test_engine = create_engine(
@@ -217,7 +218,8 @@ def test_pdp_pii_and_post_consent_redaction_until_three_party_approval(investor_
     # 0. Under review: hidden from an investor who is not connected
     assert investor_pdp_client.get(f"/api/ventures/{vid}", headers=inv_hdr).status_code == 403
     # A reviewer finishes checking the venture before investors can see it
-    published = investor_pdp_client.patch(
+    published = save_as_admin(
+        investor_pdp_client,
         f"/api/ventures/{vid}",
         json={"verification_status": "PARTIALLY_VERIFIED"},
         headers=rev_hdr,
@@ -318,7 +320,8 @@ def test_pdp_pii_and_post_consent_redaction_until_three_party_approval(investor_
     assert patch_resp.status_code == 200
     # Back under review: hidden until a reviewer publishes the edited venture again, and then still redacted
     assert investor_pdp_client.get(f"/api/ventures/{vid}", headers=inv_hdr).status_code == 403
-    investor_pdp_client.patch(
+    save_as_admin(
+        investor_pdp_client,
         f"/api/ventures/{vid}", json={"verification_status": "PARTIALLY_VERIFIED"}, headers=rev_hdr
     )
     relocked = investor_pdp_client.get(f"/api/ventures/{vid}", headers=inv_hdr).json()
@@ -334,7 +337,8 @@ def test_ai_grounding_requires_three_party_consent_and_redacts_private_fields(in
     vid = v["id"]
     f_hdr = _hdr("usr-inv-pdp-founder", "FOUNDER")
     # A reviewer finishes checking the venture before investors can see it
-    published = investor_pdp_client.patch(
+    published = save_as_admin(
+        investor_pdp_client,
         f"/api/ventures/{vid}",
         json={"verification_status": "PARTIALLY_VERIFIED"},
         headers=_hdr("usr-inv-pdp-reviewer", "REVIEWER"),

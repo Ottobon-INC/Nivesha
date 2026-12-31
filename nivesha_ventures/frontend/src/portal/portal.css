@@ -1663,3 +1663,12 @@
   .nv-accounts-tools .field-input { flex: 1 1 100%; }
   .nv-topbar { flex-wrap: wrap; }
 }
+
+/* Change requests: the edits an admin can confirm as the correction */
+.nv-changed-fields { margin: 12px 0 0; padding: 0; border: 0; display: grid; gap: 10px; font-size: 14px; }
+.nv-changed-fields legend { padding: 0 0 6px; font-weight: 600; }
+.nv-changed-fields label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.nv-changed-fields input { margin-top: 3px; }
+.nv-changed-fields label > span > span { display: block; margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nv-changed-fields em { font-style: normal; color: #8a5a12; }
+.nv-changed-fields .nv-changed-before { color: var(--text-muted, #5f6675); }

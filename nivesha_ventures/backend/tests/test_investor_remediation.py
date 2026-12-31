@@ -17,6 +17,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import auth as auth_module
 from app.main import app
 from app.models.database import Base, get_db
+from tests.admin_save import save_as_admin
 from app.models.models import (
     AppointmentRequest,
     AppointmentStatus,
@@ -1101,7 +1102,8 @@ def test_founder_venture_patch_stale_blocks_facilitation_and_review_blocks_appt_
         "preferred_times": ["Mon 10:00 IST"],
     }
     assert client.post("/api/appointments", json=booking, headers=inv_a).status_code == 400
-    republish = client.patch(
+    republish = save_as_admin(
+        client,
         "/api/ventures/ven-pub-1",
         json={"verification_status": "PARTIALLY_VERIFIED"},
         headers=rev_1,

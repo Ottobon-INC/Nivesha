@@ -3,6 +3,7 @@ import pytest
 
 from app.api import enquiries as enquiries_api
 from app.models.models import UserRole
+from tests.admin_save import save_as_admin
 from tests.test_accounts import VENTURE, _join
 from tests.test_investor_remediation import _headers, isolated_env  # noqa: F401
 
@@ -25,7 +26,7 @@ def published(isolated_env):  # noqa: F811
     founder = _join(client, "meena.r@example.com", "FOUNDER")
     vid = client.post("/api/ventures", json=VENTURE, headers=founder).json()["id"]
     story = {**VENTURE["venture_story"], "current_position": "Twenty looms running."}
-    done = client.patch(f"/api/ventures/{vid}", json={"venture_story": story, "verification_status": "VERIFIED"}, headers=REVIEWER)
+    done = save_as_admin(client, f"/api/ventures/{vid}", json={"venture_story": story, "verification_status": "VERIFIED"}, headers=REVIEWER)
     assert done.status_code == 200, done.text
     return client, founder, vid
 
@@ -119,9 +120,9 @@ def test_the_admin_edits_first_and_the_venture_is_reviewed_again(published):
 
     old_version = _version(client, vid)
     story = {**_venture(client, vid)["venture_story"], "current_position": "Thirty looms running."}
-    assert client.patch(f"/api/ventures/{vid}", json={"venture_story": story}, headers=REVIEWER).status_code == 200
+    assert save_as_admin(client, f"/api/ventures/{vid}", json={"venture_story": story}, headers=REVIEWER).status_code == 200
     assert _decide(client, rid, "APPROVE_AND_APPLY", old_version - 1).status_code == 409  # an old screen
-    done = _decide(client, rid, "APPROVE_AND_APPLY", _version(client, vid))
+    done = _decide(client, rid, "APPROVE_AND_APPLY", _version(client, vid), corrected_fields=["venture_story.current_position"])
     assert done.status_code == 200, done.text
     assert done.json()["appliedFinalValue"] == "Thirty looms running."
     assert done.json()["appliedInVersion"] == _version(client, vid)
@@ -129,11 +130,59 @@ def test_the_admin_edits_first_and_the_venture_is_reviewed_again(published):
     assert _venture(client, vid)["verification_status"] == "UNDER_REVIEW" and not listed()
 
 
-def test_any_edit_by_the_admin_counts_not_only_the_first_field(published):
+def test_an_unrelated_edit_cannot_close_a_request(published):
+    client, founder, vid = published
+    rid = _ask(client, founder, vid).json()["id"]
+    save_as_admin(client, f"/api/ventures/{vid}", json={"tag_line": "Thirty looms in Salem"}, headers=REVIEWER)
+
+    def close(*fields, **more):
+        return _decide(client, rid, "APPROVE_AND_APPLY", _version(client, vid), corrected_fields=list(fields), **more)
+
+    def admin_row():
+        return next(r for r in client.get("/api/admin/correction-requests", headers=REVIEWER).json() if r["id"] == rid)
+
+    assert close().status_code == 422  # nothing confirmed
+    assert close("venture_story.current_position").status_code == 409  # never changed
+    assert close("tag_line").status_code == 422  # another field needs an explanation
+    assert admin_row()["status"] == "PENDING" and [c["asked"] for c in admin_row()["changedFields"]] == [False]
+
+    # A change that was undone again does not count either
+    old = _venture(client, vid)["venture_story"]
+    for text_now in ("Thirty looms running.", old["current_position"]):
+        story = {**old, "current_position": text_now}
+        assert save_as_admin(client, f"/api/ventures/{vid}", json={"venture_story": story}, headers=REVIEWER).status_code == 200
+    assert close("venture_story.current_position").status_code == 409
+
+    story = {**old, "current_position": "Thirty looms, two of them on trial."}
+    save_as_admin(client, f"/api/ventures/{vid}", json={"venture_story": story}, headers=REVIEWER)
+    done = close("venture_story.current_position")
+    assert done.status_code == 200, done.text
+    assert done.json()["appliedFinalValue"] == "Thirty looms, two of them on trial."  # read by the server, not typed
+
+    # The record says who changed what, from what to what, and what was confirmed
+    steps = admin_row()["history"]
+    assert [h["action"] for h in steps] == ["SENT", "EDITED", "EDITED", "EDITED", "EDITED", "APPROVE_AND_APPLY"]
+    assert steps[1]["by"] == "usr-rev-1" and steps[1]["changes"][0]["field"] == "tag_line"
+    assert steps[-1]["corrected"] == [
+        {
+            "field": "venture_story.current_position",
+            "before": "Twenty looms running.",
+            "now": "Thirty looms, two of them on trial.",
+            "asked": True,
+        }
+    ]
+    mine = client.get(f"/api/ventures/{vid}/correction-requests", headers=founder).json()[0]
+    assert "EDITED" not in [h["action"] for h in mine["history"]] and mine["changedFields"] == []
+
+
+def test_a_correction_in_another_field_needs_a_note(published):
     client, founder, vid = published
     rid = _ask(client, founder, vid, field_path="operating_track_record.active_customers").json()["id"]
-    client.patch(f"/api/ventures/{vid}", json={"tag_line": "Thirty looms in Salem"}, headers=REVIEWER)
-    assert _decide(client, rid, "APPROVE_AND_APPLY", _version(client, vid)).status_code == 200
+    save_as_admin(client, f"/api/ventures/{vid}", json={"tag_line": "Thirty looms in Salem"}, headers=REVIEWER)
+    done = _decide(
+        client, rid, "APPROVE_AND_APPLY", _version(client, vid), corrected_fields=["tag_line"], admin_note="The number stands in the summary."
+    )
+    assert done.status_code == 200 and done.json()["history"][-1]["note"] == "The number stands in the summary."
 
 
 def test_a_venture_that_is_not_published_needs_no_request(isolated_env):  # noqa: F811
@@ -257,12 +306,12 @@ def test_no_investor_sees_a_half_made_correction(published):
     seen = lambda: client.get(f"/api/ventures/{vid}", headers=INVESTOR).status_code == 200  # noqa: E731
 
     # Without a request an admin may fix a typing mistake and the venture stays published
-    assert client.patch(f"/api/ventures/{vid}", json={"tag_line": "Handloom sarees"}, headers=REVIEWER).json()["verification_status"] == "VERIFIED"
+    assert save_as_admin(client, f"/api/ventures/{vid}", json={"tag_line": "Handloom sarees"}, headers=REVIEWER).json()["verification_status"] == "VERIFIED"
     assert _ask(client, founder, vid).status_code == 201
     assert seen()  # asking changes nothing by itself
-    edited = client.patch(f"/api/ventures/{vid}", json={"venture_story": story}, headers=REVIEWER).json()
+    edited = save_as_admin(client, f"/api/ventures/{vid}", json={"venture_story": story}, headers=REVIEWER).json()
     assert edited["verification_status"] == "UNDER_REVIEW" and not seen()
-    published_again = client.patch(f"/api/ventures/{vid}", json={"verification_status": "VERIFIED"}, headers=REVIEWER)
+    published_again = save_as_admin(client, f"/api/ventures/{vid}", json={"verification_status": "VERIFIED"}, headers=REVIEWER)
     assert published_again.json()["verification_status"] == "VERIFIED" and seen()
 
 
@@ -279,11 +328,24 @@ def test_two_admins_do_not_overwrite_each_other(published):
     assert refused.status_code == 409 and "Someone else changed" in refused.json()["detail"]
     assert save(second, tag_line="Handloom sarees").status_code == 200  # a different field is no conflict
 
+    # A save that does not say what the admin was looking at is refused, however little is missing
+    url, before = f"/api/ventures/{vid}", _venture(client, vid)
+    blind = [
+        {"tag_line": "Blind"},
+        {"tag_line": "Blind", "based_on": {}},
+        {"tag_line": "Blind", "based_on": {"version": before["version"]}},
+        {"verification_status": "PARTIALLY_VERIFIED", "based_on": {k: v for k, v in before.items() if k != "version"}},
+        {"verification_status": "PARTIALLY_VERIFIED", "based_on": {k: v for k, v in before.items() if k != "venture_story"}},
+    ]
+    assert [client.patch(url, json=body, headers=REVIEWER).status_code for body in blind] == [428] * 5
+    assert client.patch(url, json={"tag_line": "x", "based_on": {"tag_line": None}}, headers=REVIEWER).status_code == 409
+    after = _venture(client, vid)
+    assert all(after[key] == before[key] for key in ("version", "tag_line", "venture_story", "verification_status"))
+
     # Publishing checks everything the admin read, not only the status
-    old = {key: second[key] for key in ("venture_story", "verification_status")}
-    body = {"verification_status": "PARTIALLY_VERIFIED", "based_on": old}
+    body = {"verification_status": "PARTIALLY_VERIFIED", "based_on": {**second}}
     assert client.patch(f"/api/ventures/{vid}", json=body, headers=REVIEWER).status_code == 409
-    body["based_on"] = {"version": second["version"] - 1}
+    body["based_on"] = {**before, "version": before["version"] - 1}
     assert client.patch(f"/api/ventures/{vid}", json=body, headers=REVIEWER).status_code == 409
     assert _venture(client, vid)["verification_status"] == "VERIFIED"
     listed = next(v for v in client.get("/api/ventures", headers=REVIEWER).json() if v["id"] == vid)

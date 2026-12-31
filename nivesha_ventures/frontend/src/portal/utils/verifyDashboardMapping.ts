@@ -1,3 +1,4 @@
+import { ALL_SEED_VENTURES } from '../../features/venture/universal/__fixtures__/seedVentures';
 import type { MatchCase, RecommendedVentureMatch, VentureDetail } from '../types/nivesha';
 import { filterDistinctMatchUpdates } from '../pages/dashboard/UpdatesSection';
 import {
@@ -23,6 +24,7 @@ import {
 import {
   buildCanonicalV2QuestionAnswers,
   buildVenturePatchFromQuestionEdit,
+  editableField,
 } from './v2TemplateQa';
 import { formatINR } from './formatters';
 import {
@@ -614,5 +616,21 @@ expect(
     !('internal_notes' in sanitizedForPreConsent.due_diligence_findings),
   'Investor view sanitizer strips pre-consent founder identity, raw transcripts, 9-Q blobs & internal notes',
 );
+
+// "Edit answer" starts from the one field it saves, so saving without a change changes nothing
+for (const seed of ALL_SEED_VENTURES as unknown as VentureDetail[]) {
+  for (const qa of buildCanonicalV2QuestionAnswers(seed)) {
+    const n = qa.questionNumber;
+    const { path, text } = editableField(seed, n);
+    const save = (editedAnswer: string) =>
+      ({ ...seed, ...buildVenturePatchFromQuestionEdit({ venture: seed, questionNumber: n, editedAnswer }) }) as VentureDetail;
+    expect(path !== '' && editableField(save(text), n).text === text.trim(), `Q${n} ${seed.id}: unchanged text stays the same`);
+    const edited = save(`${text} Edited.`);
+    expect(
+      buildCanonicalV2QuestionAnswers(edited).find((r) => r.questionNumber === n)!.approvedAnswer.includes('Edited.'),
+      `Q${n} ${seed.id}: the admin sees the saved text`,
+    );
+  }
+}
 
 console.log('ALL_FOUNDER_DASHBOARD_MAPPING_CHECKS_PASSED');

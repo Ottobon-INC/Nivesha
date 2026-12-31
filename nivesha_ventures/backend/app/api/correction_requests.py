@@ -47,8 +47,9 @@ class Resubmission(_Text):
 
 
 class Decision(_Text):
-    action: Literal["APPROVE_AND_APPLY", "EDIT_AND_APPLY", "REQUEST_CLARIFICATION", "REJECT"]
-    final_value: Optional[str] = Field(None, max_length=5000)
+    action: Literal["APPROVE_AND_APPLY", "REQUEST_CLARIFICATION", "REJECT"]
+    # The fields the admin confirms as the correction. The server checks each one and reads the saved text itself.
+    corrected_fields: List[str] = Field(default_factory=list, max_length=100)
     admin_note: str = Field("", max_length=2000)
     expected_venture_version: int
 
@@ -81,6 +82,7 @@ class CorrectionRequestResponse(BaseModel):
     applied_final_value: Optional[str]
     applied_in_version: Optional[int]
     history: List[dict]
+    changed_fields: List[dict]  # what our team changed since the founder asked; empty for the founder
     created_at: UtcDateTime
     updated_at: UtcDateTime
 
@@ -88,7 +90,7 @@ class CorrectionRequestResponse(BaseModel):
 def _present(row: CorrectionRequest, viewer: User) -> CorrectionRequestResponse:
     history = row.history or []
     if viewer.role != UserRole.REVIEWER:  # the founder sees what was decided, not which team member did it
-        history = [{k: v for k, v in step.items() if k != "by"} for step in history]
+        history = [{k: v for k, v in step.items() if k != "by"} for step in history if step["action"] != "EDITED"]
     return CorrectionRequestResponse(
         id=row.id,
         venture_id=row.venture_id,
@@ -110,6 +112,7 @@ def _present(row: CorrectionRequest, viewer: User) -> CorrectionRequestResponse:
         applied_final_value=row.applied_value,
         applied_in_version=row.applied_in_version,
         history=history,
+        changed_fields=_changed_fields(row) if viewer.role == UserRole.REVIEWER else [],
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -123,9 +126,31 @@ def _value_at(venture: Venture, path: str) -> Optional[str]:
     value = getattr(venture, first)
     for key in rest:
         value = value.get(key) if isinstance(value, dict) else None
-    if value is None:
-        return None
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return _as_text(value)
+
+
+def _as_text(value: Any) -> Optional[str]:
+    if value is None or isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _changed_fields(row: CorrectionRequest) -> List[dict]:
+    """Fields our team changed since the founder asked and that still say something new."""
+    first: dict = {}
+    for step in row.history or []:
+        for change in step.get("changes", []):
+            first.setdefault(change["field"], _as_text(change["from"]))
+    now = {field: _value_at(row.venture, field) for field in first}
+    return [
+        {"field": field, "before": before or "", "now": now[field] or "", "asked": _covers(row.field_path, field)}
+        for field, before in first.items()
+        if (before or "") != (now[field] or "")
+    ]
+
+
+def _covers(asked: str, field: str) -> bool:
+    return field == asked or field.startswith(f"{asked}.")
 
 
 def _record(row: CorrectionRequest, by: User, action: str, **details: Any) -> None:
@@ -237,13 +262,19 @@ def decide(
         venture = db.query(Venture).filter(Venture.id == row.venture_id).with_for_update().one()
         if payload.expected_venture_version != venture.version:
             raise HTTPException(status_code=409, detail="The venture has changed since you opened it. Refresh and look at it again.")
-        final_value = row.proposed_value if payload.action == "APPROVE_AND_APPLY" else payload.final_value
-        if not final_value:
-            raise HTTPException(status_code=422, detail="Enter the text that was saved in the venture.")
-        # One question can fill several fields, so any edit since the request counts. The admin confirms it is the right one.
-        edited = venture.version != row.venture_version_at_submit or venture.updated_at > row.created_at
-        if not edited:
+        changed = {change["field"]: change for change in _changed_fields(row)}
+        if not changed:
             raise HTTPException(status_code=409, detail="The venture still says the same. Edit the venture first, then close this request.")
+        if not payload.corrected_fields:
+            raise HTTPException(status_code=422, detail="Tick the change that answers this request.")
+        if set(payload.corrected_fields) - set(changed):
+            raise HTTPException(status_code=409, detail="One of the ticked fields was not changed since the founder asked. Refresh and look again.")
+        corrected = [changed[field] for field in dict.fromkeys(payload.corrected_fields)]
+        if not payload.admin_note and not any(change["asked"] for change in corrected):
+            raise HTTPException(
+                status_code=422,
+                detail="The founder asked about a different field. Write a note that explains why this change answers the request.",
+            )
         # The story, its AI drafts and the pictures may still say the old thing: a person reads it all again
         # and publishes it again. Until then investors do not see it.
         if venture.verification_status in PUBLISHED:
@@ -252,8 +283,9 @@ def decide(
             db.flush()
             recompute_matches_for_venture(db, venture)
         row.status = "APPROVED_AND_APPLIED"
-        row.applied_value, row.applied_in_version = final_value, venture.version
-        _record(row, user, payload.action, final_value=final_value, note=payload.admin_note, venture_version=venture.version)
+        row.applied_value = corrected[0]["now"] if len(corrected) == 1 else "\n".join(f"{c['field']}: {c['now']}" for c in corrected)
+        row.applied_in_version = venture.version
+        _record(row, user, payload.action, corrected=corrected, note=payload.admin_note, venture_version=venture.version)
 
     row.admin_note = payload.admin_note or None
     row.decided_by, row.decided_at = user.id, datetime.now(timezone.utc)

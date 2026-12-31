@@ -25,6 +25,7 @@ from app.services.financial_metrics_service import (
 from app.api.auth import create_local_token, hash_password
 from app.main import app
 from app.models.database import Base, get_db
+from tests.admin_save import save_as_admin
 from app.models.models import (
     AppointmentRequest,
     AppointmentStatus,
@@ -402,7 +403,8 @@ def test_dep07_three_party_consent_review_and_messaging_lockout(isolated_track1_
         == 400
     )
     # A reviewer finishes checking the venture before investors can see it
-    published = isolated_track1_client.patch(
+    published = save_as_admin(
+        isolated_track1_client,
         f"/api/ventures/{pub_v['id']}",
         json={"verification_status": "PARTIALLY_VERIFIED"},
         headers=rev_hdr,
@@ -886,7 +888,8 @@ def test_dep05_matching_recompute_rollback_draft_and_non_material_preservation(i
         db.close()
 
     # Reviewer still operates cleanly under RBAC
-    assert isolated_track1_client.patch(
+    assert save_as_admin(
+        isolated_track1_client,
         f"/api/ventures/{draft_id}",
         json={"verification_status": "UNDER_REVIEW"},
         headers=rev_hdr,

@@ -23,6 +23,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import auth as auth_module
 from app.main import app
 from app.models.database import Base, get_db
+from tests.admin_save import save_as_admin
 from app.models.models import (
     Connection,
     ConnectionStatus,
@@ -955,7 +956,8 @@ def test_j4_8_founder_post_rejects_empty_dd_or_verified_claim_and_normal_crud_su
     assert r_valid_patch.json()["capital_target"] == 2400000.0
 
     # Reviewer permissions remain intact -> 200
-    r_reviewer_patch = client.patch(
+    r_reviewer_patch = save_as_admin(
+        client,
         f"/api/ventures/{created['id']}",
         json={
             "verification_status": "VERIFIED",
