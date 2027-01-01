@@ -14,6 +14,7 @@ import type {
 } from '../types/nivesha';
 import { BadgePill, EmptyPanel, LoadFailedPanel } from './dashboard/DashboardShared';
 import { ExploreVenturesSection } from './investor/ExploreVenturesSection';
+import { PreferenceQuestions } from './investor/PreferenceQuestions';
 import { InvestmentPreferencesSection } from './investor/InvestmentPreferencesSection';
 import { InvestorConversationsSection } from './investor/InvestorConversationsSection';
 import { InvestorMeetingsSection } from './investor/InvestorMeetingsSection';
@@ -154,6 +155,7 @@ export function InvestorDashboardPage({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [questionsOpen, setQuestionsOpen] = useState(false);
 
   const [focusedVentureId, setFocusedVentureId] = useState<string | null>(initialVentureParam);
   const [focusedConnectionId, setFocusedConnectionId] = useState<string | null>(null);
@@ -195,6 +197,7 @@ export function InvestorDashboardPage({
     selectFocusedVenture(null);
     setFocusedConnectionId(null);
     setFocusedMeetingId(null);
+    setQuestionsOpen(false);
     setActiveNav(tab);
     setMobileNavOpen(false);
   };
@@ -470,13 +473,29 @@ export function InvestorDashboardPage({
                 />
               )}
 
-              {activeNav === 'preferences' && (
+              {activeNav === 'preferences' && questionsOpen && (
+                <PreferenceQuestions
+                  investor={investorUser}
+                  token={accessToken}
+                  onClose={() => setQuestionsOpen(false)}
+                  onSaved={() => {
+                    handleNavigate('explore');
+                    void loadSnapshot();
+                  }}
+                />
+              )}
+
+              {activeNav === 'preferences' && !questionsOpen && (
                 <InvestmentPreferencesSection
                   mandate={snapshot.mandate}
                   preferencesNotSet={Boolean(snapshot.preferencesNotSet)}
                   defaultFirmName={investorUser.firm_or_company || investorUser.full_name}
                   token={accessToken}
                   onMandateUpdated={handleMandateUpdated}
+                  onOpenQuestions={() => {
+                    setQuestionsOpen(true);
+                    window.scrollTo({ top: 0 });
+                  }}
                 />
               )}
 

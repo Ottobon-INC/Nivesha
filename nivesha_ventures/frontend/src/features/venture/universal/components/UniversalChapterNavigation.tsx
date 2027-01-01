@@ -38,6 +38,8 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
   onToggleWalkthrough,
 }) => {
   const rowRef = useRef<HTMLDivElement>(null);
+  // The button just pressed. It keeps the highlight at the bottom, where two parts can be on screen together.
+  const chosenRef = useRef<string | null>(null);
   const [activePart, setActivePart] = useState(PAGE_PARTS[0].id);
 
   // The highlighted button is the part crossing a line one third of the way down the screen
@@ -54,12 +56,21 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
     // The last part can be too short to reach that line, so the bottom of the page counts as the last part
     const onScroll = () => {
       const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-      if (atEnd) setActivePart(PAGE_PARTS[PAGE_PARTS.length - 1].id);
+      if (atEnd) setActivePart(chosenRef.current ?? PAGE_PARTS[PAGE_PARTS.length - 1].id);
+    };
+    const forget = () => {
+      chosenRef.current = null;
     };
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', forget, { passive: true });
+    window.addEventListener('touchmove', forget, { passive: true });
+    window.addEventListener('keydown', forget);
     return () => {
       observer.disconnect();
       window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('wheel', forget);
+      window.removeEventListener('touchmove', forget);
+      window.removeEventListener('keydown', forget);
     };
   }, []);
 
@@ -94,7 +105,11 @@ export const UniversalChapterNavigation: React.FC<UniversalChapterNavigationProp
               type="button"
               role="tab"
               aria-selected={activePart === part.id}
-              onClick={() => scrollToSection(part.id)}
+              onClick={() => {
+                chosenRef.current = part.id;
+                setActivePart(part.id);
+                scrollToSection(part.id);
+              }}
               className={`nv-chap-pill ${activePart === part.id ? 'active' : ''}`}
             >
               {part.label}

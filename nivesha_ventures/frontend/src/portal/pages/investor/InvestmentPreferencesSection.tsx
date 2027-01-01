@@ -12,6 +12,7 @@ interface InvestmentPreferencesSectionProps {
   defaultFirmName: string;
   token: string;
   onMandateUpdated: (updated: InvestorMandate) => Promise<void> | void;
+  onOpenQuestions: () => void;
 }
 
 const BACKEND_SECTORS = [
@@ -74,6 +75,7 @@ export function InvestmentPreferencesSection({
   defaultFirmName,
   token,
   onMandateUpdated,
+  onOpenQuestions,
 }: InvestmentPreferencesSectionProps) {
   const [targetSectors, setTargetSectors] = useState<string[]>(mandate?.target_sectors || []);
   const [mandatorySectors, setMandatorySectors] = useState<string[]>(
@@ -214,14 +216,21 @@ export function InvestmentPreferencesSection({
   return (
     <section className="nv-surface">
       <form onSubmit={handleSave} className="nv-pref-form">
-        {!mandate && (
-          <div className="nv-pref-field" role="status">
-            <span className="nv-subhead">You have not set your preferences yet</span>
+        <div className="nv-pref-questions">
+          <div>
+            <span className="nv-subhead">
+              {mandate ? 'Prefer to be guided?' : 'You have not set your preferences yet'}
+            </span>
             <span className="nv-muted-sm">
-              Choose what you are looking for and save. Recommended ventures appear only after that.
+              {mandate
+                ? 'Go through the questions one by one. Your saved answers are already filled in.'
+                : 'Answer a few questions, or choose below yourself. Recommended ventures appear after you save.'}
             </span>
           </div>
-        )}
+          <button type="button" className={mandate ? 'nv-btn-secondary' : 'nv-btn-primary'} onClick={onOpenQuestions}>
+            {mandate ? 'Open the questions' : 'Answer the questions'}
+          </button>
+        </div>
         {/* Preferred Industries + Mandatory Sector Constraints */}
         <div className="nv-pref-field">
           <span className="nv-subhead">Preferred Industries</span>

@@ -3,25 +3,35 @@ import {
   OnboardingQuestion,
   OnboardingOption,
   InvestorAnalysisResult,
+  InvestorMandate,
   User,
 } from '../../shared/types';
-import { Api, ApiError } from '../../shared/api';
+import { Api } from '../../shared/api';
 import { formatINR } from '../../shared/formatters';
+import { answersFromMandate, checkAmounts, clearedAnswers, describeAnswer, isAnswered, readAmount } from './investorAnswers';
 
 const formatAnalyzeError = (err: unknown, fallback: string): string => {
-  if (err instanceof ApiError) {
-    if (err.status === 429) {
-      return 'Too many requests. Please wait a minute and try again.';
-    }
-    if (err.status === 413) {
-      return 'Your answers are too long to analyse. Please shorten them.';
-    }
-    return err.message || fallback;
-  }
-  if (err instanceof Error) {
-    return err.message || fallback;
-  }
-  return fallback;
+  const status = (err as { status?: number } | null)?.status;
+  if (status === 429) return 'Too many requests. Please wait a minute and try again.';
+  if (status === 413) return 'Your answers are too long. Please shorten them.';
+  return (err instanceof Error && err.message) || fallback;
+};
+
+/** The requests this form makes. The dashboard passes its own, so its sign-in and session renewal are used. */
+export interface QuestionnaireApi {
+  getQuestions: () => Promise<OnboardingQuestion[]>;
+  getProfile: () => Promise<{ raw_discovery_answers?: Record<string, any> | null }>;
+  getPreferences: () => Promise<InvestorMandate>;
+  analyze: (answers: Record<string, any>, note: string) => Promise<InvestorAnalysisResult>;
+  submit: (answers: Record<string, any>, confirmed: Record<string, any>, summary: string) => Promise<unknown>;
+}
+
+const siteApi: QuestionnaireApi = {
+  getQuestions: () => Api.getOnboardingQuestions(true, 'investor_discovery'),
+  getProfile: () => Api.getInvestorProfile(),
+  getPreferences: () => Api.getMyMandate(),
+  analyze: (answers, note) => Api.analyzeInvestorOnboarding(answers, note),
+  submit: (answers, confirmed, summary) => Api.submitInvestorOnboarding(answers, confirmed, summary),
 };
 
 interface InvestorOnboardingProps {
@@ -29,6 +39,8 @@ interface InvestorOnboardingProps {
   onComplete: () => void;
   onCancel: () => void;
   onOpenLogin: () => void;
+  api?: QuestionnaireApi;
+  backLabel?: string;
 }
 
 const normalizeOption = (opt: OnboardingOption | string): OnboardingOption => {
@@ -41,22 +53,24 @@ const withOtherOption = (opts: OnboardingOption[]): OnboardingOption[] => {
   return [...opts, { value: 'Other', label: 'Other', hint: 'Specify your own preference' }];
 };
 
+/** Adds answers saved in the investor's own words or on another page, so they can be seen and changed here. */
+const withOwnAnswers = (opts: OnboardingOption[], answer: unknown): OnboardingOption[] => {
+  const given = (Array.isArray(answer) ? answer : [answer]).filter((v): v is string => typeof v === 'string' && v !== '' && v !== 'Other');
+  return [...opts, ...given.filter((v) => !opts.some((o) => o.value === v)).map((v) => ({ value: v, label: v.replace(/_/g, ' ') }))];
+};
+
 export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
   currentUser,
   onComplete,
   onCancel,
   onOpenLogin,
+  api = siteApi,
+  backLabel = 'Back to ventures',
 }) => {
   const [questions, setQuestions] = useState<OnboardingQuestion[]>([]);
-  const [answers, setAnswers] = useState<Record<string, any>>({
-    ticket_min: 1000000,
-    ticket_max: 5000000,
-    locations: ['India'],
-    expected_evidence: ['Financial records', 'Customer traction'],
-    mandatory_sectors: [],
-    mandatory_arrangements: [],
-    risk_clarifications: {},
-  });
+  // Starts empty: an answer appears here only when the investor gives one
+  const [answers, setAnswers] = useState<Record<string, any>>({});
+  const [locationsText, setLocationsText] = useState('');
   const [naturalNote, setNaturalNote] = useState('');
   const [extractingNote, setExtractingNote] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
@@ -71,27 +85,36 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
     const load = async () => {
       try {
         setLoading(true);
-        const qList = await Api.getOnboardingQuestions(true, 'investor_discovery');
+        const qList = await api.getQuestions();
         setQuestions(qList);
 
         if (currentUser?.role === 'INVESTOR') {
+          let earlier: Record<string, any> = {};
           try {
-            const profile = await Api.getInvestorProfile();
+            const profile = await api.getProfile();
             if (profile?.raw_discovery_answers) {
-              setAnswers((prev) => ({ ...prev, ...profile.raw_discovery_answers }));
+              earlier = { ...profile.raw_discovery_answers };
             }
           } catch {
-            // First-time investor onboarding
+            // Nothing answered here before
           }
+          try {
+            // Preferences saved on the Preferences page are newer than the answers given here
+            earlier = { ...earlier, ...answersFromMandate(await api.getPreferences()) };
+          } catch {
+            // No preferences saved yet
+          }
+          setAnswers((prev) => ({ ...earlier, ...prev }));
+          setLocationsText(Array.isArray(earlier.locations) ? earlier.locations.join(', ') : '');
         }
       } catch (err: any) {
-        setError(err.message || 'Failed to load investor discovery');
+        setError(err.message || 'The questions could not be loaded. Please try again.');
       } finally {
         setLoading(false);
       }
     };
     load();
-  }, [currentUser]);
+  }, [currentUser, api]);
 
   const totalQuestions = questions.length;
   const isReviewStep = totalQuestions > 0 && currentStep >= totalQuestions;
@@ -120,10 +143,11 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
     if (!naturalNote.trim()) return;
     try {
       setExtractingNote(true);
-      const res = await Api.analyzeInvestorOnboarding(resolveAnswers(answers), naturalNote);
+      const res = await api.analyze(resolveAnswers(answers), naturalNote);
       const prop = res.proposed_mandate || {};
       setAnswers((prev) => ({
         ...prev,
+        ...(prop.ticket_min ? { ticket_min: prop.ticket_min } : {}),
         ...(prop.ticket_max ? { ticket_max: prop.ticket_max } : {}),
         ...(prop.target_sectors?.length ? { target_sectors: prop.target_sectors } : {}),
         ...(prop.target_stages?.length ? { target_stages: prop.target_stages } : {}),
@@ -143,31 +167,35 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
         setAnalyzing(true);
         setError(null);
         const resolved = resolveAnswers(latest);
-        const res = await Api.analyzeInvestorOnboarding(resolved, naturalNote);
+        const res = await api.analyze(resolved, naturalNote);
         setAnalysis(res);
         setCurrentStep(totalQuestions);
       } catch (err: unknown) {
-        setError(formatAnalyzeError(err, 'Failed to analyze investor preferences'));
+        setError(formatAnalyzeError(err, 'Your answers could not be prepared. Please try again.'));
       } finally {
         setAnalyzing(false);
       }
     },
-    [naturalNote, resolveAnswers, totalQuestions]
+    [api, naturalNote, resolveAnswers, totalQuestions]
   );
 
   const goNext = useCallback(
     (override?: Record<string, any>) => {
       const latest = override || answers;
+      const problem = questions[currentStep]?.ui_control_type === 'numeric_presets' ? checkAmounts(latest) : null;
+      setError(problem);
+      if (problem) return;
       if (currentStep + 1 < totalQuestions) {
         setCurrentStep((s) => s + 1);
       } else {
         runAnalysisAndReview(latest);
       }
     },
-    [answers, currentStep, runAnalysisAndReview, totalQuestions]
+    [answers, currentStep, questions, runAnalysisAndReview, totalQuestions]
   );
 
   const handleSingleSelect = (key: string, value: string, autoAdvance = true) => {
+    setError(null);
     const updated = { ...answers, [key]: value };
     setAnswers(updated);
     if (value === 'Other') {
@@ -189,6 +217,21 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
     }
   };
 
+  const clearAnswer = (key: string) => {
+    setError(null);
+    setAnswers((prev) => {
+      // Kept as an empty answer, so saving also removes what was stored before
+      const next = { ...prev, [key]: Array.isArray(prev[key]) ? [] : '' };
+      delete next[`${key}_other`];
+      if (key === 'ticket_range') {
+        next.ticket_min = null;
+        next.ticket_max = null;
+      }
+      if (key === 'risk_tolerance_level') next.risk_clarifications = {};
+      return next;
+    });
+  };
+
   const toggleMandatory = (field: 'mandatory_sectors' | 'mandatory_arrangements', value: string) => {
     const current: string[] = Array.isArray(answers[field]) ? answers[field] : [];
     const next = current.includes(value) ? current.filter((i) => i !== value) : [...current, value];
@@ -196,7 +239,7 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
   };
 
   const handleConfirmMandate = async () => {
-    if (!currentUser || !Api.getToken()) {
+    if (!currentUser || (api === siteApi && !Api.getToken())) {
       onOpenLogin();
       return;
     }
@@ -205,16 +248,17 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
       setSubmitting(true);
       setError(null);
       const resolved = resolveAnswers(answers);
+      const proposed = analysis.proposed_mandate;
       const confirmedMandate = {
-        ...analysis.proposed_mandate,
-        mandatory_sectors: answers.mandatory_sectors || [],
-        mandatory_arrangements: answers.mandatory_arrangements || [],
-        locations: answers.locations || ['India'],
+        ...clearedAnswers(answers),
+        ...proposed,
+        mandatory_sectors: (answers.mandatory_sectors || []).filter((x: string) => proposed.target_sectors?.includes(x)),
+        mandatory_arrangements: (answers.mandatory_arrangements || []).filter((x: string) => proposed.accepted_arrangements?.includes(x)),
       };
-      await Api.submitInvestorOnboarding(resolved, confirmedMandate, analysis.investor_summary);
+      await api.submit(resolved, confirmedMandate, analysis.investor_summary);
       onComplete();
     } catch (err: any) {
-      setError(err.message || 'Failed to save investor mandate');
+      setError(err.message || 'Your answers could not be saved. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -223,12 +267,12 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
   if (!currentUser) {
     return (
       <div style={{ maxWidth: '640px', margin: '80px auto', textAlign: 'center', padding: '0 20px' }}>
-        <div className="eyebrow" style={{ marginBottom: '8px' }}>INVESTOR DISCOVERY</div>
+        <div className="eyebrow" style={{ marginBottom: '8px' }}>YOUR PREFERENCES</div>
         <h2 style={{ fontSize: '30px', color: 'var(--bg-dark)', marginBottom: '12px' }}>
-          Guided Investor Onboarding
+          Tell us what you are looking for
         </h2>
         <p style={{ fontSize: '15px', color: 'var(--text-muted)', marginBottom: '26px', lineHeight: 1.6 }}>
-          Sign in as an investor to define your investment goals, risk preferences, and mandate criteria.
+          Sign in as an investor to answer a few questions about what you want to invest in.
         </p>
         <button
           onClick={onOpenLogin}
@@ -244,9 +288,8 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
     return (
       <div style={{ minHeight: '65vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
         <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--bg-dark)', marginBottom: '6px' }}>
-          {analyzing ? 'AI Co-Pilot is preparing your Investor Mandate proposal...' : 'Loading 15-Step Investor Discovery...'}
+          {analyzing ? 'Preparing your summary...' : 'Loading the questions...'}
         </div>
-        <div style={{ fontSize: '13px' }}>Checking objective alignment, risk clarity, and matching criteria</div>
       </div>
     );
   }
@@ -258,8 +301,41 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
       : 0;
 
   const activeOptions = activeQuestion
-    ? withOtherOption((activeQuestion.options || []).map(normalizeOption))
+    ? withOtherOption(withOwnAnswers((activeQuestion.options || []).map(normalizeOption), answers[activeQuestion.question_key]))
     : [];
+
+  const activeKey = activeQuestion?.question_key ?? '';
+  const activeAnswered = activeQuestion ? isAnswered(answers, activeKey) : false;
+  const isLastQuestion = currentStep === totalQuestions - 1;
+  const lastExtras = isLastQuestion && (isAnswered(answers, 'locations') || isAnswered(answers, 'expected_evidence'));
+
+  const nextButtons = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', marginTop: '20px' }}>
+      <button
+        type="button"
+        onClick={() => goNext()}
+        style={
+          activeAnswered || lastExtras
+            ? { padding: '12px 24px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, border: '1px solid var(--bg-dark)', cursor: 'pointer' }
+            : { padding: '12px 24px', borderRadius: '8px', background: '#fff', color: 'var(--bg-dark)', fontWeight: 600, border: '1px solid #cbd5e1', cursor: 'pointer' }
+        }
+      >
+        {activeAnswered || lastExtras ? (isLastQuestion ? 'Check my answers →' : 'Continue →') : 'Skip this question →'}
+      </button>
+      {activeAnswered && (
+        <button
+          type="button"
+          onClick={() => clearAnswer(activeKey)}
+          style={{ padding: 0, background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '13px', textDecoration: 'underline', cursor: 'pointer' }}
+        >
+          Clear answer
+        </button>
+      )}
+    </div>
+  );
+
+  const answeredCount =
+    questions.filter((q) => isAnswered(answers, q.question_key)).length + (isAnswered(answers, 'locations') ? 1 : 0);
 
   return (
     <div style={{ minHeight: 'calc(100vh - 80px)', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '32px 20px 64px', maxWidth: '800px', margin: '0 auto' }}>
@@ -271,10 +347,10 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
             onClick={() => (currentStep > 0 ? setCurrentStep((s) => s - 1) : onCancel())}
             style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '13.5px', cursor: 'pointer', padding: 0 }}
           >
-            &larr; {currentStep > 0 ? 'Previous Question' : 'Back to Matches'}
+            &larr; {currentStep > 0 ? 'Previous question' : backLabel}
           </button>
           <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--bg-dark)', letterSpacing: '0.04em' }}>
-            {isReviewStep ? 'STEP 16 OF 16 · CONFIRM MANDATE' : `STEP ${currentStep + 1} OF ${totalQuestions}`}
+            {isReviewStep ? 'CHECK YOUR ANSWERS' : `QUESTION ${currentStep + 1} OF ${totalQuestions}`}
           </span>
         </div>
         <div style={{ height: '6px', background: '#e5e7eb', borderRadius: '999px', overflow: 'hidden' }}>
@@ -286,11 +362,15 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
       {currentStep === 0 && !isReviewStep && (
         <div style={{ background: '#fffdf9', border: '1px solid #d6c9b2', borderRadius: '12px', padding: '18px 20px', marginBottom: '20px' }}>
           <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '6px' }}>
-            Optional: Describe what you are looking for in your own words
+            Optional: describe what you are looking for in your own words
           </div>
+          <p style={{ margin: '0 0 10px', fontSize: '13px', color: 'var(--text-muted)' }}>
+            We fill in only what you say. You check everything at the end, and you can skip any question.
+          </p>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <input
               type="text"
+              aria-label="Describe what you are looking for"
               value={naturalNote}
               onChange={(e) => setNaturalNote(e.target.value)}
               placeholder='e.g., "I have ₹1 crore available for profitable manufacturing companies, periodic updates, no daily ops."'
@@ -302,12 +382,12 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
               onClick={handleExtractNaturalNote}
               style={{ padding: '10px 16px', background: '#7a5c2e', color: '#fff', border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
             >
-              {extractingNote ? 'Extracting...' : 'AI Pre-Fill'}
+              {extractingNote ? 'Reading...' : 'Fill from my words'}
             </button>
           </div>
           {analysis?.follow_up_questions && analysis.follow_up_questions.length > 0 && (
             <div style={{ marginTop: '10px', fontSize: '12.5px', color: '#92400e', background: '#fffbeb', padding: '8px 12px', borderRadius: '6px' }}>
-              <strong>AI Follow-up:</strong> {analysis.follow_up_questions[0]}
+              <strong>One more thing:</strong> {analysis.follow_up_questions[0]}
             </div>
           )}
         </div>
@@ -372,21 +452,17 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
                     placeholder="Type your custom preference..."
                     style={{ width: '100%', padding: '11px 13px', borderRadius: '8px', border: '1px solid #cbd5e1', marginBottom: '12px', boxSizing: 'border-box' }}
                   />
-                  <button
-                    type="button"
-                    onClick={() => goNext()}
-                    style={{ padding: '10px 22px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, border: 'none', cursor: 'pointer' }}
-                  >
-                    Continue &rarr;
-                  </button>
+                  {nextButtons}
                 </div>
               )}
+
+              {answers[activeQuestion.question_key] !== 'Other' && activeQuestion.question_key !== 'risk_tolerance_level' && nextButtons}
 
               {/* Contextual Risk Clarifications (Q12) */}
               {activeQuestion.question_key === 'risk_tolerance_level' && answers.risk_tolerance_level && (
                 <div style={{ marginTop: '20px', padding: '16px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
                   <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '10px' }}>
-                    Risk Clarification (Check any that you can tolerate):
+                    Tick any of these you could accept:
                   </div>
                   {[
                     { key: 'illiquidity_3yr', label: 'Funds committed for 3+ years without early exit' },
@@ -413,15 +489,10 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
                       </label>
                     );
                   })}
-                  <button
-                    type="button"
-                    onClick={() => goNext()}
-                    style={{ marginTop: '8px', padding: '10px 22px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, border: 'none', cursor: 'pointer' }}
-                  >
-                    Continue &rarr;
-                  </button>
                 </div>
               )}
+
+              {activeQuestion.question_key === 'risk_tolerance_level' && answers.risk_tolerance_level !== 'Other' && nextButtons}
             </div>
           )}
 
@@ -474,12 +545,17 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
               {currentStep === totalQuestions - 1 && (
                 <div style={{ marginBottom: '20px', padding: '16px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
                   <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-                    Preferred Locations &amp; Expected Evidence
+                    Where, and what would you want to see? (optional)
                   </div>
                   <input
                     type="text"
-                    value={(answers.locations || ['India']).join(', ')}
-                    onChange={(e) => setAnswers((prev) => ({ ...prev, locations: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) }))}
+                    aria-label="Preferred locations"
+                    value={locationsText}
+                    onChange={(e) => {
+                      setLocationsText(e.target.value);
+                      const locations = e.target.value.split(',').map((x) => x.trim()).filter(Boolean);
+                      setAnswers((prev) => ({ ...prev, locations }));
+                    }}
                     placeholder="e.g., India, Bengaluru, Hyderabad"
                     style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginBottom: '12px', boxSizing: 'border-box' }}
                   />
@@ -510,13 +586,7 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => goNext()}
-                style={{ padding: '12px 24px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, border: 'none', cursor: 'pointer' }}
-              >
-                {currentStep === totalQuestions - 1 ? 'Review Proposed Mandate →' : 'Continue →'}
-              </button>
+              {nextButtons}
             </div>
           )}
 
@@ -524,25 +594,24 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
           {activeQuestion.ui_control_type === 'numeric_presets' && (
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '18px' }}>
-                {activeOptions.map((opt) => {
-                  const isOther = opt.value === 'Other';
+                {(activeQuestion.options || []).map(normalizeOption).map((opt) => {
+                  const [mn, mx] = opt.value.split('-').map(Number);
+                  const selected = readAmount(answers.ticket_min) === mn && readAmount(answers.ticket_max) === mx;
                   return (
                     <button
                       key={opt.value}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => {
-                        if (isOther) {
-                          setAnswers((prev) => ({ ...prev, ticket_mode: 'Other' }));
-                        } else {
-                          const [mn, mx] = opt.value.split('-').map(Number);
-                          setAnswers((prev) => ({ ...prev, ticket_mode: undefined, ticket_min: mn, ticket_max: mx }));
-                        }
+                        setError(null);
+                        setAnswers((prev) => ({ ...prev, ticket_min: mn, ticket_max: mx }));
                       }}
                       style={{
                         padding: '10px 18px',
                         borderRadius: '999px',
-                        border: '1px solid var(--border-light)',
-                        background: '#f8fafc',
+                        border: selected ? '1px solid var(--bg-dark)' : '1px solid var(--border-light)',
+                        background: selected ? 'var(--bg-dark)' : '#f8fafc',
+                        color: selected ? '#fff' : 'var(--bg-dark)',
                         fontWeight: 700,
                         fontSize: '13.5px',
                         cursor: 'pointer',
@@ -556,61 +625,93 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '20px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
-                    Minimum Ticket (INR)
+                    Smallest amount (₹)
                   </label>
                   <input
                     type="number"
                     min={100000}
                     step={100000}
-                    value={answers.ticket_min ?? 1000000}
-                    onChange={(e) => setAnswers((prev) => ({ ...prev, ticket_min: Number(e.target.value) }))}
+                    aria-label="Smallest amount"
+                    placeholder="Not set"
+                    value={answers.ticket_min ?? ''}
+                    onChange={(e) => {
+                      const typed = e.target.value;
+                      setAnswers((prev) => ({ ...prev, ticket_min: typed === '' ? null : Number(typed) }));
+                    }}
                     style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 700, boxSizing: 'border-box' }}
                   />
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{formatINR(Number(answers.ticket_min || 0))}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{readAmount(answers.ticket_min) !== null ? formatINR(Number(answers.ticket_min)) : ''}</div>
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
-                    Maximum Ticket (INR)
+                    Largest amount (₹)
                   </label>
                   <input
                     type="number"
                     min={100000}
                     step={100000}
-                    value={answers.ticket_max ?? 5000000}
-                    onChange={(e) => setAnswers((prev) => ({ ...prev, ticket_max: Number(e.target.value) }))}
+                    aria-label="Largest amount"
+                    placeholder="Not set"
+                    value={answers.ticket_max ?? ''}
+                    onChange={(e) => {
+                      const typed = e.target.value;
+                      setAnswers((prev) => ({ ...prev, ticket_max: typed === '' ? null : Number(typed) }));
+                    }}
                     style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 700, boxSizing: 'border-box' }}
                   />
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{formatINR(Number(answers.ticket_max || 0))}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{readAmount(answers.ticket_max) !== null ? formatINR(Number(answers.ticket_max)) : ''}</div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => goNext()}
-                style={{ padding: '12px 24px', borderRadius: '8px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 600, border: 'none', cursor: 'pointer' }}
-              >
-                Continue &rarr;
-              </button>
+              {nextButtons}
             </div>
           )}
         </div>
       )}
 
-      {/* Step 16: Confirm Mandate & AI Insights */}
+      {/* Last step: check the answers */}
       {isReviewStep && analysis && (
         <div style={{ background: '#ffffff', border: '1px solid var(--border-light)', borderRadius: '16px', padding: '34px', boxShadow: 'var(--shadow-md)' }}>
-          <div className="eyebrow" style={{ marginBottom: '6px' }}>PROPOSED INVESTOR MANDATE · STEP 16</div>
-          <h1 style={{ fontSize: '26px', color: 'var(--bg-dark)', marginBottom: '14px' }}>
-            Confirm Your Investor Profile &amp; Matching Criteria
-          </h1>
+          <div className="eyebrow" style={{ marginBottom: '6px' }}>LAST STEP</div>
+          <h1 style={{ fontSize: '26px', color: 'var(--bg-dark)', marginBottom: '8px' }}>Check your answers</h1>
+          <p style={{ fontSize: '14px', color: 'var(--text-muted)', margin: '0 0 18px' }}>
+            We save only what you answered. Skipped questions stay blank, and we never guess them for you.
+          </p>
 
-          <div style={{ padding: '16px 18px', background: '#f8fafc', borderLeft: '4px solid var(--accent-gold)', borderRadius: '8px', fontSize: '14px', lineHeight: 1.6, marginBottom: '18px' }}>
-            {analysis.investor_summary}
+          <div style={{ border: '1px solid var(--border-light)', borderRadius: '10px', marginBottom: '20px', overflow: 'hidden' }}>
+            {[
+              ...questions.map((q, idx) => ({ key: q.question_key, label: q.label, step: idx })),
+              { key: 'locations', label: 'Which places interest you?', step: totalQuestions - 1 },
+              { key: 'expected_evidence', label: 'What would you want to see?', step: totalQuestions - 1 },
+            ].map((row, idx) => {
+              const text = describeAnswer(answers, row.key, questions.find((q) => q.question_key === row.key)?.options ?? []);
+              return (
+                <div
+                  key={row.key}
+                  style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', padding: '11px 16px', borderTop: idx ? '1px solid var(--border-light)' : 'none', fontSize: '13.5px' }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ color: 'var(--text-muted)' }}>{row.label}</div>
+                    <div style={{ marginTop: '2px', fontWeight: text ? 600 : 400, color: text ? 'var(--bg-dark)' : 'var(--text-muted)' }}>
+                      {text ?? 'Skipped'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`${text ? 'Change' : 'Answer'}: ${row.label}`}
+                    onClick={() => setCurrentStep(row.step)}
+                    style={{ background: 'none', border: 'none', color: 'var(--accent-blue, #0066cc)', fontWeight: 600, fontSize: '13px', cursor: 'pointer', padding: '2px 0' }}
+                  >
+                    {text ? 'Change' : 'Answer'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
           {analysis.detected_conflicts.length > 0 && (
             <div style={{ padding: '14px 18px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', marginBottom: '16px' }}>
               <div style={{ fontSize: '13px', fontWeight: 700, color: '#991b1b', marginBottom: '6px' }}>
-                Potential Preference Conflicts Detected
+                These answers may not fit together
               </div>
               {analysis.detected_conflicts.map((c, i) => (
                 <p key={i} style={{ fontSize: '13px', color: '#7f1d1d', margin: '4px 0' }}>• {c}</p>
@@ -621,7 +722,7 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
           {analysis.terminology_notes.length > 0 && (
             <div style={{ padding: '14px 18px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', marginBottom: '16px' }}>
               <div style={{ fontSize: '13px', fontWeight: 700, color: '#1e40af', marginBottom: '6px' }}>
-                Structure &amp; Terminology Guide
+                What these words mean
               </div>
               {analysis.terminology_notes.map((n, i) => (
                 <p key={i} style={{ fontSize: '13px', color: '#1e3a8a', margin: '4px 0' }}>• {n}</p>
@@ -629,10 +730,11 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
             </div>
           )}
 
-          {/* Mandatory vs Flexible Toggle */}
+          {/* Must-have or flexible */}
+          {((analysis.proposed_mandate.target_sectors || []).length > 0 || (analysis.proposed_mandate.accepted_arrangements || []).length > 0) && (
           <div style={{ marginBottom: '20px', padding: '16px', background: '#fffdf9', border: '1px solid #d6c9b2', borderRadius: '10px' }}>
             <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--bg-dark)', marginBottom: '8px' }}>
-              Mark Non-Negotiable (Mandatory) Sectors &amp; Structures
+              Tap any that are a must for you. Ventures without them will not be suggested.
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
               {(analysis.proposed_mandate.target_sectors || []).map((sec) => {
@@ -653,7 +755,7 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
                       cursor: 'pointer',
                     }}
                   >
-                    {isMand ? '🔒 Mandatory: ' : 'Flexible: '}{sec}
+                    {isMand ? 'Must have: ' : 'Flexible: '}{sec}
                   </button>
                 );
               })}
@@ -677,26 +779,13 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
                       cursor: 'pointer',
                     }}
                   >
-                    {isMand ? '🔒 Mandatory: ' : 'Flexible: '}{arr}
+                    {isMand ? 'Must have: ' : 'Flexible: '}{describeAnswer({ a: arr }, 'a', questions.find((q) => q.question_key === 'accepted_arrangements')?.options ?? [])}
                   </button>
                 );
               })}
             </div>
           </div>
-
-          {/* Tap-to-Edit Pills */}
-          <div style={{ marginBottom: '18px', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-            {questions.map((q, idx) => (
-              <button
-                key={q.id}
-                type="button"
-                onClick={() => setCurrentStep(idx)}
-                style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border-light)', background: '#fff', fontSize: '12px', cursor: 'pointer' }}
-              >
-                <strong>{idx + 1}.</strong> {q.question_key.replace(/_/g, ' ')}
-              </button>
-            ))}
-          </div>
+          )}
 
           <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '20px' }}>
             {analysis.suitability_disclaimer}
@@ -704,11 +793,11 @@ export const InvestorOnboarding: React.FC<InvestorOnboardingProps> = ({
 
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || answeredCount === 0}
             onClick={handleConfirmMandate}
-            style={{ width: '100%', padding: '14px 24px', borderRadius: '10px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 700, fontSize: '15px', border: 'none', cursor: 'pointer' }}
+            style={{ width: '100%', padding: '14px 24px', borderRadius: '10px', background: 'var(--bg-dark)', color: '#fff', fontWeight: 700, fontSize: '15px', border: 'none', cursor: 'pointer', opacity: answeredCount === 0 ? 0.55 : 1 }}
           >
-            {submitting ? 'Saving Mandate & Running Matches...' : 'Confirm Mandate & View Venture Matches →'}
+            {submitting ? 'Saving...' : answeredCount === 0 ? 'Answer at least one question first' : 'Save and see ventures →'}
           </button>
         </div>
       )}

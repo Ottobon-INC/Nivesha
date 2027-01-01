@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import logging
 import re
 from typing import List, Dict, Any, Optional
@@ -866,52 +867,43 @@ class AIAssistantService:
             if "passive" in note_lower:
                 extracted_preferences["desired_involvement"] = "PASSIVE"
 
-        # 2. Merge structured answers with extracted proposals
-        investor_type = str(answers.get("investor_type") or "Individual investor")
-        capacity_type = str(answers.get("investing_capacity_type") or "Personally")
-        experience_level = str(answers.get("experience_level") or "Some experience")
-        primary_objective = str(answers.get("primary_objective") or "Long-term capital growth")
-        time_horizon = str(answers.get("time_horizon") or "3_TO_5_YEARS")
-        desired_involvement = str(
-            answers.get("desired_involvement")
-            or extracted_preferences.get("desired_involvement")
-            or "MONTHLY_ADVISORY"
-        )
-        risk_level = str(answers.get("risk_tolerance_level") or "Can tolerate some loss")
+        # 2. Merge structured answers with what the note says. A question that was not answered stays unanswered.
+        def _stated(key: str) -> str:
+            value = answers.get(key)
+            return str(value).strip() if value not in (None, "", []) else ""
 
-        raw_arrs = answers.get("accepted_arrangements") or []
-        if isinstance(raw_arrs, str):
-            raw_arrs = [raw_arrs]
+        def _stated_list(value: Any) -> List[str]:
+            if isinstance(value, str):
+                value = value.split(",")
+            return [str(v).strip() for v in (value or []) if str(v).strip()]
+
+        def _stated_amount(value: Any) -> Optional[float]:
+            try:
+                amount = float(value)
+            except (ValueError, TypeError):
+                return None
+            return amount if math.isfinite(amount) and amount > 0 else None
+
+        investor_type = _stated("investor_type")
+        capacity_type = _stated("investing_capacity_type")
+        experience_level = _stated("experience_level")
+        primary_objective = _stated("primary_objective")
+        time_horizon = _stated("time_horizon")
+        desired_involvement = _stated("desired_involvement") or extracted_preferences.get("desired_involvement") or ""
+        risk_level = _stated("risk_tolerance_level")
+
+        raw_arrs = _stated_list(answers.get("accepted_arrangements"))
         if not raw_arrs and not any(w in note_lower for w in ("debt", "loan", "equity", "revenue")):
             follow_up_questions.append(
                 "Would you prefer to provide a repayable business loan (Debt), take Equity ownership, or explore Revenue Sharing?"
             )
 
-        raw_sectors = answers.get("target_sectors") or extracted_preferences.get("target_sectors") or []
-        if isinstance(raw_sectors, str):
-            raw_sectors = [raw_sectors]
-
-        raw_stages = answers.get("target_stages") or extracted_preferences.get("target_stages") or []
-        if isinstance(raw_stages, str):
-            raw_stages = [raw_stages]
-
-        raw_locs = answers.get("locations") or ["India"]
-        if isinstance(raw_locs, str):
-            raw_locs = [l.strip() for l in raw_locs.split(",") if l.strip()]
-
-        try:
-            ticket_min = float(answers.get("ticket_min") or 1000000.0)
-        except (ValueError, TypeError):
-            ticket_min = 1000000.0
-
-        try:
-            ticket_max = float(
-                answers.get("ticket_max")
-                or extracted_preferences.get("ticket_max")
-                or max(ticket_min, 5000000.0)
-            )
-        except (ValueError, TypeError):
-            ticket_max = max(ticket_min, 5000000.0)
+        raw_sectors = _stated_list(answers.get("target_sectors") or extracted_preferences.get("target_sectors"))
+        raw_stages = _stated_list(answers.get("target_stages") or extracted_preferences.get("target_stages"))
+        raw_locs = _stated_list(answers.get("locations"))
+        ticket_min = _stated_amount(answers.get("ticket_min"))
+        ticket_max = _stated_amount(answers.get("ticket_max")) or extracted_preferences.get("ticket_max")
+        clean_arrs = [a for a in raw_arrs if a != "Not sure"]
 
         # 3. Conflict & Coherence Checks
         if primary_objective == "Regular income" and "Pre-Revenue / Idea" in raw_stages:
@@ -944,46 +936,62 @@ class AIAssistantService:
                 "Could you tolerate locking funds for 3+ years or losing part of your principal on a single venture if returns are higher?"
             )
 
-        clean_arrs = [a for a in raw_arrs if a != "Not sure"]
-        if not clean_arrs:
-            clean_arrs = ["LOAN", "REVENUE_SHARE", "EQUITY"]
+        # 5. The proposal holds only what the investor stated; a missing key means "not answered"
+        proposed_mandate: Dict[str, Any] = {}
+        for key, value in (
+            ("target_sectors", raw_sectors),
+            ("mandatory_sectors", _stated_list(answers.get("mandatory_sectors"))),
+            ("target_stages", raw_stages),
+            ("locations", raw_locs),
+            ("ticket_min", ticket_min),
+            ("ticket_max", ticket_max),
+            ("accepted_arrangements", clean_arrs),
+            ("acceptable_structures", clean_arrs),
+            ("mandatory_arrangements", _stated_list(answers.get("mandatory_arrangements"))),
+            ("time_horizon", time_horizon),
+            ("desired_involvement", desired_involvement),
+        ):
+            if value:
+                proposed_mandate[key] = value
+        if desired_involvement:
+            proposed_mandate["willing_to_follow_up"] = (
+                "MONTHLY_OPERATIONAL_REVIEWS"
+                if desired_involvement in ("MONTHLY_ADVISORY", "ACTIVE_ADVISORY", "ACTIVE_HANDS_ON")
+                else "PERIODIC_CHECK_IN"
+            )
 
-        mandatory_sectors = answers.get("mandatory_sectors") or []
-        mandatory_arrs = answers.get("mandatory_arrangements") or []
-        if isinstance(mandatory_sectors, str):
-            mandatory_sectors = [mandatory_sectors]
-        if isinstance(mandatory_arrs, str):
-            mandatory_arrs = [mandatory_arrs]
+        def _readable(code: str) -> str:
+            return code.replace("_", " ").lower()
 
-        follow_up_cadence = "MONTHLY_OPERATIONAL_REVIEWS" if desired_involvement in ("MONTHLY_ADVISORY", "ACTIVE_ADVISORY", "ACTIVE_HANDS_ON") else "PERIODIC_CHECK_IN"
+        def _lakhs(amount: float) -> str:
+            return f"₹{amount / 100000.0:g} lakh"
 
-        proposed_mandate = {
-            "target_sectors": raw_sectors or ["Manufacturing", "Food & Beverage", "Healthcare"],
-            "mandatory_sectors": mandatory_sectors,
-            "target_stages": raw_stages or ["Growing / Expansion", "Established"],
-            "locations": raw_locs,
-            "ticket_min": ticket_min,
-            "ticket_max": ticket_max,
-            "accepted_arrangements": clean_arrs,
-            "acceptable_structures": clean_arrs,
-            "mandatory_arrangements": mandatory_arrs,
-            "time_horizon": time_horizon,
-            "desired_involvement": desired_involvement,
-            "willing_to_follow_up": follow_up_cadence,
-            "thesis_summary": (
-                f"{investor_type} ({capacity_type}) seeking {primary_objective.lower()} over {time_horizon.replace('_', ' ').lower()} "
-                f"across {', '.join(raw_sectors) if raw_sectors else 'multiple sectors'}."
-            ),
-        }
+        if ticket_min and ticket_max:
+            amount_text = f"{_lakhs(ticket_min)} to {_lakhs(ticket_max)}"
+        elif ticket_min:
+            amount_text = f"from {_lakhs(ticket_min)}"
+        elif ticket_max:
+            amount_text = f"up to {_lakhs(ticket_max)}"
+        else:
+            amount_text = ""
 
-        lakhs_min = ticket_min / 100000.0
-        lakhs_max = ticket_max / 100000.0
-        investor_summary = (
-            f"{investor_type} investing {capacity_type.lower()} ({experience_level} in private deals). "
-            f"Primary objective: {primary_objective} with ₹{lakhs_min:.0f}L–₹{lakhs_max:.0f}L ticket size, "
-            f"{time_horizon.replace('_', ' ').lower()} horizon, and {desired_involvement.replace('_', ' ').lower()} involvement. "
-            f"Self-reported risk stance: {risk_level}."
-        )
+        summary_parts = [
+            f"{label}: {value}."
+            for label, value in (
+                ("Investor", ", ".join(v for v in (investor_type, capacity_type.lower()) if v)),
+                ("Experience", experience_level),
+                ("Goal", primary_objective),
+                ("Amount per venture", amount_text),
+                ("Time", _readable(time_horizon)),
+                ("Involvement", _readable(desired_involvement)),
+                ("View on risk", risk_level),
+                ("Industries", ", ".join(raw_sectors)),
+            )
+            if value
+        ]
+        investor_summary = " ".join(summary_parts) or "No preferences stated yet."
+        if summary_parts:
+            proposed_mandate["thesis_summary"] = investor_summary
 
         return {
             "investor_summary": investor_summary,
