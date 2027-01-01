@@ -176,6 +176,8 @@ def test_alembic_postgres_offline_sql_includes_rls(capsys, monkeypatch):
     assert "REVOKE ALL ON public.users FROM anon" in sql_text
     assert "REVOKE ALL ON public.connections FROM authenticated" in sql_text
     assert "uq_connections_venture_investor" in sql_text
+    assert "ALTER TABLE public.alembic_version ENABLE ROW LEVEL SECURITY" in sql_text
+    assert "REVOKE ALL ON public.alembic_version FROM anon" in sql_text
 
 
 def test_migration_0003_matches_the_models_and_can_be_undone(tmp_path, monkeypatch):

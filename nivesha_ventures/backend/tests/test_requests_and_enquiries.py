@@ -162,7 +162,9 @@ def test_an_unrelated_edit_cannot_close_a_request(published):
     # The record says who changed what, from what to what, and what was confirmed
     steps = admin_row()["history"]
     assert [h["action"] for h in steps] == ["SENT", "EDITED", "EDITED", "EDITED", "EDITED", "APPROVE_AND_APPLY"]
-    assert steps[1]["by"] == "usr-rev-1" and steps[1]["changes"][0]["field"] == "tag_line"
+    assert steps[1]["by"] == "usr-rev-1"
+    assert steps[1]["changes"] == [{"field": "tag_line"}]  # another field: no text is kept once the request is closed
+    assert steps[-2]["changes"][0]["to"] == "Thirty looms, two of them on trial."
     assert steps[-1]["corrected"] == [
         {
             "field": "venture_story.current_position",

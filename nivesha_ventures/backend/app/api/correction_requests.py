@@ -140,12 +140,25 @@ def _changed_fields(row: CorrectionRequest) -> List[dict]:
     first: dict = {}
     for step in row.history or []:
         for change in step.get("changes", []):
-            first.setdefault(change["field"], _as_text(change["from"]))
+            if "from" in change:
+                first.setdefault(change["field"], _as_text(change["from"]))
     now = {field: _value_at(row.venture, field) for field in first}
     return [
         {"field": field, "before": before or "", "now": now[field] or "", "asked": _covers(row.field_path, field)}
         for field, before in first.items()
         if (before or "") != (now[field] or "")
+    ]
+
+
+def _keep_only_needed_text(row: CorrectionRequest) -> None:
+    """Once closed, the record keeps who changed which field and when. Old and new text stays only for the fields
+    confirmed as the correction, so private details from other edits are not stored here for ever."""
+    confirmed = {change["field"] for step in row.history for change in step.get("corrected", [])}
+    row.history = [
+        {**step, "changes": [c if c["field"] in confirmed else {"field": c["field"]} for c in step["changes"]]}
+        if "changes" in step
+        else step
+        for step in row.history
     ]
 
 
@@ -287,6 +300,8 @@ def decide(
         row.applied_in_version = venture.version
         _record(row, user, payload.action, corrected=corrected, note=payload.admin_note, venture_version=venture.version)
 
+    if row.status in CLOSED:
+        _keep_only_needed_text(row)
     row.admin_note = payload.admin_note or None
     row.decided_by, row.decided_at = user.id, datetime.now(timezone.utc)
     db.commit()

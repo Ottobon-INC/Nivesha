@@ -1,4 +1,4 @@
-"""Add correction_requests and enquiries. Changes no existing table.
+"""Add correction_requests and enquiries, and lock alembic_version. Changes no other table.
 
 Revision ID: 0003_requests_enquiries
 Revises: 0002_dep08_unique
@@ -78,9 +78,10 @@ def upgrade() -> None:
     for column in ("role", "email", "phone"):
         op.create_index(f"ix_enquiries_{column}", "enquiries", [column])
 
-    # Same lock as every other table: Supabase's public API cannot read or write them, only our server can
+    # Same lock as every other table: Supabase's public API cannot read or write them, only our server can.
+    # alembic_version had no lock yet. The role that runs migrations owns these tables, so it keeps full access.
     if op.get_context().dialect.name == "postgresql":
-        for table in TABLES:
+        for table in (*TABLES, "alembic_version"):
             op.execute(f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY")
             for role in ("anon", "authenticated"):
                 op.execute(
@@ -90,6 +91,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Removes only these two tables. Export rows worth keeping first."""
+    """Removes only these two tables; alembic_version stays locked. Export rows worth keeping first."""
     for table in reversed(TABLES):
         op.drop_table(table)
