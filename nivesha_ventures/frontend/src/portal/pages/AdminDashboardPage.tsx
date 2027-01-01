@@ -463,7 +463,7 @@ export function AdminDashboardPage({
           <div className="nv-topbar-left">
             <button
               type="button"
-              className="nv-mobile-menu-btn"
+              className="nv-menu-toggle"
               onClick={() => setMobileNavOpen((v) => !v)}
               aria-label="Toggle navigation menu"
             >

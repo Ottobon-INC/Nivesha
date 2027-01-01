@@ -5,6 +5,7 @@ import { getRecommendationFitLabel } from '../../investor/investorMatchLabels';
 import { VenturePDPView } from '../VenturePDPView';
 import { ALL_SEED_VENTURES, SEED_VENTURE_DEBT } from './__fixtures__/seedVentures';
 import { UniversalVenturePDP } from './components/UniversalVenturePDP';
+import { receivedAndPromised } from './components/universalDisplayUtils';
 import {
   formatLegacyMappedValue,
   LEGACY_FIELD_MAP,
@@ -49,12 +50,12 @@ function makeFixtureVenture(overrides: Partial<VentureDetail> = {}): VentureDeta
   };
 }
 
-function sliceSection(html: string, startId: string, endId?: string): string {
-  const startIdx = html.indexOf(`id="${startId}"`);
-  assert(startIdx !== -1, `Section #${startId} missing from rendered HTML`);
-  if (!endId) return html.slice(startIdx);
-  const endIdx = html.indexOf(`id="${endId}"`, startIdx);
-  return endIdx === -1 ? html.slice(startIdx) : html.slice(startIdx, endIdx);
+/** One section of the page: from its id up to the next section, whatever the order on the page. */
+function sliceSection(html: string, sectionId: string): string {
+  const startIdx = html.indexOf(`id="${sectionId}"`);
+  assert(startIdx !== -1, `Section #${sectionId} missing from rendered HTML`);
+  const rest = html.slice(startIdx + 1).search(/id="(?:sec|part)-/);
+  return rest === -1 ? html.slice(startIdx) : html.slice(startIdx, startIdx + 1 + rest);
 }
 
 const noopHandlers = {
@@ -88,7 +89,7 @@ const noopHandlers = {
     'T2A-01 UI: Connect must not show exploration amount copy when disabled'
   );
   assert(
-    connectHtml.includes('Send Clarification Question'),
+    connectHtml.includes('Send Question'),
     'T2A-01 UI: General enquiry button must still be present'
   );
   assert(
@@ -123,7 +124,7 @@ const noopHandlers = {
   const html = renderToStaticMarkup(
     <UniversalVenturePDP venture={limitedUnitFilm} currentUser={null} {...noopHandlers} />
   );
-  const ticketHtml = sliceSection(html, 'sec-ticket', 'sec-money');
+  const ticketHtml = sliceSection(html, 'sec-ticket');
   const connectHtml = sliceSection(html, 'sec-act');
 
   assert(ticketHtml.includes('₹25 Lakh'), 'T2A-02 UI: My Money shows 1 unit (₹25 Lakh)');
@@ -163,7 +164,7 @@ const noopHandlers = {
   const html = renderToStaticMarkup(
     <UniversalVenturePDP venture={revUnverified} currentUser={null} {...noopHandlers} />
   );
-  const revHtml = sliceSection(html, 'sec-revenue', 'sec-recovery');
+  const revHtml = sliceSection(html, 'sec-revenue');
   assert(revHtml.includes('Unverified / Unsigned LOI'), 'T2A-04 UI: renders channel label');
   assert(!revHtml.includes('nv-status-pill verified'), 'T2A-04 UI: must never apply verified tone class');
   assert(revHtml.includes('nv-status-pill risk'), 'T2A-04 UI: applies negative risk tone class');
@@ -191,7 +192,7 @@ const noopHandlers = {
   const html = renderToStaticMarkup(
     <UniversalVenturePDP venture={zeroSpend} currentUser={null} {...noopHandlers} />
   );
-  const spendHtml = sliceSection(html, 'sec-spend', 'sec-ticket');
+  const spendHtml = sliceSection(html, 'sec-spend');
   assert(!spendHtml.includes('%'), 'T2A-05 UI: Use of Funds must contain no % text when total is 0');
   assert(spendHtml.includes('Amount not provided'), 'T2A-05 UI: shows Amount not provided');
   assert(spendHtml.includes('Founder-declared allocation'), 'T2A-05 UI: labels canonical allocation source');
@@ -284,31 +285,42 @@ function unescapeHtml(html: string): string {
     .replace(/&gt;/g, '>');
 }
 
-const ORDERED_SECTION_IDS: Array<[number, string]> = [
-  [1, 'sec-overview'],
-  [2, 'sec-fit'],
-  [3, 'sec-performance'],
-  [4, 'sec-market'],
-  [5, 'sec-funding'],
-  [6, 'sec-spend'],
-  [7, 'sec-ticket'],
-  [8, 'sec-money'],
-  [9, 'sec-revenue'],
-  [10, 'sec-recovery'],
-  [11, 'sec-team'],
-  [12, 'sec-readiness'],
-  [13, 'sec-rights'],
-  [14, 'sec-evidence'],
-  [15, 'sec-act'],
+const SECTION_IDS: Record<number, string[]> = {
+  1: ['sec-overview'],
+  2: ['sec-fit'],
+  3: ['sec-performance'],
+  4: ['sec-market'],
+  5: ['sec-funding'],
+  6: ['sec-spend'],
+  7: ['sec-ticket'],
+  8: ['sec-money'],
+  9: ['sec-revenue'],
+  10: ['sec-recovery'],
+  11: ['sec-team'],
+  12: ['sec-readiness'],
+  13: ['sec-rights'],
+  14: ['sec-risks', 'sec-evidence'],
+  15: ['sec-act'],
+};
+
+const sliceSectionByNumber = (html: string, sectionNumber: number): string =>
+  (SECTION_IDS[sectionNumber] ?? []).map((id) => sliceSection(html, id)).join('');
+
+/** The parts of the page an investor reads, in the agreed order. */
+const PAGE_ORDER = [
+  'sec-overview',
+  'sec-fit',
+  'sec-ticket',
+  'sec-risks',
+  'sec-evidence',
+  'sec-performance',
+  'sec-spend',
+  'sec-team',
+  'sec-act',
 ];
 
-function sliceSectionByNumber(html: string, sectionNumber: number): string {
-  const idx = ORDERED_SECTION_IDS.findIndex(([num]) => num === sectionNumber);
-  if (idx === -1) return '';
-  const startId = ORDERED_SECTION_IDS[idx][1];
-  const nextId = idx + 1 < ORDERED_SECTION_IDS.length ? ORDERED_SECTION_IDS[idx + 1][1] : undefined;
-  return sliceSection(html, startId, nextId);
-}
+const INTERNAL_WORDING =
+  /legacy|CALC-\d|post-consent|insufficient inputs|unstructured|not computed|mandate|backend (?:calc|financial)|\bv2\b|Section 14/i;
 
 // 6. B-6 & T2B-07: All 7 seed ventures render cleanly with each allowlisted value in its exact DOM section
 for (const seed of ALL_SEED_VENTURES) {
@@ -320,9 +332,27 @@ for (const seed of ALL_SEED_VENTURES) {
   assert(!/>undefined</.test(html), `B-6 UI (${seed.id}): must not render undefined`);
   assert(!html.includes('[object Object]'), `B-6 UI (${seed.id}): must not render [object Object]`);
   assert(
-    html.includes('Founder-reported legacy snapshot'),
-    `B-6 UI (${seed.id}): must show at least one Founder-reported legacy snapshot`
+    html.includes('What the founder told us') && html.includes('Founder-reported'),
+    `B-6 UI (${seed.id}): must mark what comes only from the founder`
   );
+  const positions = PAGE_ORDER.map((id) => html.indexOf(`id="${id}"`));
+  assert(
+    positions.every((pos, i) => pos !== -1 && (i === 0 || pos > positions[i - 1])),
+    `Order UI (${seed.id}): the page must follow the agreed order`
+  );
+  const beforeRisks = html.slice(0, html.indexOf('id="sec-risks"'));
+  assert(
+    (beforeRisks.match(/<details/g) ?? []).length === (beforeRisks.match(/<\/details>/g) ?? []).length &&
+      !sliceSection(html, 'sec-risks').includes('<details'),
+    `Risks UI (${seed.id}): risks must never be folded away`
+  );
+  assert(
+    sliceSection(html, 'sec-risks').includes('you could lose some or all of'),
+    `Risks UI (${seed.id}): the loss warning must always be shown`
+  );
+  assert(!html.includes('Not yet provided by the founder'), `Short page (${seed.id}): empty parts belong in the list, not in boxes`);
+  const words = unescapeHtml(html).replace(/<[^>]*>/g, ' ').match(INTERNAL_WORDING);
+  assert(!words, `Wording UI (${seed.id}): internal wording "${words?.[0]}" shown to investors`);
   assert(!/%\s*Match/i.test(html), `B-6 UI (${seed.id}): must not show % Match`);
 
   for (const entry of LEGACY_FIELD_MAP) {
@@ -403,9 +433,9 @@ for (const seed of ALL_SEED_VENTURES) {
   ]) {
     assert(!plain.includes(leak), `T2B-07 UI: confidentiality leak "${leak}" rendered in HTML`);
   }
-  const spendPlain = unescapeHtml(sliceSection(html, 'sec-spend', 'sec-ticket'));
+  const spendPlain = unescapeHtml(sliceSection(html, 'sec-spend'));
   assert(
-    spendPlain.includes('Founder note (legacy):') &&
+    spendPlain.includes('Founder note:') &&
       spendPlain.includes('Contingency reserve held in escrow'),
     'T2B-06 UI: renders residual Founder note (legacy) inside #sec-spend'
   );
@@ -506,7 +536,7 @@ for (const seed of ALL_SEED_VENTURES) {
   assert(partialS3.includes('₹90 Lakh'), 'R3-1 UI: partial S3 shows ₹90 Lakh revenue');
   assert(partialS3.includes('₹18 Lakh'), 'R3-1 UI: partial S3 shows ₹18 Lakh EBITDA');
   assert(partialS3.includes('₹12 Lakh'), 'R3-1 UI: partial S3 shows available balance-sheet cash');
-  assert(partialS3.includes('Disclosed post-consent'), 'R3-1 UI: partial S3 shows locked Disclosed post-consent cells');
+  assert(partialS3.includes('Shared after approval'), 'R3-1 UI: partial S3 shows locked Shared after approval cells');
   assert(
     partialS3.includes('Detailed financial statements and balance-sheet disclosures unlock after connection approval.'),
     'R3-1 UI: partial S3 shows unlock note under table'
@@ -545,7 +575,7 @@ for (const seed of ALL_SEED_VENTURES) {
     )
   );
   assert(availableS3.includes('₹90 Lakh') && availableS3.includes('₹11 Lakh'), 'R3-1 UI: all-provided S3 renders all figures');
-  assert(!availableS3.includes('Disclosed post-consent'), 'R3-1 UI: all-provided S3 has no locked cells');
+  assert(!availableS3.includes('Shared after approval'), 'R3-1 UI: all-provided S3 has no locked cells');
 
   const r3AllRedacted = makeFixtureVenture({
     id: 'ven-ui-r3-1-all-redacted',
@@ -580,7 +610,7 @@ for (const seed of ALL_SEED_VENTURES) {
     )
   );
   assert(!redactedS3.includes('₹'), 'R3-1 UI: all-redacted S3 contains zero ₹ values');
-  assert(redactedS3.includes('Disclosed post-consent'), 'R3-1 UI: all-redacted S3 renders locked table cells');
+  assert(redactedS3.includes('Shared after approval'), 'R3-1 UI: all-redacted S3 renders locked table cells');
 }
 
 // 12. R3-2 & R3-3 UI: Section 14 founder_evidence.claims[] outside <details> + entity_metadata visibility & redaction
@@ -647,26 +677,26 @@ for (const seed of ALL_SEED_VENTURES) {
   const s14Plain = unescapeHtml(s14Html);
   const s14OutsideDetails = unescapeHtml(s14Html.replace(/<details[\s\S]*?<\/details>/g, ''));
 
-  assert(s14OutsideDetails.includes('Founder-submitted evidence'), 'R3-2 UI: Founder-submitted evidence heading visible outside <details>');
+  assert(s14OutsideDetails.includes('Papers from the founder'), 'R3-2 UI: Papers from the founder heading visible outside <details>');
   assert(s14OutsideDetails.includes('Audited FY24 Revenue Certificate'), 'R3-2 UI: authorized claim label outside <details>');
   assert(s14OutsideDetails.includes('CA Certificate #441'), 'R3-2 UI: authorized claim source outside <details>');
   assert(s14OutsideDetails.includes('REF-CA-441'), 'R3-2 UI: authorized claim ref outside <details>');
-  assert(s14OutsideDetails.includes('Confidential Evidence Claim (Disclosed Post-Consent)'), 'R3-2 UI: redacted stub label rendered');
+  assert(s14OutsideDetails.includes('Confidential Evidence Claim'), 'R3-2 UI: redacted stub label rendered');
   assert(s14OutsideDetails.includes('Unlocks post consent.'), 'R3-2 UI: redacted stub note rendered');
   assert(!s14Plain.includes('UI_REDACTED_CLAIM_SOURCE') && !s14Plain.includes('UI_REDACTED_CLAIM_REF'), 'R3-2 UI: redacted stub never shows source/ref');
   assert(!s14Plain.includes('UI_SECRET_REVIEWER_NOTE'), 'R3-2 UI: nested reviewer_notes never rendered');
 
-  const claimsBlockStart = s14Html.indexOf('Founder-submitted evidence');
-  const entityBlockStart = s14Html.indexOf('Entity details');
+  const claimsBlockStart = s14Html.indexOf('Papers from the founder');
+  const entityBlockStart = s14Html.indexOf('Company registration');
   assert(claimsBlockStart !== -1 && entityBlockStart !== -1, 'R3-2/R3-3 UI: both blocks present in Section 14');
   const claimsBlockHtml = s14Html.slice(claimsBlockStart, entityBlockStart);
   assert(!claimsBlockHtml.includes('nv-status-pill verified'), 'R3-2 UI: founder claim status=VERIFIED never gets verified tone class');
   assert(claimsBlockHtml.includes('Founder-reported'), 'R3-2 UI: founder claims carry Founder-reported badge');
 
-  assert(s14OutsideDetails.includes('U12345KA2020PTC000000'), 'R3-3 UI: CIN shown in Entity details');
-  assert(s14OutsideDetails.includes('29ABCDE1234F1Z5'), 'R3-3 UI: GSTIN shown in Entity details');
+  assert(s14OutsideDetails.includes('U12345KA2020PTC000000'), 'R3-3 UI: CIN shown in Company registration');
+  assert(s14OutsideDetails.includes('29ABCDE1234F1Z5'), 'R3-3 UI: GSTIN shown in Company registration');
 
-  // Empty claims -> no list, and redacted CIN/GSTIN -> Disclosed post-consent with zero CIN pattern
+  // Empty claims -> no list, and redacted CIN/GSTIN -> Shared after approval with zero CIN pattern
   const r3RedactedEntityHtml = renderToStaticMarkup(
     <UniversalVenturePDP
       venture={makeFixtureVenture({
@@ -692,8 +722,8 @@ for (const seed of ALL_SEED_VENTURES) {
     />
   );
   const redactedEntityPlain = unescapeHtml(sliceSectionByNumber(r3RedactedEntityHtml, 14));
-  assert(!redactedEntityPlain.includes('Founder-submitted evidence'), 'R3-2 UI: no claims -> no list rendered');
-  assert(redactedEntityPlain.includes('Entity details') && redactedEntityPlain.includes('Disclosed post-consent'), 'R3-3 UI: redacted CIN/GSTIN shows Disclosed post-consent');
+  assert(!redactedEntityPlain.includes('Papers from the founder'), 'R3-2 UI: no claims -> no list rendered');
+  assert(redactedEntityPlain.includes('Company registration') && redactedEntityPlain.includes('Shared after approval'), 'R3-3 UI: redacted CIN/GSTIN shows Shared after approval');
   assert(!/[UL]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}/.test(unescapeHtml(r3RedactedEntityHtml)), 'R3-3 UI: no CIN pattern anywhere in page HTML when redacted');
 }
 
@@ -774,7 +804,7 @@ for (const seed of ALL_SEED_VENTURES) {
   const r4S3 = unescapeHtml(sliceSectionByNumber(r4Html, 3));
   assert(r4S3.includes('₹90 Lakh'), 'R4-1 UI: S3 shows authorized ₹90 Lakh revenue');
   assert(r4S3.includes('Restricted by Reviewer'), 'R4-1 UI: S3 shows Restricted by Reviewer for reviewer-restricted cell & metric');
-  assert(!r4S3.includes('Disclosed post-consent'), 'R4-1 UI: S3 never shows Disclosed post-consent when all locked items are reviewer-restricted');
+  assert(!r4S3.includes('Shared after approval'), 'R4-1 UI: S3 never shows Shared after approval when all locked items are reviewer-restricted');
   assert(
     r4S3.includes('Some figures are restricted by the platform reviewer.'),
     'R4-1 UI: S3 shows reviewer-restricted table note when no locked item is POST_CONSENT'
@@ -784,7 +814,7 @@ for (const seed of ALL_SEED_VENTURES) {
     'R4-1 UI: S3 omits consent unlock note when no locked item is POST_CONSENT'
   );
 
-  // Period redacted at POST_CONSENT -> Disclosed post-consent (unchanged) + unlock note
+  // Period redacted at POST_CONSENT -> Shared after approval (unchanged) + unlock note
   const r4PostVenture = makeFixtureVenture({
     id: 'ven-ui-r4-1-post',
     custom_answers: { schema_version: '2.0' },
@@ -820,22 +850,22 @@ for (const seed of ALL_SEED_VENTURES) {
       3
     )
   );
-  assert(r4PostS3.includes('Disclosed post-consent'), 'R4-1 UI: POST_CONSENT period cell shows Disclosed post-consent');
+  assert(r4PostS3.includes('Shared after approval'), 'R4-1 UI: POST_CONSENT period cell shows Shared after approval');
   assert(
     r4PostS3.includes('Detailed financial statements and balance-sheet disclosures unlock after connection approval.'),
     'R4-1 UI: POST_CONSENT period shows unlock note'
   );
 
-  // S14 claim stubs: RESTRICTED_REVIEWER -> Restricted by Reviewer; POST_CONSENT -> Disclosed post-consent
+  // S14 claim stubs: RESTRICTED_REVIEWER -> Restricted by Reviewer; POST_CONSENT -> Shared after approval
   const r4S14 = unescapeHtml(sliceSectionByNumber(r4Html, 14));
   const revClaimIdx = r4S14.indexOf('Restricted Reviewer Evidence Claim');
-  const postClaimIdx = r4S14.indexOf('Confidential Evidence Claim (Disclosed Post-Consent)');
+  const postClaimIdx = r4S14.indexOf('Confidential Evidence Claim');
   assert(revClaimIdx !== -1 && postClaimIdx !== -1, 'R4-1 UI: both claim stubs present in S14');
   const revClaimChunk = r4S14.slice(revClaimIdx, postClaimIdx);
   const postClaimChunk = r4S14.slice(postClaimIdx, postClaimIdx + 300);
   assert(revClaimChunk.includes('Restricted by Reviewer'), 'R4-1 UI: reviewer claim stub shows Restricted by Reviewer');
-  assert(!revClaimChunk.includes('Disclosed post-consent'), 'R4-1 UI: reviewer claim stub never shows Disclosed post-consent');
-  assert(postClaimChunk.includes('Disclosed post-consent'), 'R4-1 UI: POST_CONSENT claim stub shows Disclosed post-consent');
+  assert(!revClaimChunk.includes('Shared after approval'), 'R4-1 UI: reviewer claim stub never shows Shared after approval');
+  assert(postClaimChunk.includes('Shared after approval'), 'R4-1 UI: POST_CONSENT claim stub shows Shared after approval');
 }
 
 // Founder identity: hidden when the flag is false AND when it is missing from the reply
@@ -849,6 +879,84 @@ for (const flag of [false, undefined] as const) {
   const html = renderToStaticMarkup(<UniversalVenturePDP venture={v} currentUser={null} {...noopHandlers} />);
   assert(!html.includes('Leaky'), `Identity UI: founder must stay hidden when the flag is ${String(flag)}`);
   assert(html.includes('shared once your connection is approved'), 'Identity UI: hidden founder is explained');
+}
+
+
+// Warnings that live in the folded parts are repeated next to the risks, so nobody has to open anything to see them
+{
+  const html = renderToStaticMarkup(
+    <UniversalVenturePDP
+      venture={makeFixtureVenture({
+        id: 'ven-ui-warnings',
+        custom_answers: { schema_version: '2.0' },
+        operating_track_record: { schema_version: '2.0' },
+        growth_plan: { schema_version: '2.0' },
+        continuity_plan: { schema_version: '2.0' },
+        arrangement_details: {
+          returns: {
+            repayment_conflict_note: 'WARN_CONFLICT order is disputed',
+            downside_assumptions: 'WARN_DOWNSIDE sales may halve',
+          },
+        },
+      })}
+      currentUser={null}
+      {...noopHandlers}
+    />
+  );
+  const risks = sliceSection(html, 'sec-risks');
+  assert(risks.includes('WARN_CONFLICT'), 'Risks UI: a payout conflict is shown next to the risks');
+  assert(risks.includes('WARN_DOWNSIDE'), 'Risks UI: the bad-case note is shown next to the risks');
+}
+
+// Poorvisha's review of the single venture page
+{
+  const page = (capital: object, returns: object) =>
+    renderToStaticMarkup(
+      <UniversalVenturePDP
+        venture={makeFixtureVenture({
+          id: 'ven-ui-review',
+          custom_answers: { schema_version: '2.0' },
+          operating_track_record: { schema_version: '2.0' },
+          growth_plan: { schema_version: '2.0' },
+          continuity_plan: { schema_version: '2.0' },
+          arrangement_details: { capital_and_valuation: capital, returns },
+        })}
+        currentUser={null}
+        {...noopHandlers}
+      />
+    );
+  const given = (value: number) => ({ status: 'PROVIDED', value });
+  const both = page({ funding_mix: { cash_received_inr: given(1500000), signed_commitments_inr: given(2000000) } }, {});
+  const round = sliceSection(both, 'sec-funding');
+  assert(/Money received<.*?₹15 Lakh.*?Signed promises, not received yet<.*?₹20 Lakh/s.test(round), 'Money UI: received and promised stand apart');
+  assert(!both.includes('₹35 Lakh'), 'Money UI: money received and promises are never added up');
+  const one = page({ funding_mix: { cash_received_inr: given(1500000) } }, {});
+  assert(one.includes('₹15 Lakh') && !one.includes('Signed promises, not received yet<'), 'Money UI: an unknown part gets no amount');
+  const state = (state: 'available' | 'missing', displayText: string) => ({ state, displayText }) as Parameters<typeof receivedAndPromised>[0]['cashReceived'];
+  assert(
+    receivedAndPromised({ cashReceived: state('available', '₹15 Lakh'), signedCommitments: state('missing', '') }) ===
+      'Received: ₹15 Lakh. Signed promises, not received yet: not stated yet.',
+    'Money UI: the brief says which part is unknown'
+  );
+  const total = page({ capital_secured_inr: given(3500000) }, {});
+  assert(total.includes('Secured, as stated by the founder') && total.includes('has not said how much of this has been received'), 'Money UI: a single total says it is not split');
+  assert(![both, one, total].some((html) => html.includes('Raised so far')), 'Money UI: no mixed "Raised so far" figure');
+
+  const locked = { has_obligations: true, redacted: true, amount_inr: { status: 'REDACTED_PRE_CONSENT', value: null }, note: 'Disclosed post-consent.' };
+  const mixed = sliceSection(page({}, { payout_definitions: { priority_order: 'RULE_ORDER' }, additional_capital_obligations: locked }), 'sec-money');
+  assert(mixed.includes('RULE_ORDER') && mixed.includes('Shared after your connection is approved'), 'Payout UI: the locked extra-money answer does not hide the payout order');
+  const onlyLocked = sliceSection(page({}, { additional_capital_obligations: locked }), 'sec-money');
+  assert(!onlyLocked.includes('Payout rules') && !onlyLocked.includes('Asked for more later?'), 'Payout UI: a locked answer alone stays locked');
+
+  const alone: Array<[string, object, string]> = [
+    ['deductions', { payout_definitions: { permitted_deductions: 'RULE_COSTS' } }, 'RULE_COSTS'],
+    ['full recovery', { payout_timeline: { full_recovery_expected: 'RULE_YEAR_5' } }, 'RULE_YEAR_5'],
+    ['exit-dependent', { payout_timeline: { is_exit_dependent: true } }, 'Only paid if the business is sold'],
+    ['not exit-dependent', { payout_timeline: { is_exit_dependent: false } }, 'Only paid if the business is sold'],
+  ];
+  for (const [name, returns, text] of alone) {
+    assert(sliceSection(page({}, returns), 'sec-money').includes(text), `Payout UI: ${name} alone is enough to show the payout part`);
+  }
 }
 
 console.log('verifyUniversalUI: ALL UI CHECKS PASSED');

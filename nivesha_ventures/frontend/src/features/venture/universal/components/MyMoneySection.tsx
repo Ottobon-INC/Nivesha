@@ -3,9 +3,10 @@ import { formatINR } from '../../../../shared/formatters';
 import type { MyMoneySimulationOutput, UniversalSectionEnvelope } from '../universalTypes';
 import { getSelectableParticipationOptions } from '../universalSelection';
 import { ProvenanceBadge, SectionStatusCard } from './SectionPrimitives';
+import { FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
 
 export const MANDATORY_SIMULATION_DISCLAIMER =
-  'Illustrative simulation from founder-declared terms — indicative and non-binding. Not an offer, commitment or guaranteed return. Actual terms are agreed offline.';
+  'Illustration based on the founder’s stated terms. It is not an offer, a commitment or a guaranteed return. The final terms are in the signed agreement.';
 
 interface MyMoneySectionProps {
   section: UniversalSectionEnvelope<MyMoneySimulationOutput>;
@@ -14,6 +15,10 @@ interface MyMoneySectionProps {
   onSelectUnits: (units: number) => void;
   onSelectAmountINR: (amountINR: number) => void;
 }
+
+/** The founder's own summary of the offer reads best at the top of the list. */
+const offerFirst = (items: Array<{ label: string; value: string }>) =>
+  [...items].sort((a, b) => Number(/proposal summary/i.test(b.label)) - Number(/proposal summary/i.test(a.label)));
 
 export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
   section,
@@ -36,6 +41,12 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
         ? bounds.selectedINR
         : null;
 
+  // The amount already shows on the slider, and a note reads better as a sentence than as a figure
+  const note = data.summaryLines.find((line) => line.label === 'Schedule Note');
+  const figures = data.summaryLines.filter(
+    (line) => line !== note && !(data.mode === 'INR_AMOUNT' && data.calculationEnabled && line.label === 'Selected Principal')
+  );
+
   const participationOptions = getSelectableParticipationOptions(bounds, data.calculationEnabled);
   const unitPresets = participationOptions.filter((opt) => opt.kind === 'UNIT' && opt.units !== null);
 
@@ -44,22 +55,20 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
       <div className="nv-univ-wrap">
         <div className="nv-univ-section-head">
           <div>
-            <span className="nv-dark-kicker">Interactive Participation (&ldquo;My Money&rdquo;)</span>
+            <span className="nv-dark-kicker">Your amount</span>
             <h2 className="nv-story-h2" style={{ color: '#ffffff' }}>
               {data.calculationEnabled
-                ? 'Simulate Your Participation Terms'
-                : 'Declared Participation Structure & Status'}
+                ? 'Try an amount'
+                : 'What the founder is offering'}
             </h2>
             <p style={{ fontSize: '13.5px', color: '#cbd5e1', marginTop: '4px', maxWidth: '680px' }}>
               {data.calculationEnabled
-                ? 'Changing your amount synchronises across the sticky navigation, Follow Your Money, Returns, and your Connect enquiry.'
-                : 'Simulation calculations stay disabled until all contractual inputs required by this arrangement are confirmed.'}
+                ? 'Move the slider to see what the founder\'s terms mean for your amount.'
+                : 'You can try amounts here once the founder confirms all the terms.'}
             </p>
           </div>
           <div className="nv-univ-head-badges">
-            {status === 'partial' && <span className="nv-status-pill partial">Some information pending</span>}
-            {status === 'missing' && <span className="nv-status-pill neutral">Not yet provided</span>}
-            {status === 'restricted' && <span className="nv-status-pill neutral">Disclosed post-consent</span>}
+            {status === 'restricted' && <span className="nv-status-pill neutral">Shared after approval</span>}
             {provenance.kind !== 'MISSING' && provenance.kind !== 'RESTRICTED' && (
               <ProvenanceBadge spec={provenance} dark />
             )}
@@ -73,29 +82,11 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
             note={data.disabledReason || 'Participation terms unlock after connection approval.'}
           />
         ) : !data.calculationEnabled ? (
-          <div className="nv-univ-disabled-box" role="status">
-            <div className="nv-univ-disabled-reason">
-              {data.disabledReason || 'Terms pending founder disclosure'}
+          data.mismatchFlag && (
+            <div className="nv-univ-disabled-box" role="status">
+              {data.mismatchFlag}
             </div>
-            <div style={{ fontSize: '13px', color: '#cbd5e1' }}>
-              Interactive return/allocation calculations are paused for this venture so no unconfirmed estimates are presented.
-            </div>
-            {data.mismatchFlag && (
-              <div
-                style={{
-                  marginTop: '10px',
-                  padding: '9px 12px',
-                  borderRadius: '10px',
-                  background: 'rgba(220, 38, 38, 0.18)',
-                  border: '1px solid rgba(252, 165, 165, 0.45)',
-                  color: '#fecaca',
-                  fontSize: '12.5px',
-                }}
-              >
-                {data.mismatchFlag}
-              </div>
-            )}
-          </div>
+          )
         ) : (
           <div style={{ marginTop: '14px' }}>
             {data.mode === 'UNITS' && unitPresets.length > 0 && (
@@ -137,7 +128,7 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                   <span style={{ fontSize: '12px', color: '#cbd5e1', fontWeight: 600 }}>
-                    Selected Participation Amount
+                    Your amount
                   </span>
                   <strong style={{ fontSize: '18px', color: '#ffffff' }}>{formatINR(currentINR)}</strong>
                 </div>
@@ -160,21 +151,25 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
           </div>
         )}
 
-        {data.summaryLines.length > 0 && (
+        {figures.length > 0 && (
           <div className="nv-univ-summary-grid">
-            {data.summaryLines.map((line) => (
+            {figures.map((line) => (
               <div key={line.label} className="nv-univ-summary-cell">
-                <span className="nv-tk-out-lbl">{line.label}</span>
+                <span className="nv-tk-out-lbl">{plainLabel(line.label)}</span>
                 <span className="nv-tk-out-val" style={{ fontSize: '15px', marginTop: '4px' }}>
                   {line.value}
                 </span>
-                <div style={{ marginTop: '6px' }}>
-                  <ProvenanceBadge spec={line.provenance} dark />
-                </div>
+                {line.provenance.kind !== provenance.kind && line.provenance.kind !== 'MISSING' && (
+                  <div style={{ marginTop: '6px' }}>
+                    <ProvenanceBadge spec={line.provenance} dark />
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
+
+        {note && <p style={{ margin: '12px 0 0', fontSize: '13px', color: '#cbd5e1' }}>{note.value}</p>}
 
         {data.tranches && data.tranches.length > 0 && (
           <div className="nv-univ-summary-grid">
@@ -198,7 +193,7 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
             <table className="nv-univ-table" style={{ background: 'rgba(255,255,255,0.04)', color: '#f8fafc' }}>
               <thead>
                 <tr>
-                  <th style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}>Schedule Period</th>
+                  <th style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}>Period</th>
                   <th style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}>Principal</th>
                   <th style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}>Interest</th>
                   <th style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}>Total</th>
@@ -221,7 +216,7 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
         {data.investorBenefits.length > 0 && (
           <div style={{ marginTop: '18px' }}>
             <div className="nv-tk-out-lbl" style={{ marginBottom: '8px' }}>
-              Non-Cash Participation Benefits / Tiers (Founder-reported)
+              Extra benefits by amount
             </div>
             <div className="nv-univ-benefits-row">
               {data.investorBenefits.map((b, idx) => (
@@ -259,25 +254,13 @@ export const MyMoneySection: React.FC<MyMoneySectionProps> = ({
                 marginBottom: '10px',
               }}
             >
-              <strong style={{ fontSize: '14px', color: '#ffffff' }}>{data.legacySnapshot.label}</strong>
-              <span className="nv-status-pill neutral">Unstructured Terms</span>
+              <strong style={{ fontSize: '14px', color: '#ffffff' }}>{FOUNDER_TOLD_US}</strong>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {data.legacySnapshot.items.map((it) => (
-                <div
-                  key={it.label}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: '12px',
-                    flexWrap: 'wrap',
-                    fontSize: '12.5px',
-                    borderTop: '1px solid rgba(255, 255, 255, 0.08)',
-                    paddingTop: '6px',
-                  }}
-                >
-                  <span style={{ color: '#94a3b8' }}>{it.label}</span>
-                  <span style={{ color: '#f8fafc', fontWeight: 500, textAlign: 'right' }}>{it.value}</span>
+            <div>
+              {offerFirst(data.legacySnapshot.items).map((it) => (
+                <div key={it.label} className="nv-offer-row">
+                  <span>{plainLabel(it.label)}</span>
+                  <span>{it.value}</span>
                 </div>
               ))}
             </div>

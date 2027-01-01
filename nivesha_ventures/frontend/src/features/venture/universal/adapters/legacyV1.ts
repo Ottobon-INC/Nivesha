@@ -380,11 +380,11 @@ export function evaluateLegacyV1Arrangement(
 
   const instrument = formatLegacyMappedValue('TEXT', arr.instrument);
   if (instrument) {
-    summaryLines.push({ label: 'Reported Arrangement Type', value: instrument, provenance: declaredProv });
+    summaryLines.push({ label: 'Type of deal', value: instrument, provenance: declaredProv });
   }
   const returnProfile = formatLegacyMappedValue('TEXT', arr.expected_return_profile);
   if (returnProfile) {
-    summaryLines.push({ label: 'Founder-reported legacy snapshot', value: returnProfile, provenance: declaredProv });
+    summaryLines.push({ label: 'What the founder offers', value: returnProfile, provenance: declaredProv });
   }
   const tenure = formatLegacyMappedValue('TEXT', arr.tenure);
   if (tenure) {

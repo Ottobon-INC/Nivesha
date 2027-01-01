@@ -1,39 +1,31 @@
 import React from 'react';
 import type {
   BusinessReadinessData,
-  GalleryMediaItem,
   UniversalSectionEnvelope,
 } from '../universalTypes';
 import { SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
 
 interface BusinessReadinessSectionProps {
   section: UniversalSectionEnvelope<BusinessReadinessData>;
-  gallery: GalleryMediaItem[];
 }
 
 export const BusinessReadinessSection: React.FC<BusinessReadinessSectionProps> = ({
   section,
-  gallery,
 }) => {
   if (section.status === 'not_applicable') return null;
 
   const { data, status, provenance } = section;
-  const visibleGallery = gallery.slice(0, 6);
 
   return (
     <section id="sec-readiness" className="nv-story-band nv-band-white">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Business Readiness & Approvals"
-          title={
-            data.usesGeneralDiligenceFallback
-              ? 'General Diligence Checks (Detailed Sector Checklist Pending)'
-              : `${data.sectorKey} Operational Milestones & Regulatory Approvals`
-          }
-          subtitle="Readiness reflects founder-declared operational steps and permits, distinct from reviewer verification."
+          kicker="Readiness"
+          title="Permits and steps so far"
+          subtitle="Reported by the founder. This is separate from our team's checks."
           status={status}
           provenance={provenance}
-          rightSlot={<span className="nv-status-pill neutral">No Aggregate Trust Score</span>}
         />
 
         {status === 'restricted' ? (
@@ -41,7 +33,7 @@ export const BusinessReadinessSection: React.FC<BusinessReadinessSectionProps> =
         ) : status === 'missing' ? (
           <SectionStatusCard status="missing" />
         ) : (
-          <div className="nv-readiness-layout">
+          <div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {data.readinessItems.length > 0 ? (
                 <div className="nv-ms-rail" role="list" aria-label="Operational readiness milestones">
@@ -70,17 +62,7 @@ export const BusinessReadinessSection: React.FC<BusinessReadinessSectionProps> =
                     );
                   })}
                 </div>
-              ) : (
-                <div className="nv-univ-card mist">
-                  <div className="nv-univ-card-title">
-                    <span>General Diligence Checks (Detailed Sector Checklist Pending)</span>
-                    <span className="nv-status-pill partial">Sector Checklist Pending</span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted)' }}>
-                    Structured sector milestones for {data.sectorKey} have not been itemized yet; see Section 14 for reviewer document checks and open gaps.
-                  </p>
-                </div>
-              )}
+              ) : null}
 
               {data.pendingRegulatoryApprovals.length > 0 && (
                 <div className="nv-univ-card mist">
@@ -104,40 +86,18 @@ export const BusinessReadinessSection: React.FC<BusinessReadinessSectionProps> =
               {data.legacySnapshot && (
                 <div className="nv-univ-card mist">
                   <div className="nv-univ-card-title">
-                    <span>{data.legacySnapshot.label}</span>
-                    <span className="nv-status-pill neutral">Unstructured Summary</span>
+                    <span>{FOUNDER_TOLD_US}</span>
                   </div>
                   <div className="nv-univ-kv-list">
                     {data.legacySnapshot.items.map((it) => (
                       <div key={it.label} className="nv-univ-kv-row">
-                        <span className="nv-univ-kv-label">{it.label}</span>
+                        <span className="nv-univ-kv-label">{plainLabel(it.label)}</span>
                         <span className="nv-univ-kv-val" style={{ fontWeight: 500, textAlign: 'right' }}>
                           {it.value}
                         </span>
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
-            </div>
-
-            <div className="nv-assets-panel">
-              <div style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-subtle)', marginBottom: '8px' }}>
-                {visibleGallery.length > 0
-                  ? `Uploaded Visual Assets (${visibleGallery.length} of max 6)`
-                  : 'Visual Assets Status'}
-              </div>
-              {visibleGallery.length > 0 ? (
-                <div className="nv-assets-strip">
-                  {visibleGallery.map((item, idx) => (
-                    <div key={item.url + idx} className="nv-asset-thumb">
-                      <img src={item.url} alt={item.caption || `Venture asset ${idx + 1}`} />
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
-                  No visual assets uploaded on file yet.
                 </div>
               )}
             </div>

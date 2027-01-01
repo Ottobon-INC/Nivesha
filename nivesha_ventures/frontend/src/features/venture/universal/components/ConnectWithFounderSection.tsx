@@ -52,7 +52,7 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
   const [manualNote, setManualNote] = useState('');
   const [editedManually, setEditedManually] = useState(false);
 
-  const { data, status, provenance } = section;
+  const { data, status } = section;
   const { bounds } = myMoney;
 
   const promptItems = useMemo(() => {
@@ -69,8 +69,8 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
     if (diligenceQuestions.length > 0) {
       return diligenceQuestions.map((q, idx) => ({
         id: `ddq-${idx}`,
-        short: `Diligence Q${idx + 1}`,
-        sub: 'Platform diligence prompt',
+        short: `Suggested question ${idx + 1}`,
+        sub: 'From our team',
         question: q,
         founderResponse: null,
         status: 'PENDING_FOUNDER',
@@ -137,15 +137,14 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
     <section id="sec-act" className="nv-story-band nv-band-mist">
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Connect with Founder & Clarifications"
-          title={`Clarify Open Terms With ${founderName}`}
+          kicker="Ask a question"
+          title={`Ask ${founderName}`}
           subtitle={
             activeSelectionLabel
-              ? `Your enquiry includes your selected exploration amount (${activeSelectionLabel}). Sending a question does not commit funds.`
-              : 'Review open clarifications or send an enquiry directly to the founder without committing funds.'
+              ? `Your question mentions the amount you selected (${activeSelectionLabel}). Asking does not commit you to anything.`
+              : 'Asking a question does not commit you to anything.'
           }
           status={status}
-          provenance={provenance}
         />
 
         <div className="nv-action-split">
@@ -170,7 +169,7 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
 
             {activePrompt && (
               <div className="nv-z4-selected-q" style={{ marginTop: '10px' }}>
-                <span>Focused Question:</span> {activePrompt.question}
+                <span>Question:</span> {activePrompt.question}
               </div>
             )}
 
@@ -198,7 +197,7 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
           <div id="nv-univ-enquiry-panel" className="nv-composer-card" style={{ background: '#ffffff' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
               <strong style={{ fontSize: '14.5px', color: 'var(--text-main)' }}>
-                Direct Enquiry to {founderName}
+                Your question
               </strong>
               <span style={{ fontSize: '11.5px', color: 'var(--text-subtle)' }}>
                 {isPreviewMode ? 'Disabled in Preview Mode' : 'No funds committed'}
@@ -250,7 +249,7 @@ export const ConnectWithFounderSection: React.FC<ConnectWithFounderSectionProps>
                 <span>
                   {data.canMessageDirectly
                     ? 'Send Question & Open Chat →'
-                    : 'Send Clarification Question →'}
+                    : 'Send Question →'}
                 </span>
               </button>
 

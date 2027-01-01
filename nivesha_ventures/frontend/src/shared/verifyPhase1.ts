@@ -81,7 +81,7 @@ async function runTests() {
   assert(founderClaim.tone === 'neutral', 'founder claim neutral tone');
 
   const gatedClaim = getFounderClaimBadge({ redacted: true, submissionStatus: 'REDACTED_PRE_CONSENT' });
-  assert(gatedClaim.label === 'Post-consent gated', 'redacted founder claim gated label');
+  assert(gatedClaim.label === 'After approval', 'redacted founder claim gated label');
 
   // 2. api.ts error separation + offline demo gating + logout reset
   const memoryStorage = createMemoryStorage();

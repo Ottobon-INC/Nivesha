@@ -29,7 +29,8 @@ interface SectionHeaderProps {
   title: string;
   subtitle?: string;
   status: SectionStatus;
-  provenance: ProvenanceBadgeSpec;
+  /** Left out where the part is not something the founder reported. */
+  provenance?: ProvenanceBadgeSpec;
   dark?: boolean;
   rightSlot?: React.ReactNode;
 }
@@ -43,17 +44,11 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
   dark = false,
   rightSlot,
 }) => {
-  const statusPill =
-    status === 'partial'
-      ? { tone: 'partial', label: 'Some information pending' }
-      : status === 'missing'
-        ? { tone: 'neutral', label: 'Not yet provided' }
-        : status === 'restricted'
-          ? { tone: 'neutral', label: 'Disclosed post-consent' }
-          : null;
+  // What is missing is listed once, next to the risks, so only a locked part is marked here
+  const isLocked = status === 'restricted';
 
   const showProvenanceBadge =
-    provenance.kind !== 'MISSING' && provenance.kind !== 'RESTRICTED';
+    provenance && provenance.kind !== 'MISSING' && provenance.kind !== 'RESTRICTED';
 
   return (
     <div className="nv-univ-section-head">
@@ -70,9 +65,7 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
       </div>
 
       <div className="nv-univ-head-badges">
-        {statusPill && (
-          <span className={`nv-status-pill ${statusPill.tone}`}>{statusPill.label}</span>
-        )}
+        {isLocked && <span className="nv-status-pill neutral">Shared after approval</span>}
         {showProvenanceBadge && <ProvenanceBadge spec={provenance} dark={dark} />}
         {rightSlot}
       </div>
@@ -100,7 +93,7 @@ export const SectionStatusCard: React.FC<SectionStatusCardProps> = ({
             {note || 'Available after mutual consent and platform reviewer approval.'}
           </div>
         </div>
-        <span className="nv-status-pill partial">Post-Consent Gated</span>
+        <span className="nv-status-pill partial">After approval</span>
       </div>
     );
   }

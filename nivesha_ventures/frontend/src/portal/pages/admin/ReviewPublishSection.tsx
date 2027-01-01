@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SharedApprovedVentureView } from '../../components/SharedApprovedVentureView';
-import { MainVenturePdpWrapper } from '../../main_pdp/MainVenturePdpWrapper';
+import { PortalVenturePage } from '../../components/PortalVenturePage';
 import {
   decideAdminCorrectionRequestApi,
   fetchAdminCorrectionRequestsApi,
@@ -577,10 +576,10 @@ export function ReviewPublishSection({
           <div className="nv-surface-head">
             <div>
               <h3 className="nv-section-title" style={{ margin: 0 }}>
-                Canonical Publication Previews
+                Venture Page Preview
               </h3>
               <span className="nv-muted">
-                Rendered directly from backend <code>/api/ventures/{selectedVenture.id}/preview</code>
+                What each person sees on the venture page
               </span>
             </div>
             <div className="nv-mode-switch" role="group" aria-label="Publication preview mode">
@@ -596,14 +595,14 @@ export function ReviewPublishSection({
                 className={`nv-mode-btn ${previewMode === 'INVESTOR_PRE_CONSENT' ? 'is-active' : ''}`}
                 onClick={() => setPreviewMode('INVESTOR_PRE_CONSENT')}
               >
-                Investor Pre-Consent
+                Investor, before approval
               </button>
               <button
                 type="button"
                 className={`nv-mode-btn ${previewMode === 'INVESTOR_POST_CONSENT' ? 'is-active' : ''}`}
                 onClick={() => setPreviewMode('INVESTOR_POST_CONSENT')}
               >
-                Investor Post-Consent
+                Investor, after approval
               </button>
               <button
                 type="button"
@@ -611,7 +610,7 @@ export function ReviewPublishSection({
                 style={{ marginLeft: 8 }}
                 onClick={() => setShowFullPdpPreview((v) => !v)}
               >
-                {showFullPdpPreview ? 'Show Commercial Tabs' : 'Preview Venture PDP'}
+                {showFullPdpPreview ? 'Close Preview' : 'Open Preview'}
               </button>
             </div>
           </div>
@@ -621,18 +620,17 @@ export function ReviewPublishSection({
           ) : loadingPreview || !previewDetail ? (
             <p className="nv-muted">Loading canonical preview...</p>
           ) : showFullPdpPreview ? (
-            <MainVenturePdpWrapper
+            <PortalVenturePage
               venture={previewDetail}
-              currentUser={null}
-              isIdentityAuthorized={previewMode !== 'INVESTOR_PRE_CONSENT'}
+              viewer={null}
+              previewAudience={previewMode}
+              backLabel="Close Preview"
               onBack={() => setShowFullPdpPreview(false)}
             />
           ) : (
-            <SharedApprovedVentureView
-              venture={previewDetail}
-              isAuthorized={previewMode !== 'INVESTOR_PRE_CONSENT'}
-              isPreviewMode={true}
-            />
+            <p className="nv-muted">
+              Choose a view above, then open the preview to see the venture page exactly as that person sees it.
+            </p>
           )}
         </section>
       )}

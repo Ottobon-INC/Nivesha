@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MainVenturePdpWrapper } from '../../main_pdp/MainVenturePdpWrapper';
+import { PortalVenturePage } from '../../components/PortalVenturePage';
+import type { PortalVentureNotice } from '../../components/PortalVenturePage';
 import {
   fetchApprovedVentureDetail,
   requestVentureConnection,
+  sendInvestorConnectionMessage,
 } from '../../services/investorDashboardApi';
+import { PortalRequestError } from '../../services/session';
 import type {
   Connection,
+  InvestorMandate,
   MatchCase,
   RecommendedVentureMatch,
   User,
@@ -13,7 +17,6 @@ import type {
 } from '../../types/nivesha';
 import { formatINR, humanizeArrangement } from '../../utils/formatters';
 import { EmptyPanel } from '../dashboard/DashboardShared';
-import { ApprovedVentureDetailView } from './ApprovedVentureDetailView';
 import {
   isAuthorizedInvestorConnection,
   selectAuthoritativeRecommendedVentures,
@@ -23,6 +26,7 @@ interface ExploreVenturesSectionProps {
   ventures: VentureDetail[];
   matches: MatchCase[];
   recommendedMatches: RecommendedVentureMatch[];
+  mandate: InvestorMandate | null;
   preferencesNotSet: boolean;
   connections: Connection[];
   currentUser: User | null;
@@ -30,15 +34,17 @@ interface ExploreVenturesSectionProps {
   focusedVentureId?: string | null;
   onSelectVenture: (ventureId: string | null) => void;
   onConnectionCreated: (conn: Connection) => void;
+  /** The server no longer lets this investor open the venture: forget everything loaded about it. */
+  onAccessRefused: (ventureId: string) => void;
   onOpenConversation: (connectionId: string) => void;
+  onOpenMeetings: () => void;
 }
-
-type FocusedViewMode = 'pdp' | 'data';
 
 export function ExploreVenturesSection({
   ventures,
   matches,
   recommendedMatches,
+  mandate,
   preferencesNotSet,
   connections,
   currentUser,
@@ -46,19 +52,23 @@ export function ExploreVenturesSection({
   focusedVentureId,
   onSelectVenture,
   onConnectionCreated,
+  onAccessRefused,
   onOpenConversation,
+  onOpenMeetings,
 }: ExploreVenturesSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [stageFilter, setStageFilter] = useState('ALL');
   const [arrangementFilter, setArrangementFilter] = useState('ALL');
   const [scopeFilter, setScopeFilter] = useState<'ALL' | 'RECOMMENDED'>('ALL');
-  const [viewMode, setViewMode] = useState<FocusedViewMode>('pdp');
 
   const [pdpVenture, setPdpVenture] = useState<VentureDetail | null>(null);
   const [pdpLoading, setPdpLoading] = useState(false);
-  const [pdpNotice, setPdpNotice] = useState<string | null>(null);
+  const [pdpNotice, setPdpNotice] = useState<PortalVentureNotice | null>(null);
   const [pdpError, setPdpError] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [sending, setSending] = useState(false);
 
   const recommendedList = useMemo(
     () => selectAuthoritativeRecommendedVentures(ventures, recommendedMatches, matches),
@@ -89,9 +99,7 @@ export function ExploreVenturesSection({
   const focusedConnection = focusedVentureId
     ? connections.find((c) => c.venture_id === focusedVentureId) || null
     : null;
-  const isFocusedIdentityAuthorized = Boolean(
-    focusedConnection && isAuthorizedInvestorConnection(focusedConnection),
-  );
+  const focusedMatch = matches.find((m) => m.venture_id === focusedVentureId) || null;
 
   // Fetch fresh approved VentureDetail whenever opening Venture PDP or when consent triad changes
   useEffect(() => {
@@ -101,15 +109,15 @@ export function ExploreVenturesSection({
       setPdpError(null);
       return;
     }
-    if (viewMode !== 'pdp') {
-      return;
-    }
     let cancelled = false;
     // Clear prior detail state before refetching so revoked post-consent fields cannot persist in memory
-    setPdpVenture(null);
+    // (a page without founder details stays on screen while it refreshes)
+    setPdpVenture((prev) =>
+      prev?.id === focusedVentureId && !prev.founder_identity_visible ? prev : null,
+    );
     setPdpLoading(true);
-    setPdpNotice(null);
     setPdpError(null);
+    setRefused(false);
     fetchApprovedVentureDetail(focusedVentureId, token)
       .then((full) => {
         if (!cancelled) {
@@ -119,7 +127,14 @@ export function ExploreVenturesSection({
       })
       .catch((err) => {
         if (!cancelled) {
-          setPdpError(err instanceof Error ? err.message : 'Unable to load venture PDP.');
+          const noAccess = err instanceof PortalRequestError && [401, 403, 404, 410].includes(err.status);
+          if (noAccess) {
+            setPdpVenture(null);
+            setPdpNotice(null);
+            onAccessRefused(focusedVentureId);
+          }
+          setRefused(noAccess);
+          setPdpError(err instanceof PortalRequestError ? err.message : 'Please check your internet connection and try again.');
           setPdpLoading(false);
         }
       });
@@ -128,12 +143,13 @@ export function ExploreVenturesSection({
     };
   }, [
     focusedVentureId,
-    viewMode,
     token,
     focusedConnection?.status,
     focusedConnection?.investor_consent,
     focusedConnection?.founder_consent,
     focusedConnection?.reviewer_approved,
+    attempt,
+    onAccessRefused,
   ]);
 
   const filteredVentures = useMemo(() => {
@@ -172,112 +188,101 @@ export function ExploreVenturesSection({
     scopeFilter,
   ]);
 
-  const openVentureInMode = (ventureId: string, mode: FocusedViewMode) => {
-    setViewMode(mode);
+  const openVenture = (ventureId: string) => {
     setPdpNotice(null);
     setPdpError(null);
     onSelectVenture(ventureId);
   };
 
-  const handlePdpRequestConnection = async (ventureId: string, note?: string) => {
+  const askFounder = async (note: string) => {
+    if (!focusedVentureId || sending) return;
     setPdpNotice(null);
-    setPdpError(null);
+    setSending(true);
     try {
-      const created = await requestVentureConnection(ventureId, note, token);
-      onConnectionCreated(created);
-      const updatedDetail = await fetchApprovedVentureDetail(ventureId, token);
-      setPdpVenture(updatedDetail);
-      setPdpNotice(
-        'Interest submitted. Pending founder consent and Nivesha review approval.',
-      );
+      if (focusedConnection && isAuthorizedInvestorConnection(focusedConnection)) {
+        await sendInvestorConnectionMessage(focusedConnection.id, note, token);
+        onOpenConversation(focusedConnection.id);
+      } else if (focusedConnection && focusedConnection.status !== 'DECLINED') {
+        setPdpNotice({
+          tone: 'success',
+          text: 'You have already asked to connect. You can send questions here once the founder and our team approve.',
+        });
+      } else {
+        onConnectionCreated(await requestVentureConnection(focusedVentureId, note, token));
+        setPdpNotice({
+          tone: 'success',
+          text: 'Your question was sent with a request to connect. The founder and our team will review it.',
+        });
+      }
     } catch (err) {
-      setPdpError(err instanceof Error ? err.message : 'Unable to express interest.');
+      setPdpNotice({ tone: 'error', text: err instanceof Error ? err.message : 'Your question could not be sent.' });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const requestMeeting = () => {
+    if (focusedMatch?.review_stage === 'APPROVED_FOR_FACILITATION') onOpenMeetings();
+    else {
+      setPdpNotice({
+        tone: 'success',
+        text: 'Meetings open after our team has reviewed your match with this venture. You can send a question now.',
+      });
     }
   };
 
   if (focusedVentureId) {
-    if (viewMode === 'data') {
-      const summary = ventures.find((v) => v.id === focusedVentureId) || null;
+    if (pdpVenture) {
       return (
-        <div className="nv-workspace-content">
-          <ApprovedVentureDetailView
-            ventureId={focusedVentureId}
-            initialSummary={summary}
-            connection={focusedConnection}
-            token={token}
-            backLabel="Back to Explore Ventures"
-            onBack={() => onSelectVenture(null)}
-            onOpenPdp={() => setViewMode('pdp')}
-            onConnectionCreated={onConnectionCreated}
-            onOpenConversation={onOpenConversation}
-          />
-        </div>
+        <PortalVenturePage
+          venture={pdpVenture}
+          viewer={currentUser}
+          matchCase={focusedMatch}
+          mandate={mandate}
+          backLabel="Back to Explore Ventures"
+          onBack={() => onSelectVenture(null)}
+          onAskFounder={(note) => void askFounder(note)}
+          onOpenChat={onOpenConversation}
+          onRequestMeeting={requestMeeting}
+          notice={pdpNotice}
+          onDismissNotice={() => setPdpNotice(null)}
+          header={
+            pdpError && (
+              <div className="status-banner status-banner--error" role="alert">
+                <span>This page could not be refreshed, so it may be out of date.</span>{' '}
+                <button type="button" className="nv-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
+                  Try again
+                </button>
+              </div>
+            )
+          }
+        />
       );
     }
-
-    const activeDetail = pdpVenture;
-    const ventureHeaderTitle =
-      activeDetail?.company_name ||
-      ventures.find((v) => v.id === focusedVentureId)?.company_name ||
-      'Venture Showcase';
-
     return (
-      <div className="nv-stack" style={{ padding: '16px 24px 36px' }}>
-        <div className="nv-surface nv-surface-head" style={{ padding: '12px 18px', maxWidth: 1120, margin: '0 auto', width: '100%' }}>
-          <div className="nv-inline-actions">
-            <button
-              type="button"
-              className="nv-btn-secondary"
-              onClick={() => onSelectVenture(null)}
-            >
-              ← Back to Explore Ventures
-            </button>
-            <span className="nv-row-primary">
-              {ventureHeaderTitle}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="nv-btn-primary"
-            onClick={() => setViewMode('data')}
-          >
-            Venture Data
-          </button>
-        </div>
-
-        {pdpNotice && <div className="status-banner status-banner--success">{pdpNotice}</div>}
-        {pdpError && <div className="status-banner status-banner--error">{pdpError}</div>}
-
-        {activeDetail ? (
-          <MainVenturePdpWrapper
-            venture={activeDetail}
-            currentUser={currentUser}
-            isIdentityAuthorized={isFocusedIdentityAuthorized}
-            onBack={() => onSelectVenture(null)}
-            onOpenChat={onOpenConversation}
-            onRequestConnection={handlePdpRequestConnection}
-          />
-        ) : pdpLoading ? (
-          <div className="nv-surface">
-            <p className="nv-muted">Loading venture PDP...</p>
-          </div>
-        ) : (
-          <div className="nv-surface">
+      <div className="nv-workspace-content">
+        <div className="nv-surface">
+          {pdpLoading ? (
+            <p className="nv-muted">Loading venture...</p>
+          ) : (
             <EmptyPanel
-              title="Venture PDP Unavailable"
-              message="Could not load the selected venture showcase."
+              title="This venture could not be opened"
+              message={pdpError || 'Please try again.'}
               action={
-                <button
-                  type="button"
-                  className="nv-btn-secondary"
-                  onClick={() => onSelectVenture(null)}
-                >
-                  Back to Explore Ventures
-                </button>
+                <div className="nv-inline-actions">
+                  {!refused && (
+                    <button type="button" className="nv-btn-primary" onClick={() => setAttempt((n) => n + 1)}>
+                      Try again
+                    </button>
+                  )}
+                  <button type="button" className="nv-btn-secondary" onClick={() => onSelectVenture(null)}>
+                    Back to Explore Ventures
+                  </button>
+                </div>
               }
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
     );
   }
@@ -412,7 +417,7 @@ export function ExploreVenturesSection({
                   <button
                     type="button"
                     className="nv-btn-primary nv-venture-card-btn"
-                    onClick={() => openVentureInMode(v.id, 'pdp')}
+                    onClick={() => openVenture(v.id)}
                   >
                     View Venture
                   </button>

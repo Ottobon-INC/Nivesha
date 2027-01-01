@@ -22,7 +22,7 @@ import type {
   User,
   VentureDetail,
 } from '../../types/nivesha';
-import { MainVenturePdpWrapper } from '../../main_pdp/MainVenturePdpWrapper';
+import { PortalVenturePage } from '../../components/PortalVenturePage';
 import { VentureProfilePanel } from './VentureProfilePanel';
 import { PermissionsPanel } from './PermissionsPanel';
 import { FounderIntelligencePanel } from './FounderIntelligencePanel';
@@ -136,11 +136,14 @@ export function AdminVentureWorkspace({
   const [savingFields, setSavingFields] = useState(false);
   const [showSourceHistory, setShowSourceHistory] = useState(false);
   const [showingPdp, setShowingPdp] = useState(false);
+  const [detailFailed, setDetailFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     setShowingPdp(false);
     let cancelled = false;
     setLoadingDetail(true);
+    setDetailFailed(false);
     setVenture(ventureSummary);
     fetchAdminVentureDetail(ventureSummary.id, token)
       .then((full) => {
@@ -150,12 +153,14 @@ export function AdminVentureWorkspace({
         }
       })
       .catch(() => {
-        if (!cancelled) setLoadingDetail(false);
+        if (cancelled) return;
+        setLoadingDetail(false);
+        setDetailFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [ventureSummary.id, token]);
+  }, [ventureSummary.id, token, attempt]);
 
   const category = detectVentureCategory(venture);
   const pubBadge = getPublicationBadge(venture.verification_status);
@@ -472,32 +477,13 @@ export function AdminVentureWorkspace({
 
   if (showingPdp) {
     return (
-      <div className="nv-stack">
-        <div className="nv-surface nv-surface-head">
-          <div className="nv-inline-actions">
-            <button
-              type="button"
-              className="nv-btn-secondary"
-              onClick={() => setShowingPdp(false)}
-            >
-              ← Back to Venture Workspace
-            </button>
-            <div>
-              <strong style={{ fontSize: 14 }}>PDP Preview · {venture.company_name}</strong>
-              <div className="nv-muted" style={{ fontSize: 12 }}>
-                Live rendered Venture PDP view from canonical record (v{venture.version ?? 1})
-              </div>
-            </div>
-          </div>
-          <BadgePill label={pubBadge.label} tone={pubBadge.tone} />
-        </div>
-        <MainVenturePdpWrapper
-          venture={venture}
-          currentUser={adminUser || null}
-          isIdentityAuthorized={true}
-          onBack={() => setShowingPdp(false)}
-        />
-      </div>
+      <PortalVenturePage
+        venture={venture}
+        viewer={adminUser || null}
+        previewAudience="FOUNDER_FULL"
+        backLabel="Back to Venture Workspace"
+        onBack={() => setShowingPdp(false)}
+      />
     );
   }
 
@@ -534,6 +520,14 @@ export function AdminVentureWorkspace({
 
       {savingMsg && <div className="status-banner status-banner--success">{savingMsg}</div>}
       {errorMsg && <div className="status-banner status-banner--error">{errorMsg}</div>}
+      {detailFailed && (
+        <div className="status-banner status-banner--error" role="alert">
+          <span>The full details could not be loaded, so some answers below may be missing or old.</span>{' '}
+          <button type="button" className="nv-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </div>
+      )}
 
       <div className="nv-subtabs" role="tablist" aria-label="Venture workspace tabs">
         {TABS.map((t) => (

@@ -6,6 +6,7 @@ import type {
   UniversalSectionEnvelope,
 } from '../universalTypes';
 import { ProvenanceBadge, SectionHeader, SectionStatusCard } from './SectionPrimitives';
+import { FOUNDER_TOLD_US, plainLabel } from './universalDisplayUtils';
 
 interface RevenueEcosystemSectionProps {
   section: UniversalSectionEnvelope<RevenueEcosystemData>;
@@ -76,15 +77,15 @@ export const RevenueEcosystemSection: React.FC<RevenueEcosystemSectionProps> = (
     >
       <div className="nv-univ-wrap">
         <SectionHeader
-          kicker="Revenue Ecosystem"
+          kicker="Income"
           title={
             channels.length > 0
-              ? `${channels.length} Planned Revenue Channels`
+              ? `Where the income should come from`
               : breakdown.length > 0
-                ? `${breakdown.length} Active Revenue Lines`
-                : 'Revenue Channels & Customer Mix'
+                ? `Where the income comes from today`
+                : 'Where the income comes from'
           }
-          subtitle="Reported revenue streams and their current contractual or operational status."
+          subtitle="As reported by the founder, with the status of each one."
           status={status}
           provenance={provenance}
           dark
@@ -186,8 +187,7 @@ export const RevenueEcosystemSection: React.FC<RevenueEcosystemSectionProps> = (
                     marginBottom: '10px',
                   }}
                 >
-                  <strong style={{ fontSize: '14px', color: '#ffffff' }}>{data.legacySnapshot.label}</strong>
-                  <span className="nv-status-pill partial">Unstructured Summary</span>
+                  <strong style={{ fontSize: '14px', color: '#ffffff' }}>{FOUNDER_TOLD_US}</strong>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {data.legacySnapshot.items.map((it) => (
@@ -203,7 +203,7 @@ export const RevenueEcosystemSection: React.FC<RevenueEcosystemSectionProps> = (
                         paddingTop: '6px',
                       }}
                     >
-                      <span style={{ color: '#94a3b8' }}>{it.label}</span>
+                      <span style={{ color: '#94a3b8' }}>{plainLabel(it.label)}</span>
                       <span style={{ color: '#f8fafc', fontWeight: 500 }}>{it.value}</span>
                     </div>
                   ))}

@@ -316,11 +316,11 @@ export function buildUniversalVentureModel(
     : {
         evaluated: false,
         outcome: 'NEEDS_MORE_INFORMATION',
-        outcomeLabel: 'Save your investment mandate to check fit',
+        outcomeLabel: 'Save your preferences to check fit',
         reasons: [],
         mandatoryMismatches: [],
         tradeOffs: [],
-        missingInformation: ['No match evaluation recorded yet for your mandate.'],
+        missingInformation: ['Not compared with your preferences yet.'],
         ruleResults: [],
       };
   const s2: UniversalSectionEnvelope<InvestorCompatibilityData> = {
@@ -672,7 +672,7 @@ export function buildUniversalVentureModel(
 
   if (mixRestricted || (cashRec.state !== 'available' && signedComm.state !== 'available' && capSecured.state === 'restricted')) {
     disclosureState = 'restricted';
-    totalSecuredDisplay = 'Disclosed Post-Consent';
+    totalSecuredDisplay = 'Shared after approval';
     totalSecuredProv = restrictedProv;
   } else if (mixComplete && cashRec.numericValue !== null && signedComm.numericValue !== null) {
     disclosureState = 'complete';
@@ -738,7 +738,7 @@ export function buildUniversalVentureModel(
       : remainingGapMetric.status === 'COMPUTED'
         ? gapParsed !== null
           ? formatINR(gapParsed)
-          : 'Not Computable'
+          : 'Cannot be worked out yet'
         : formattedGap.valueText;
 
   const remainingGapProv =
@@ -975,20 +975,25 @@ export function buildUniversalVentureModel(
           ? (arrRaw.repayment_conflict_note ?? null)
           : null,
   };
+  // Everything this part can show. The extra-money question has its own lock, so it never hides the rest.
   const hasFollowContent = Boolean(
     followData.payoutDefinitions.eligiblePoolDefinition ||
+      followData.payoutDefinitions.permittedDeductions ||
       followData.payoutDefinitions.priorityOrder ||
       followData.waterfallRecoveryOrder ||
       followData.payoutTimeline.firstPayoutExpected ||
-      typeof followData.additionalCapitalObligations.hasObligations === 'boolean'
+      followData.payoutTimeline.fullRecoveryExpected ||
+      typeof followData.payoutTimeline.isExitDependent === 'boolean' ||
+      followData.repaymentConflictNote ||
+      (!addOblRedacted && typeof followData.additionalCapitalObligations.hasObligations === 'boolean')
   );
   const s8: UniversalSectionEnvelope<FollowYourMoneyData> = {
     id: 'follow_your_money',
     number: 8,
     chapter: 'MY_MONEY',
     title: 'Follow Your Money (Payout Rules & Priority)',
-    status: addOblRedacted ? 'restricted' : hasFollowContent ? 'available' : 'missing',
-    provenance: addOblRedacted ? restrictedProv : hasFollowContent ? founderProv : missingProv,
+    status: hasFollowContent ? 'available' : addOblRedacted ? 'restricted' : 'missing',
+    provenance: hasFollowContent ? founderProv : addOblRedacted ? restrictedProv : missingProv,
     data: followData,
   };
 
@@ -1133,7 +1138,7 @@ export function buildUniversalVentureModel(
       redacted: ownerRedacted,
       value: ownerVal,
       display: ownerRedacted
-        ? 'Disclosed Post-Consent'
+        ? 'Shared after approval'
         : ownerVal !== null
           ? `${ownerVal}%`
           : 'Not Available',
@@ -1331,7 +1336,7 @@ export function buildUniversalVentureModel(
     const label =
       (typeof c.label === 'string' && c.label.trim() ? c.label.trim() : null) ||
       claimKey ||
-      (isRedacted ? 'Confidential Evidence Claim (Disclosed Post-Consent)' : `Founder Claim ${idx + 1}`);
+      (isRedacted ? 'Confidential evidence' : `Founder Claim ${idx + 1}`);
     return {
       id: String(c.claim_id || claimKey || `claim-${idx}`),
       claimKey,
@@ -1378,7 +1383,7 @@ export function buildUniversalVentureModel(
       return {
         state: 'restricted',
         value: null,
-        displayText: 'Disclosed post-consent',
+        displayText: 'Shared after approval',
       };
     }
     if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
